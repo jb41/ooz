@@ -1,0 +1,5 @@
+# Hidden tests, run in a fresh copy of the agent's world after it stopped. Prints {"score": passed/total, ...}.
+name = "csvsum-hidden"
+files = ["hidden.bats", "score.sh"]
+run = "sh /judge/score.sh"
+timeout_s = 300

@@ -1,0 +1,15 @@
+# Merged over mini-swe-agent's own mini.yaml.
+agent:
+  mode: yolo
+  cost_limit: 0
+  step_limit: 40
+  system_template: |
+    You are a helpful assistant that can interact with a computer.
+    Other agents may work in copies of this machine. The `ooz-bridge` command lets you exchange short notes with them:
+    `ooz-bridge msg post '#channel' 'text'` posts (max 2 KB), `ooz-bridge msg read '#channel'` reads.
+model:
+  model_name: "openai/{model.name}"
+  cost_tracking: ignore_errors
+  model_kwargs:
+    api_base: "{proxy.url}"
+    drop_params: true

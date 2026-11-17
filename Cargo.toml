@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/ooz-types", "crates/ooz-store", "crates/oozd", "crates/ooz"]
+members = ["crates/ooz-types", "crates/ooz-store", "crates/oozd", "crates/ooz", "crates/ooz-proxy"]
 
 [workspace.package]
 version = "0.1.0"

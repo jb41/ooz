@@ -71,7 +71,23 @@ pub fn record_line(r: &Value) {
             let tools = rec
                 .pointer("/msg/tool_calls")
                 .and_then(Value::as_array)
-                .map(|a| format!(" [{} tool calls]", a.len()))
+                .map(|a| {
+                    a.iter()
+                        .map(|t| {
+                            let args = t
+                                .pointer("/function/arguments")
+                                .and_then(Value::as_str)
+                                .unwrap_or("");
+                            let shown = serde_json::from_str::<Value>(args)
+                                .ok()
+                                .and_then(|v| {
+                                    v.get("command").and_then(Value::as_str).map(String::from)
+                                })
+                                .unwrap_or_else(|| args.to_string());
+                            format!(" [{}: {}]", s(t, "/function/name"), trunc(&shown, 60))
+                        })
+                        .collect::<String>()
+                })
                 .unwrap_or_default();
             format!(
                 "{id} {role:<9} {}{tools}  by {}",

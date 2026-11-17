@@ -811,12 +811,30 @@ dependencies = [
  "clap",
  "futures-util",
  "hex",
+ "libc",
  "ooz-types",
  "reqwest",
  "serde_json",
  "sha2",
  "tokio",
  "toml",
+]
+
+[[package]]
+name = "ooz-proxy"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "bytes",
+ "clap",
+ "futures-util",
+ "ooz-types",
+ "reqwest",
+ "serde_json",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]

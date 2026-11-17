@@ -424,6 +424,10 @@ fn print(v: &Value, pretty: bool, kind: &str) {
 
 #[tokio::main]
 async fn main() {
+    // Behave like other Unix tools when piped into head: exit quietly instead of panicking.
+    unsafe {
+        libc::signal(libc::SIGPIPE, libc::SIG_DFL);
+    }
     if let Err(e) = run().await {
         eprintln!("ooz: {e:#}");
         std::process::exit(1);
