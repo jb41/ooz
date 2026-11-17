@@ -91,6 +91,7 @@ async fn main() -> anyhow::Result<()> {
         user,
         cfg: Config {
             dotenv,
+            store: args.store.clone(),
             repo,
             listen_port,
             proxy_port: args.proxy_port,

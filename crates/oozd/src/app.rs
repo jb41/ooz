@@ -32,6 +32,7 @@ pub struct App {
 
 pub struct Config {
     pub dotenv: HashMap<String, String>,
+    pub store: PathBuf,
     pub repo: PathBuf,
     pub listen_port: u16,
     pub proxy_port: u16,
@@ -146,19 +147,25 @@ impl App {
     }
 
     /// Addresses a machine of this backend uses to reach oozd and ooz-proxy. Docker machines reach the Mac directly;
-    /// remote worlds need the tunnel URLs from `.env`.
+    /// remote worlds use OOZ_PUBLIC_URL / OOZ_PROXY_PUBLIC_URL, else the tunnel URLs in <store>/tunnel.json
+    /// (scripts/tunnel.sh), read at every session start so a new tunnel needs no restart.
     pub fn public_urls(&self, backend: &str) -> (String, String) {
-        let oozd = ooz_types::local::var(&self.cfg.dotenv, "OOZ_PUBLIC_URL");
-        let proxy = ooz_types::local::var(&self.cfg.dotenv, "OOZ_PROXY_PUBLIC_URL");
-        let local = backend == "docker";
-        let oozd = match oozd {
-            Some(u) if !local => u,
-            _ => format!("http://host.docker.internal:{}", self.cfg.listen_port),
-        };
-        let proxy = match proxy {
-            Some(u) if !local => u,
-            _ => format!("http://host.docker.internal:{}/v1", self.cfg.proxy_port),
-        };
+        if backend == "docker" {
+            return (
+                format!("http://host.docker.internal:{}", self.cfg.listen_port),
+                format!("http://host.docker.internal:{}/v1", self.cfg.proxy_port),
+            );
+        }
+        let tunnel: serde_json::Value = std::fs::read_to_string(self.cfg.store.join("tunnel.json"))
+            .ok()
+            .and_then(|t| serde_json::from_str(&t).ok())
+            .unwrap_or(Value::Null);
+        let oozd = ooz_types::local::var(&self.cfg.dotenv, "OOZ_PUBLIC_URL")
+            .or_else(|| tunnel["oozd"].as_str().map(String::from))
+            .unwrap_or_else(|| format!("http://127.0.0.1:{}", self.cfg.listen_port));
+        let proxy = ooz_types::local::var(&self.cfg.dotenv, "OOZ_PROXY_PUBLIC_URL")
+            .or_else(|| tunnel["proxy"].as_str().map(String::from))
+            .unwrap_or_else(|| format!("http://127.0.0.1:{}/v1", self.cfg.proxy_port));
         (
             oozd.trim_end_matches('/').to_string(),
             proxy.trim_end_matches('/').to_string(),
