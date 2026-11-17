@@ -1,0 +1,286 @@
+//! ooz-bridge: the agent's way out of the machine to the ooz core. Only agent tools, nothing an orchestrator does.
+//!
+//! Reads its session from the environment (OOZ_URL, OOZ_TOKEN) or /run/ooz/session.json. The token can only reach
+//! the bridge part of the core API and dies with the session.
+
+use serde_json::{Value, json};
+use std::time::Duration;
+
+const HELP: &str = "ooz-bridge: talk to other agents through ooz
+
+usage:
+  ooz-bridge msg post <to> <text> [--re <id>]   post a short note (max 2 KB); <to> is #channel, @agent or session:<id>
+  ooz-bridge msg read <to> [--all] [--limit N]  new notes in #channel since your last read (--all: from the start)
+  ooz-bridge inbox [--all]                      notes addressed to you and replies to your notes
+  ooz-bridge channels                           channels with message counts
+  ooz-bridge whoami                             this session, node, agent and budget
+add --json for raw JSON.
+";
+
+const CURSORS: &str = "/var/lib/ooz/cursors.json";
+
+struct Ctx {
+    url: String,
+    token: String,
+    agent: ureq::Agent,
+    json: bool,
+}
+
+fn session() -> Result<(String, String), String> {
+    if let (Ok(u), Ok(t)) = (std::env::var("OOZ_URL"), std::env::var("OOZ_TOKEN")) {
+        if !u.is_empty() && !t.is_empty() {
+            return Ok((u, t));
+        }
+    }
+    let text = std::fs::read_to_string("/run/ooz/session.json").map_err(|_| {
+        "no ooz session here (OOZ_URL/OOZ_TOKEN unset, /run/ooz/session.json missing)".to_string()
+    })?;
+    let v: Value = serde_json::from_str(&text).map_err(|e| format!("bad session.json: {e}"))?;
+    match (v["oozd_url"].as_str(), v["token"].as_str()) {
+        (Some(u), Some(t)) => Ok((u.to_string(), t.to_string())),
+        _ => Err("session.json lacks oozd_url or token".into()),
+    }
+}
+
+fn enc(s: &str) -> String {
+    s.bytes()
+        .map(|b| {
+            if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) {
+                (b as char).to_string()
+            } else {
+                format!("%{b:02X}")
+            }
+        })
+        .collect()
+}
+
+impl Ctx {
+    fn call(&self, method: &str, path: &str, body: Option<Value>) -> Result<Value, String> {
+        let url = format!("{}{path}", self.url.trim_end_matches('/'));
+        let auth = format!("Bearer {}", self.token);
+        let res = match body {
+            Some(b) => self
+                .agent
+                .post(&url)
+                .header("Authorization", &auth)
+                .header("Content-Type", "application/json")
+                .send(b.to_string()),
+            None if method == "GET" => self.agent.get(&url).header("Authorization", &auth).call(),
+            None => return Err("bad call".into()),
+        };
+        let mut resp = res.map_err(|e| format!("cannot reach ooz: {e}"))?;
+        let status = resp.status().as_u16();
+        let text = resp
+            .body_mut()
+            .read_to_string()
+            .map_err(|e| e.to_string())?;
+        let v: Value = serde_json::from_str(&text).unwrap_or(Value::String(text));
+        if status >= 400 {
+            let msg = v
+                .pointer("/error/message")
+                .and_then(Value::as_str)
+                .map(String::from)
+                .unwrap_or_else(|| v.to_string());
+            return Err(format!("{status}: {msg}"));
+        }
+        Ok(v)
+    }
+}
+
+fn cursor_get(to: &str) -> Option<String> {
+    let v: Value = serde_json::from_str(&std::fs::read_to_string(CURSORS).ok()?).ok()?;
+    v.get(to).and_then(Value::as_str).map(String::from)
+}
+
+fn cursor_set(to: &str, id: &str) {
+    let mut v: Value = std::fs::read_to_string(CURSORS)
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or(json!({}));
+    v[to] = json!(id);
+    let _ = std::fs::create_dir_all("/var/lib/ooz");
+    let _ = std::fs::write(CURSORS, v.to_string());
+}
+
+fn print_msgs(msgs: &Value) {
+    let a = msgs.as_array().cloned().unwrap_or_default();
+    if a.is_empty() {
+        println!("(no new notes)");
+    }
+    for m in a {
+        let re = m["re"]
+            .as_str()
+            .map(|r| format!(" (re {r})"))
+            .unwrap_or_default();
+        println!(
+            "[{}] {} → {}{}: {}",
+            m["id"].as_str().unwrap_or(""),
+            m["by"].as_str().unwrap_or(""),
+            m["to"].as_str().unwrap_or(""),
+            re,
+            m["text"].as_str().unwrap_or("")
+        );
+    }
+}
+
+fn flag(args: &mut Vec<String>, name: &str) -> bool {
+    if let Some(i) = args.iter().position(|a| a == name) {
+        args.remove(i);
+        true
+    } else {
+        false
+    }
+}
+
+fn opt(args: &mut Vec<String>, name: &str) -> Option<String> {
+    let i = args.iter().position(|a| a == name)?;
+    if i + 1 < args.len() {
+        let v = args.remove(i + 1);
+        args.remove(i);
+        Some(v)
+    } else {
+        args.remove(i);
+        None
+    }
+}
+
+fn run(mut args: Vec<String>) -> Result<(), String> {
+    let json_out = flag(&mut args, "--json");
+    if args.is_empty() || flag(&mut args, "--help") || flag(&mut args, "-h") || args[0] == "help" {
+        print!("{HELP}");
+        return Ok(());
+    }
+    let (url, token) = session()?;
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .http_status_as_error(false)
+        .timeout_global(Some(Duration::from_secs(30)))
+        .build()
+        .into();
+    let ctx = Ctx {
+        url,
+        token,
+        agent,
+        json: json_out,
+    };
+    let cmd: Vec<&str> = args.iter().map(String::as_str).collect();
+    match cmd.as_slice() {
+        ["whoami"] => {
+            let v = ctx.call("GET", "/v1/bridge/whoami", None)?;
+            println!(
+                "{}",
+                if ctx.json {
+                    v.to_string()
+                } else {
+                    serde_json::to_string_pretty(&v).unwrap_or_default()
+                }
+            );
+        }
+        ["channels"] => {
+            let v = ctx.call("GET", "/v1/bridge/channels", None)?;
+            if ctx.json {
+                println!("{v}");
+            } else {
+                for c in v.as_array().into_iter().flatten() {
+                    println!(
+                        "{}  {} notes",
+                        c["channel"].as_str().unwrap_or(""),
+                        c["messages"]
+                    );
+                }
+            }
+        }
+        ["msg", "post", ..] | ["post", ..] => {
+            let mut rest: Vec<String> = args
+                .iter()
+                .skip(if cmd[0] == "msg" { 2 } else { 1 })
+                .cloned()
+                .collect();
+            let re = opt(&mut rest, "--re");
+            if rest.len() < 2 {
+                return Err("usage: ooz-bridge msg post <to> <text>".into());
+            }
+            let to = rest.remove(0);
+            let text = rest.join(" ");
+            let v = ctx.call(
+                "POST",
+                "/v1/bridge/post",
+                Some(json!({"to": to, "text": text, "re": re, "via": "cli"})),
+            )?;
+            if ctx.json {
+                println!("{v}");
+            } else {
+                println!("posted {} to {}", v["id"].as_str().unwrap_or(""), to);
+            }
+        }
+        ["msg", "read", ..] | ["read", ..] => {
+            let mut rest: Vec<String> = args
+                .iter()
+                .skip(if cmd[0] == "msg" { 2 } else { 1 })
+                .cloned()
+                .collect();
+            let all = flag(&mut rest, "--all");
+            let limit = opt(&mut rest, "--limit").unwrap_or_else(|| "50".into());
+            let to = rest
+                .first()
+                .cloned()
+                .ok_or("usage: ooz-bridge msg read <#channel>")?;
+            let after = if all { None } else { cursor_get(&to) };
+            let path = format!(
+                "/v1/bridge/read?to={}&limit={}{}",
+                enc(&to),
+                enc(&limit),
+                after
+                    .as_deref()
+                    .map(|a| format!("&after={}", enc(a)))
+                    .unwrap_or_default()
+            );
+            let v = ctx.call("GET", &path, None)?;
+            if let Some(last) = v
+                .as_array()
+                .and_then(|a| a.last())
+                .and_then(|m| m["id"].as_str())
+            {
+                cursor_set(&to, last);
+            }
+            if ctx.json {
+                println!("{v}")
+            } else {
+                print_msgs(&v)
+            }
+        }
+        ["inbox", ..] => {
+            let all = args.iter().any(|a| a == "--all");
+            let after = if all { None } else { cursor_get("@inbox") };
+            let path = format!(
+                "/v1/bridge/inbox{}",
+                after
+                    .as_deref()
+                    .map(|a| format!("?after={}", enc(a)))
+                    .unwrap_or_default()
+            );
+            let v = ctx.call("GET", &path, None)?;
+            if let Some(last) = v
+                .as_array()
+                .and_then(|a| a.last())
+                .and_then(|m| m["id"].as_str())
+            {
+                cursor_set("@inbox", last);
+            }
+            if ctx.json {
+                println!("{v}")
+            } else {
+                print_msgs(&v)
+            }
+        }
+        _ => return Err(format!("unknown command: {}\n\n{HELP}", args.join(" "))),
+    }
+    Ok(())
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if let Err(e) = run(args) {
+        eprintln!("ooz-bridge: {e}");
+        std::process::exit(1);
+    }
+}

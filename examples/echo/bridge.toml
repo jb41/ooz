@@ -1,0 +1,6 @@
+# Exercises ooz-bridge from inside a machine: post, read, inbox, whoami.
+kind = "script"
+where = "inside"
+api = "none"
+source = "inline"
+run = "ooz-bridge msg post '#test' \"hello from $OOZ_SESSION\" && ooz-bridge msg read '#test' && ooz-bridge msg read '#test' && ooz-bridge channels && ooz-bridge whoami --json"

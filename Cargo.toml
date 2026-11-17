@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/ooz-types", "crates/ooz-store", "crates/oozd", "crates/ooz", "crates/ooz-proxy"]
+members = ["crates/ooz-types", "crates/ooz-store", "crates/oozd", "crates/ooz", "crates/ooz-proxy", "crates/ooz-bridge"]
 
 [workspace.package]
 version = "0.1.0"
@@ -14,3 +14,7 @@ serde_json = { version = "1", features = ["preserve_order"] }
 sha2 = "0.10"
 thiserror = "2"
 ulid = "1"
+
+[profile.release]
+strip = true
+lto = "thin"
