@@ -190,8 +190,9 @@ async fn chat(State(p): S, h: HeaderMap, body: Bytes) -> Response {
         && !upstream.starts_with("http://127.0.0.1")
         && !upstream.starts_with("http://localhost")
     {
+        // 401, not 5xx: harnesses retry server errors for minutes, but stop at once on an auth error.
         return err(
-            StatusCode::BAD_GATEWAY,
+            StatusCode::UNAUTHORIZED,
             "upstream_key_missing",
             &format!("{key_env} is not set on the proxy"),
         );
