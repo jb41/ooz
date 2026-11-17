@@ -1,0 +1,699 @@
+//! HTTP API of oozd. Three kinds of callers, three keys:
+//! - project key: CLI, scripts, orchestrator agents (everything under /v1 except the two groups below);
+//! - proxy key: ooz-proxy (/v1/tokens, /v1/calls);
+//! - session token: ooz-bridge inside a machine (/v1/bridge/*).
+
+use crate::app::{ApiError, ApiResult, App, obj};
+use crate::ops;
+use axum::body::Bytes;
+use axum::extract::{Path, Query, State};
+use axum::http::{HeaderMap, StatusCode, header};
+use axum::response::sse::{Event, KeepAlive, Sse};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post, put};
+use axum::{Json, Router};
+use futures_util::stream::{self, Stream, StreamExt};
+use ooz_types::{Data, Kind, Note, Record, Session, new_id};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::collections::BTreeMap;
+use std::convert::Infallible;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+use tokio_stream::wrappers::BroadcastStream;
+
+type S = State<Arc<App>>;
+
+pub fn router(app: Arc<App>) -> Router {
+    Router::new()
+        .route("/v1/health", get(|| async { Json(json!({"ok": true})) }))
+        .route("/v1/nodes", post(create))
+        .route("/v1/nodes/{id}/fork", post(fork))
+        .route("/v1/nodes/{id}/judge", post(judge))
+        .route("/v1/nodes/{id}/lineage", get(lineage))
+        .route("/v1/nodes/{id}/children", get(children))
+        .route("/v1/nodes/{id}/history", get(history))
+        .route("/v1/leaves", get(leaves))
+        .route("/v1/show/{id}", get(show))
+        .route("/v1/records", get(records))
+        .route("/v1/stream", get(stream_records))
+        .route("/v1/sessions", get(sessions))
+        .route("/v1/sessions/{id}", get(session))
+        .route("/v1/sessions/{id}/stop", post(stop_session))
+        .route("/v1/labels", get(labels))
+        .route("/v1/labels/{name}", put(put_label))
+        .route("/v1/notes", post(post_note).get(get_notes))
+        .route("/v1/blobs", put(blob_put))
+        .route("/v1/blobs/{sha}", get(blob_get))
+        .route("/v1/tokens/{token}", get(token_info))
+        .route("/v1/calls", post(record_call))
+        .route("/v1/bridge/whoami", get(bridge_whoami))
+        .route("/v1/bridge/channels", get(bridge_channels))
+        .route("/v1/bridge/read", get(bridge_read))
+        .route("/v1/bridge/inbox", get(bridge_inbox))
+        .route("/v1/bridge/post", post(bridge_post))
+        .layer(axum::extract::DefaultBodyLimit::max(256 * 1024 * 1024))
+        .with_state(app)
+}
+
+fn body<T: for<'de> Deserialize<'de>>(bytes: &Bytes) -> ApiResult<T> {
+    if bytes.is_empty() {
+        return Ok(serde_json::from_str("{}")?);
+    }
+    Ok(serde_json::from_slice(bytes)?)
+}
+
+// ---------- write ----------
+
+async fn create(State(app): S, h: HeaderMap, b: Bytes) -> ApiResult<Json<Value>> {
+    app.check_project(&h)?;
+    let node = ops::create(&app, body(&b)?).await?;
+    Ok(Json(serde_json::to_value(node)?))
+}
+
+async fn fork(
+    State(app): S,
+    h: HeaderMap,
+    Path(id): Path<String>,
+    b: Bytes,
+) -> ApiResult<Json<Value>> {
+    app.check_project(&h)?;
+    Ok(Json(ops::fork(&app, &id, body(&b)?).await?))
+}
+
+async fn judge(
+    State(app): S,
+    h: HeaderMap,
+    Path(id): Path<String>,
+    b: Bytes,
+) -> ApiResult<Json<Value>> {
+    app.check_project(&h)?;
+    let note = ops::judge(&app, &id, body(&b)?).await?;
+    Ok(Json(serde_json::to_value(note)?))
+}
+
+#[derive(Deserialize)]
+struct LabelReq {
+    node: Option<String>,
+}
+
+async fn put_label(
+    State(app): S,
+    h: HeaderMap,
+    Path(name): Path<String>,
+    b: Bytes,
+) -> ApiResult<Json<Value>> {
+    app.check_project(&h)?;
+    let req: LabelReq = body(&b)?;
+    let l = ops::move_label(&app, &name, req.node.as_deref(), &app.user)?;
+    Ok(Json(serde_json::to_value(l)?))
+}
+
+#[derive(Deserialize)]
+struct NoteReq {
+    node: Option<String>,
+    kind: String,
+    #[serde(default)]
+    data: Data,
+}
+
+async fn post_note(State(app): S, h: HeaderMap, b: Bytes) -> ApiResult<Json<Value>> {
+    app.check_project(&h)?;
+    let req: NoteReq = body(&b)?;
+    let n = Note {
+        id: new_id(),
+        by: app.user.clone(),
+        node: req.node,
+        kind: req.kind,
+        data: req.data,
+    };
+    app.append(Record::Note(n.clone()))?;
+    Ok(Json(serde_json::to_value(n)?))
+}
+
+async fn blob_put(State(app): S, h: HeaderMap, b: Bytes) -> ApiResult<Json<Value>> {
+    app.check_project(&h)?;
+    let sha = app.blob_put(&b)?;
+    Ok(Json(json!({"sha256": sha})))
+}
+
+async fn blob_get(State(app): S, h: HeaderMap, Path(sha): Path<String>) -> ApiResult<Response> {
+    app.check_project(&h)?;
+    let sha = sha.strip_prefix("blob:sha256:").unwrap_or(&sha).to_string();
+    let bytes = app
+        .store
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .blob_get(&sha)
+        .map_err(|_| ApiError::not_found("no such blob"))?;
+    Ok(([(header::CONTENT_TYPE, "application/octet-stream")], bytes).into_response())
+}
+
+async fn stop_session(
+    State(app): S,
+    h: HeaderMap,
+    Path(id): Path<String>,
+) -> ApiResult<Json<Value>> {
+    app.check_project(&h)?;
+    let mut live = app.live.lock().unwrap_or_else(|e| e.into_inner());
+    let l = live
+        .get_mut(&id)
+        .ok_or_else(|| ApiError::not_found("no live session with this id"))?;
+    l.stop_requested = true;
+    Ok(Json(json!({"session": id, "stopping": true})))
+}
+
+// ---------- read ----------
+
+fn tagged(r: &Record) -> Value {
+    serde_json::to_value(r).unwrap_or(Value::Null)
+}
+
+async fn lineage(State(app): S, h: HeaderMap, Path(id): Path<String>) -> ApiResult<Json<Value>> {
+    app.check_project(&h)?;
+    let st = app.store.lock().unwrap_or_else(|e| e.into_inner());
+    if st.node(&id).is_none() {
+        return Err(ApiError::not_found("no such node"));
+    }
+    Ok(Json(serde_json::to_value(st.lineage(&id))?))
+}
+
+async fn children(State(app): S, h: HeaderMap, Path(id): Path<String>) -> ApiResult<Json<Value>> {
+    app.check_project(&h)?;
+    let st = app.store.lock().unwrap_or_else(|e| e.into_inner());
+    Ok(Json(serde_json::to_value(st.children(&id))?))
+}
+
+#[derive(Deserialize)]
+struct LeavesQ {
+    under: Option<String>,
+}
+
+async fn leaves(State(app): S, h: HeaderMap, Query(q): Query<LeavesQ>) -> ApiResult<Json<Value>> {
+    app.check_project(&h)?;
+    let st = app.store.lock().unwrap_or_else(|e| e.into_inner());
+    Ok(Json(serde_json::to_value(st.leaves(q.under.as_deref()))?))
+}
+
+#[derive(Deserialize)]
+struct HistoryQ {
+    #[serde(default)]
+    conv: usize,
+    format: Option<String>,
+}
+
+async fn history(
+    State(app): S,
+    h: HeaderMap,
+    Path(id): Path<String>,
+    Query(q): Query<HistoryQ>,
+) -> ApiResult<Json<Value>> {
+    app.check_project(&h)?;
+    let st = app.store.lock().unwrap_or_else(|e| e.into_inner());
+    let node = st
+        .node(&id)
+        .ok_or_else(|| ApiError::not_found("no such node"))?;
+    let Some(head) = node.history.get(q.conv) else {
+        return Ok(Json(json!([])));
+    };
+    let chain = st.chain(head);
+    if q.format.as_deref() == Some("openai") {
+        return Ok(Json(Value::Array(
+            chain.iter().map(|e| e.msg.clone()).collect(),
+        )));
+    }
+    Ok(Json(serde_json::to_value(chain)?))
+}
+
+async fn show(State(app): S, h: HeaderMap, Path(id): Path<String>) -> ApiResult<Json<Value>> {
+    app.check_project(&h)?;
+    let st = app.store.lock().unwrap_or_else(|e| e.into_inner());
+    // A label name resolves to its node.
+    let id = st.label(&id).map(String::from).unwrap_or(id);
+    let rec = st
+        .get(&id)
+        .ok_or_else(|| ApiError::not_found(format!("{id} not found")))?;
+    let mut out = json!({"record": tagged(rec)});
+    match rec {
+        Record::Node(n) => {
+            out["children"] = json!(st.children(&n.id).iter().map(|c| &c.id).collect::<Vec<_>>());
+            out["notes"] = serde_json::to_value(st.notes_of(&n.id))?;
+            out["labels"] = json!(
+                st.labels()
+                    .into_iter()
+                    .filter(|(_, node)| *node == Some(n.id.as_str()))
+                    .map(|(l, _)| l)
+                    .collect::<Vec<_>>()
+            );
+            let started: Vec<&Session> = st
+                .scan(Some(Kind::Session), None)
+                .filter_map(|r| match r {
+                    Record::Session(s @ Session::Start { from, .. }) if *from == n.id => Some(s),
+                    _ => None,
+                })
+                .collect();
+            out["sessions_from"] = serde_json::to_value(started)?;
+            if let Some(sid) = n.by.strip_prefix("session:") {
+                out["made_by"] =
+                    json!({"start": st.session_start(sid), "stop": st.session_stop(sid)});
+            }
+        }
+        Record::Session(s) => {
+            let sid = s.session_id().to_string();
+            out["start"] = serde_json::to_value(st.session_start(&sid))?;
+            out["stop"] = serde_json::to_value(st.session_stop(&sid))?;
+            out["entries"] = json!(st.entries_by(&format!("session:{sid}")).len());
+            out["live"] = json!(
+                app.live
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .contains_key(&sid)
+            );
+        }
+        _ => {}
+    }
+    Ok(Json(out))
+}
+
+#[derive(Deserialize)]
+struct RecordsQ {
+    kind: Option<Kind>,
+    after: Option<String>,
+    by: Option<String>,
+    limit: Option<usize>,
+}
+
+async fn records(State(app): S, h: HeaderMap, Query(q): Query<RecordsQ>) -> ApiResult<Json<Value>> {
+    app.check_project(&h)?;
+    let st = app.store.lock().unwrap_or_else(|e| e.into_inner());
+    let limit = q.limit.unwrap_or(usize::MAX);
+    let out: Vec<Value> = st
+        .scan(q.kind, q.after.as_deref())
+        .filter(|r| q.by.as_deref().is_none_or(|b| record_by(r) == b))
+        .take(limit)
+        .map(tagged)
+        .collect();
+    Ok(Json(Value::Array(out)))
+}
+
+fn record_by(r: &Record) -> &str {
+    match r {
+        Record::Node(n) => &n.by,
+        Record::Entry(e) => &e.by,
+        Record::Session(Session::Start { by, .. }) | Record::Session(Session::Stop { by, .. }) => {
+            by
+        }
+        Record::Note(n) => &n.by,
+        Record::Label(l) => &l.by,
+    }
+}
+
+#[derive(Deserialize)]
+struct StreamQ {
+    after: Option<String>,
+}
+
+async fn stream_records(
+    State(app): S,
+    h: HeaderMap,
+    Query(q): Query<StreamQ>,
+) -> ApiResult<Sse<impl Stream<Item = Result<Event, Infallible>>>> {
+    app.check_project(&h)?;
+    // Subscribe before reading the backlog so nothing falls between the two; duplicates are skipped by ID.
+    let rx = app.events.subscribe();
+    let backlog: Vec<Record> = {
+        let st = app.store.lock().unwrap_or_else(|e| e.into_inner());
+        st.scan(None, q.after.as_deref()).cloned().collect()
+    };
+    let last = backlog
+        .last()
+        .map(|r| r.id().to_string())
+        .or(q.after.clone())
+        .unwrap_or_default();
+    let ev = |r: &Record| {
+        Ok(Event::default()
+            .id(r.id())
+            .event("record")
+            .data(serde_json::to_string(r).unwrap_or_default()))
+    };
+    let head = stream::iter(backlog.iter().map(ev).collect::<Vec<_>>());
+    let live = BroadcastStream::new(rx).filter_map(move |r| {
+        let last = last.clone();
+        async move {
+            match r {
+                Ok(r) if r.id() > last.as_str() => Some(Ok(Event::default()
+                    .id(r.id())
+                    .event("record")
+                    .data(serde_json::to_string(&r).unwrap_or_default()))),
+                _ => None,
+            }
+        }
+    });
+    Ok(Sse::new(head.chain(live)).keep_alive(KeepAlive::new().interval(Duration::from_secs(15))))
+}
+
+#[derive(Deserialize)]
+struct SessionsQ {
+    live: Option<u8>,
+}
+
+async fn sessions(
+    State(app): S,
+    h: HeaderMap,
+    Query(q): Query<SessionsQ>,
+) -> ApiResult<Json<Value>> {
+    app.check_project(&h)?;
+    let st = app.store.lock().unwrap_or_else(|e| e.into_inner());
+    let live = app.live.lock().unwrap_or_else(|e| e.into_inner());
+    let mut out = Vec::new();
+    for r in st.scan(Some(Kind::Session), None) {
+        if let Record::Session(s @ Session::Start { id, .. }) = r {
+            let l = live.get(id);
+            if q.live == Some(1) && l.is_none() {
+                continue;
+            }
+            out.push(json!({
+                "start": s,
+                "stop": st.session_stop(id),
+                "status": l.map(|l| l.status.as_str()).unwrap_or("stopped"),
+                "spent_usd": l.map(|l| l.spent_usd),
+                "calls": l.map(|l| l.calls),
+            }));
+        }
+    }
+    Ok(Json(Value::Array(out)))
+}
+
+async fn session(State(app): S, h: HeaderMap, Path(id): Path<String>) -> ApiResult<Json<Value>> {
+    app.check_project(&h)?;
+    let st = app.store.lock().unwrap_or_else(|e| e.into_inner());
+    let start = st
+        .session_start(&id)
+        .ok_or_else(|| ApiError::not_found("no such session"))?;
+    let live = app.live.lock().unwrap_or_else(|e| e.into_inner());
+    let l = live.get(&id);
+    Ok(Json(json!({
+        "start": start,
+        "stop": st.session_stop(&id),
+        "status": l.map(|l| l.status.as_str()).unwrap_or("stopped"),
+        "spent_usd": l.map(|l| l.spent_usd),
+        "calls": l.map(|l| l.calls),
+        "entries": st.entries_by(&format!("session:{id}")).len(),
+    })))
+}
+
+async fn labels(State(app): S, h: HeaderMap) -> ApiResult<Json<Value>> {
+    app.check_project(&h)?;
+    let st = app.store.lock().unwrap_or_else(|e| e.into_inner());
+    let m: BTreeMap<&str, Option<&str>> = st.labels().into_iter().collect();
+    Ok(Json(serde_json::to_value(m)?))
+}
+
+#[derive(Deserialize)]
+struct NotesQ {
+    kind: Option<String>,
+    to: Option<String>,
+    node: Option<String>,
+    after: Option<String>,
+}
+
+async fn get_notes(State(app): S, h: HeaderMap, Query(q): Query<NotesQ>) -> ApiResult<Json<Value>> {
+    app.check_project(&h)?;
+    let st = app.store.lock().unwrap_or_else(|e| e.into_inner());
+    let out: Vec<&Note> = st
+        .scan(Some(Kind::Note), q.after.as_deref())
+        .filter_map(|r| match r {
+            Record::Note(n) => Some(n),
+            _ => None,
+        })
+        .filter(|n| q.kind.as_deref().is_none_or(|k| n.kind == k))
+        .filter(|n| {
+            q.node
+                .as_deref()
+                .is_none_or(|x| n.node.as_deref() == Some(x))
+        })
+        .filter(|n| {
+            q.to.as_deref()
+                .is_none_or(|t| n.data.get("to").and_then(Value::as_str) == Some(t))
+        })
+        .collect();
+    Ok(Json(serde_json::to_value(out)?))
+}
+
+// ---------- proxy ----------
+
+async fn token_info(
+    State(app): S,
+    h: HeaderMap,
+    Path(token): Path<String>,
+) -> ApiResult<Json<Value>> {
+    app.check_proxy(&h)?;
+    let sid = app
+        .tokens
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(&token)
+        .cloned()
+        .ok_or_else(|| ApiError::not_found("unknown or expired token"))?;
+    let live = app.live.lock().unwrap_or_else(|e| e.into_inner());
+    let l = live
+        .get(&sid)
+        .ok_or_else(|| ApiError::not_found("session is not live"))?;
+    Ok(Json(json!({
+        "session": sid,
+        "node": l.node,
+        "model": l.model,
+        "limit_usd": l.limits.usd,
+        "spent_usd": l.spent_usd,
+        "calls": l.calls,
+        "limit_calls": l.limits.calls,
+        "active": l.spent_usd < l.limits.usd && l.calls < l.limits.calls && !l.stop_requested,
+    })))
+}
+
+#[derive(Deserialize)]
+struct CallReq {
+    token: String,
+    request: Value,
+    response: Value,
+    #[serde(default)]
+    meta: Data,
+}
+
+/// The proxy reports a finished model call; its messages become entries of the session's conversation.
+async fn record_call(State(app): S, h: HeaderMap, b: Bytes) -> ApiResult<Json<Value>> {
+    app.check_proxy(&h)?;
+    let req: CallReq = body(&b)?;
+    let sid = app
+        .tokens
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(&req.token)
+        .cloned()
+        .ok_or_else(|| ApiError::not_found("unknown or expired token"))?;
+    let messages = req
+        .request
+        .get("messages")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let message = req
+        .response
+        .get("message")
+        .cloned()
+        .ok_or_else(|| ApiError::invalid("response.message missing"))?;
+    let cost = req
+        .response
+        .pointer("/usage/cost")
+        .and_then(Value::as_f64)
+        .unwrap_or(0.0);
+    // Request parts other than messages: tools go to a blob (they repeat on every call), the rest stays inline.
+    let mut params = req.request.as_object().cloned().unwrap_or_default();
+    params.remove("messages");
+    let tools = params.remove("tools");
+    let mut resp_data = obj(json!({
+        "usage": req.response.get("usage"),
+        "served": {"model": req.response.get("model"), "provider": req.response.get("provider"), "id": req.response.get("id")},
+        "finish_reason": req.response.get("finish_reason"),
+        "request": {"params": params},
+    }));
+    if let Some(t) = tools.filter(|t| !t.is_null()) {
+        let sha = app.blob_put(serde_json::to_string(&t)?.as_bytes())?;
+        resp_data["request"]["tools"] = json!(ooz_types::blob_ref(&sha));
+    }
+    for (k, v) in req.meta {
+        resp_data.insert(k, v);
+    }
+    let mut live = app.live.lock().unwrap_or_else(|e| e.into_inner());
+    let l = live
+        .get_mut(&sid)
+        .ok_or_else(|| ApiError::not_found("session is not live"))?;
+    let entries = l
+        .conv
+        .plan_call(&format!("session:{sid}"), &messages, message, resp_data);
+    l.calls += 1;
+    l.spent_usd += cost;
+    let mut ids = Vec::new();
+    for e in entries {
+        ids.push(e.id.clone());
+        app.append(Record::Entry(e))?;
+    }
+    Ok(Json(
+        json!({"session": sid, "entries": ids, "spent_usd": l.spent_usd}),
+    ))
+}
+
+// ---------- bridge (session token) ----------
+
+fn msg_notes<'a>(
+    st: &'a ooz_store::Store,
+    after: Option<&str>,
+) -> impl Iterator<Item = &'a Note> + 'a {
+    st.scan(Some(Kind::Note), after).filter_map(|r| match r {
+        Record::Note(n) if n.kind == "msg" => Some(n),
+        _ => None,
+    })
+}
+
+fn note_view(n: &Note) -> Value {
+    json!({"id": n.id, "by": n.by, "to": n.data.get("to"), "text": n.data.get("text"), "re": n.data.get("re")})
+}
+
+async fn bridge_whoami(State(app): S, h: HeaderMap) -> ApiResult<Json<Value>> {
+    let sid = app.session_of(&h)?;
+    let live = app.live.lock().unwrap_or_else(|e| e.into_inner());
+    let l = live.get(&sid).ok_or_else(ApiError::unauthorized)?;
+    Ok(Json(
+        json!({"session": sid, "node": l.node, "agent": l.agent, "spent_usd": l.spent_usd, "limit_usd": l.limits.usd}),
+    ))
+}
+
+async fn bridge_channels(State(app): S, h: HeaderMap) -> ApiResult<Json<Value>> {
+    app.session_of(&h)?;
+    let st = app.store.lock().unwrap_or_else(|e| e.into_inner());
+    let mut chans: BTreeMap<String, (usize, String)> = BTreeMap::new();
+    for n in msg_notes(&st, None) {
+        if let Some(to) = n
+            .data
+            .get("to")
+            .and_then(Value::as_str)
+            .filter(|t| t.starts_with('#'))
+        {
+            let e = chans.entry(to.to_string()).or_insert((0, String::new()));
+            e.0 += 1;
+            e.1 = n.id.clone();
+        }
+    }
+    Ok(Json(Value::Array(
+        chans
+            .into_iter()
+            .map(|(c, (n, last))| json!({"channel": c, "messages": n, "last": last}))
+            .collect(),
+    )))
+}
+
+#[derive(Deserialize)]
+struct ReadQ {
+    to: String,
+    after: Option<String>,
+    limit: Option<usize>,
+}
+
+async fn bridge_read(
+    State(app): S,
+    h: HeaderMap,
+    Query(q): Query<ReadQ>,
+) -> ApiResult<Json<Value>> {
+    app.session_of(&h)?;
+    let st = app.store.lock().unwrap_or_else(|e| e.into_inner());
+    let out: Vec<Value> = msg_notes(&st, q.after.as_deref())
+        .filter(|n| n.data.get("to").and_then(Value::as_str) == Some(q.to.as_str()))
+        .take(q.limit.unwrap_or(50).min(200))
+        .map(note_view)
+        .collect();
+    Ok(Json(Value::Array(out)))
+}
+
+#[derive(Deserialize)]
+struct InboxQ {
+    after: Option<String>,
+}
+
+/// Messages to this session, to its agent label, and replies to its own messages.
+async fn bridge_inbox(
+    State(app): S,
+    h: HeaderMap,
+    Query(q): Query<InboxQ>,
+) -> ApiResult<Json<Value>> {
+    let sid = app.session_of(&h)?;
+    let agent = app
+        .live
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(&sid)
+        .and_then(|l| l.agent.clone());
+    let st = app.store.lock().unwrap_or_else(|e| e.into_inner());
+    let me = format!("session:{sid}");
+    let mine: Vec<String> = msg_notes(&st, None)
+        .filter(|n| n.by == me)
+        .map(|n| n.id.clone())
+        .collect();
+    let out: Vec<Value> = msg_notes(&st, q.after.as_deref())
+        .filter(|n| {
+            let to = n.data.get("to").and_then(Value::as_str).unwrap_or("");
+            let re = n.data.get("re").and_then(Value::as_str).unwrap_or("");
+            to == me
+                || agent.as_deref().is_some_and(|a| to == format!("@{a}"))
+                || mine.iter().any(|m| m == re)
+        })
+        .map(note_view)
+        .collect();
+    Ok(Json(Value::Array(out)))
+}
+
+#[derive(Deserialize)]
+struct PostReq {
+    to: String,
+    text: String,
+    re: Option<String>,
+    via: Option<String>,
+}
+
+async fn bridge_post(State(app): S, h: HeaderMap, b: Bytes) -> ApiResult<Json<Value>> {
+    let sid = app.session_of(&h)?;
+    let req: PostReq = body(&b)?;
+    if req.text.len() > 2048 {
+        return Err(ApiError::invalid(
+            "text over 2 KB; put larger content in a file",
+        ));
+    }
+    if !(req.to.starts_with('#') || req.to.starts_with('@') || req.to.starts_with("session:")) {
+        return Err(ApiError::invalid(
+            "to must be #channel, @agent or session:<id>",
+        ));
+    }
+    {
+        let mut live = app.live.lock().unwrap_or_else(|e| e.into_inner());
+        let l = live.get_mut(&sid).ok_or_else(ApiError::unauthorized)?;
+        l.posts.retain(|t| t.elapsed() < Duration::from_secs(60));
+        if l.posts.len() >= 10 {
+            return Err(ApiError::new(
+                StatusCode::TOO_MANY_REQUESTS,
+                "rate_limited",
+                "10 messages per minute",
+            ));
+        }
+        l.posts.push(Instant::now());
+    }
+    let n = Note {
+        id: new_id(),
+        by: format!("session:{sid}"),
+        node: None,
+        kind: "msg".into(),
+        data: obj(
+            json!({"to": req.to, "text": req.text, "re": req.re, "via": req.via.unwrap_or_else(|| "cli".into())}),
+        ),
+    };
+    app.append(Record::Note(n.clone()))?;
+    Ok(Json(note_view(&n)))
+}

@@ -4,6 +4,8 @@
 //! not JSON records). Every record has a few fields the core reads plus a free `data` map, so new conventions need
 //! no schema change. IDs are ULIDs (the first 10 characters encode the creation time in milliseconds).
 
+pub mod local;
+
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::sync::Mutex;

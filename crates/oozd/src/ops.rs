@@ -1,0 +1,756 @@
+//! Write operations that touch machines: create, fork/run (sessions), judge.
+
+use crate::app::{ApiError, ApiResult, App, Limits, Live, fingerprint, new_secret, obj, render};
+use crate::conv::ConvIndex;
+use crate::plugin::Pool;
+use base64::Engine;
+use ooz_types::{
+    Data, Harness, Label, ModelRoute, Node, NodeOp, Note, Record, Session, StopReason, WorldRef,
+    blob_ref, new_id,
+};
+use serde::Deserialize;
+use serde_json::{Map, Value, json};
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+const BRIDGE_PATH: &str = "/opt/ooz/bin/ooz-bridge";
+
+#[derive(Deserialize)]
+pub struct WorldSpec {
+    pub backend: String,
+    /// Passed to the plugin's `create`; oozd itself reads `setup`, `files` and `workdir`.
+    #[serde(default)]
+    pub recipe: Value,
+}
+
+#[derive(Deserialize)]
+pub struct CreateReq {
+    pub world: WorldSpec,
+    pub harness: Harness,
+    pub model: ModelRoute,
+    #[serde(default)]
+    pub files: Map<String, Value>,
+    pub label: Option<String>,
+    pub why: Option<String>,
+}
+
+/// Build a world from a recipe, install the harness and the bridge, freeze the disk, write a `create` node.
+pub async fn create(app: &Arc<App>, req: CreateReq) -> ApiResult<Node> {
+    let pool = app.pool(&req.world.backend)?;
+    let t0 = Instant::now();
+    let live = pool.create(&req.world.recipe).await?;
+    let res = prepare_world(app, &pool, &live, &req).await;
+    let frozen = match res {
+        Ok(log) => match pool.freeze(&live, &["disk"]).await {
+            Ok(snap) => Ok((snap, log)),
+            Err(e) => Err(ApiError::from(e)),
+        },
+        Err(e) => Err(e),
+    };
+    let _ = pool.destroy(&live).await;
+    let ((snapshot, holds), log) = frozen?;
+    let log_sha = app.blob_put(log.as_bytes())?;
+    let node = Node {
+        id: new_id(),
+        parents: vec![],
+        op: NodeOp::Create,
+        by: app.user.clone(),
+        why: req.why.clone(),
+        model: req.model,
+        harness: req.harness,
+        history: vec![],
+        world: Some(WorldRef {
+            backend: req.world.backend.clone(),
+            snapshot,
+            holds,
+            recipe: req.world.recipe,
+        }),
+        data: obj(
+            json!({"setup_log": blob_ref(&log_sha), "create_s": t0.elapsed().as_secs_f64().round()}),
+        ),
+    };
+    app.append(Record::Node(Box::new(node.clone())))?;
+    if let Some(l) = req.label {
+        move_label(app, &l, Some(&node.id), &app.user.clone())?;
+    }
+    Ok(node)
+}
+
+async fn prepare_world(
+    app: &Arc<App>,
+    pool: &Pool,
+    live: &str,
+    req: &CreateReq,
+) -> ApiResult<String> {
+    let mut log = String::new();
+    let recipe = &req.world.recipe;
+    // Setup runs from / (the workdir is for the harness and often comes from setup itself, e.g. a git clone).
+    let env = recipe.get("env").cloned().unwrap_or(json!({}));
+    let mut steps: Vec<String> = recipe
+        .get("setup")
+        .and_then(Value::as_array)
+        .map(|a| {
+            a.iter()
+                .filter_map(|v| v.as_str().map(String::from))
+                .collect()
+        })
+        .unwrap_or_default();
+    if !req.harness.install.trim().is_empty() {
+        steps.push(req.harness.install.clone());
+    }
+    let mut files: Vec<(String, Value)> = Vec::new();
+    for src in [
+        recipe.get("files").and_then(Value::as_object),
+        Some(&req.files),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        for (k, v) in src {
+            files.push((k.clone(), v.clone()));
+        }
+    }
+    // Files first (setup may use them), then setup steps, then the harness install.
+    for (path, v) in &files {
+        let (bytes, mode) = file_bytes(v)?;
+        pool.write(live, path, &bytes, mode.as_deref()).await?;
+        log.push_str(&format!("$ write {path} ({} bytes)\n", bytes.len()));
+    }
+    for step in &steps {
+        let r = pool.exec(live, step, &env, None, 1800).await?;
+        log.push_str(&format!(
+            "$ {step}\n{}{}[exit {}]\n",
+            r.stdout, r.stderr, r.exit
+        ));
+        if r.exit != 0 {
+            let tail: String = r
+                .stderr
+                .chars()
+                .rev()
+                .take(800)
+                .collect::<Vec<_>>()
+                .into_iter()
+                .rev()
+                .collect();
+            return Err(ApiError::new(
+                axum::http::StatusCode::BAD_GATEWAY,
+                "provider_error",
+                format!("setup step failed ({}): {step}\n{tail}", r.exit),
+            ));
+        }
+    }
+    // The bridge binary for the machine's CPU, if it has been built (scripts/build-bridge.sh).
+    let caps = pool.caps().await?;
+    let arch = caps.get("arch").and_then(Value::as_str).unwrap_or("x86_64");
+    let bridge = app
+        .cfg
+        .repo
+        .join("target")
+        .join("bridge")
+        .join(arch)
+        .join("ooz-bridge");
+    match std::fs::read(&bridge) {
+        Ok(bytes) => {
+            pool.write(live, BRIDGE_PATH, &bytes, Some("755")).await?;
+            let r = pool.exec(live, &format!("ln -sf {BRIDGE_PATH} /usr/local/bin/ooz-bridge 2>/dev/null || sudo ln -sf {BRIDGE_PATH} /usr/local/bin/ooz-bridge"), &json!({}), None, 60).await?;
+            log.push_str(&format!(
+                "$ install ooz-bridge ({arch}, {} bytes) [exit {}]\n",
+                bytes.len(),
+                r.exit
+            ));
+        }
+        Err(_) => log.push_str(&format!(
+            "# ooz-bridge for {arch} not built, skipped ({})\n",
+            bridge.display()
+        )),
+    }
+    Ok(log)
+}
+
+/// A file value: plain text, or `{"b64": "...", "mode": "755"}`, or `{"text": "...", "mode": "755"}`.
+fn file_bytes(v: &Value) -> ApiResult<(Vec<u8>, Option<String>)> {
+    match v {
+        Value::String(s) => Ok((s.as_bytes().to_vec(), None)),
+        Value::Object(o) => {
+            let mode = o.get("mode").and_then(Value::as_str).map(String::from);
+            if let Some(t) = o.get("text").and_then(Value::as_str) {
+                return Ok((t.as_bytes().to_vec(), mode));
+            }
+            let b = o
+                .get("b64")
+                .and_then(Value::as_str)
+                .ok_or_else(|| ApiError::invalid("file needs text or b64"))?;
+            let bytes = base64::engine::general_purpose::STANDARD
+                .decode(b)
+                .map_err(|e| ApiError::invalid(e.to_string()))?;
+            Ok((bytes, mode))
+        }
+        _ => Err(ApiError::invalid("file must be text or an object")),
+    }
+}
+
+pub fn move_label(app: &App, name: &str, node: Option<&str>, by: &str) -> ApiResult<Label> {
+    if name.is_empty() || name.contains(char::is_whitespace) {
+        return Err(ApiError::invalid("bad label name"));
+    }
+    let l = Label {
+        id: new_id(),
+        by: by.to_string(),
+        label: name.to_string(),
+        node: node.map(String::from),
+        data: Data::new(),
+    };
+    app.append(Record::Label(l.clone()))?;
+    Ok(l)
+}
+
+// ---------- sessions ----------
+
+#[derive(Deserialize, Default)]
+pub struct Overrides {
+    pub model: Option<ModelRoute>,
+    pub harness: Option<Harness>,
+}
+
+#[derive(Deserialize, Default)]
+pub struct ForkReq {
+    #[serde(default)]
+    pub n: Option<usize>,
+    #[serde(default)]
+    pub overrides: Option<Overrides>,
+    #[serde(default)]
+    pub env: Map<String, Value>,
+    pub stdin: Option<String>,
+    pub limits: Option<Limits>,
+    pub why: Option<String>,
+    /// Agent label: moved to each new node when its session ends (only sensible with n = 1).
+    pub advance: Option<String>,
+}
+
+/// Start n sessions from a node. With overrides, first write one `fork` node with the swapped parts.
+pub async fn fork(app: &Arc<App>, node_id: &str, req: ForkReq) -> ApiResult<Value> {
+    let parent = get_node(app, node_id)?;
+    let n = req.n.unwrap_or(1);
+    if n == 0 || n > 16 {
+        return Err(ApiError::invalid("n must be 1..16"));
+    }
+    let mut base = parent.clone();
+    let mut fork_node = None;
+    if let Some(o) = &req.overrides
+        && (o.model.is_some() || o.harness.is_some())
+    {
+        let mut changed = Vec::new();
+        let mut f = parent.clone();
+        f.id = new_id();
+        f.parents = vec![parent.id.clone()];
+        f.op = NodeOp::Fork;
+        f.by = app.user.clone();
+        f.why = req.why.clone();
+        f.data = Data::new();
+        if let Some(m) = &o.model {
+            f.model = m.clone();
+            changed.push("model");
+        }
+        if let Some(h) = &o.harness {
+            f.harness = h.clone();
+            changed.push("harness");
+        }
+        f.data.insert("changed".into(), json!(changed));
+        app.append(Record::Node(Box::new(f.clone())))?;
+        fork_node = Some(f.id.clone());
+        base = f;
+    }
+    let mut sessions = Vec::new();
+    let mut handles = Vec::new();
+    for _ in 0..n {
+        let app = app.clone();
+        let base = base.clone();
+        let opts = SessionOpts {
+            env: req.env.clone(),
+            stdin: req.stdin.clone(),
+            limits: req.limits.clone().unwrap_or_else(Limits::standard),
+            advance: if n == 1 { req.advance.clone() } else { None },
+            by: app.user.clone(),
+        };
+        handles.push(tokio::spawn(async move {
+            start_session(&app, base, opts).await
+        }));
+    }
+    for h in handles {
+        match h.await {
+            Ok(Ok(sid)) => sessions.push(sid),
+            Ok(Err(e)) => return Err(e),
+            Err(e) => return Err(ApiError::internal(e.to_string())),
+        }
+    }
+    Ok(json!({"fork_node": fork_node, "sessions": sessions}))
+}
+
+pub struct SessionOpts {
+    pub env: Map<String, Value>,
+    pub stdin: Option<String>,
+    pub limits: Limits,
+    pub advance: Option<String>,
+    pub by: String,
+}
+
+fn get_node(app: &App, id: &str) -> ApiResult<Node> {
+    app.store
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .node(id)
+        .cloned()
+        .ok_or_else(|| ApiError::not_found(format!("node {id} not found")))
+}
+
+async fn start_session(app: &Arc<App>, node: Node, opts: SessionOpts) -> ApiResult<String> {
+    let world = node
+        .world
+        .clone()
+        .ok_or_else(|| ApiError::invalid("node has no world"))?;
+    let pool = app.pool(&world.backend)?;
+    let lives = pool.restore(&world.snapshot, 1).await?;
+    let sandbox = lives
+        .into_iter()
+        .next()
+        .ok_or_else(|| ApiError::internal("restore returned no machine"))?;
+    let token = new_secret("ooz_s_");
+    let sid = new_id();
+    let start = Session::Start {
+        id: sid.clone(),
+        by: opts.by.clone(),
+        from: node.id.clone(),
+        sandbox: sandbox.clone(),
+        data: obj(json!({
+            "backend": world.backend,
+            "token_id": fingerprint(&token),
+            "limits": opts.limits,
+            "advance": opts.advance,
+            "env": opts.env.keys().collect::<Vec<_>>(),
+        })),
+    };
+    if let Err(e) = app.append(Record::Session(start)) {
+        let _ = pool.destroy(&sandbox).await;
+        return Err(e);
+    }
+    let conv = {
+        let st = app.store.lock().unwrap_or_else(|e| e.into_inner());
+        ConvIndex::from_heads(&st, &node.history)
+    };
+    app.live.lock().unwrap_or_else(|e| e.into_inner()).insert(
+        sid.clone(),
+        Live {
+            node: node.id.clone(),
+            backend: world.backend.clone(),
+            sandbox: sandbox.clone(),
+            token: token.clone(),
+            model: node.model.clone(),
+            limits: opts.limits.clone(),
+            started: Instant::now(),
+            conv,
+            spent_usd: 0.0,
+            calls: 0,
+            status: "starting".into(),
+            stop_requested: false,
+            agent: opts.advance.clone(),
+            posts: Vec::new(),
+        },
+    );
+    app.tokens
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(token.clone(), sid.clone());
+
+    match launch(app, &pool, &node, &world, &sandbox, &sid, &token, &opts).await {
+        Ok(proc) => {
+            set_status(app, &sid, "running");
+            let app2 = app.clone();
+            let sid2 = sid.clone();
+            tokio::spawn(async move { monitor(app2, pool, node, sid2, proc, opts.advance).await });
+        }
+        Err(e) => {
+            let msg = e.message.clone();
+            finish(
+                app,
+                &pool,
+                &node,
+                &sid,
+                None,
+                None,
+                StopReason::Error,
+                Some(msg),
+                None,
+            )
+            .await;
+        }
+    }
+    Ok(sid)
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn launch(
+    app: &Arc<App>,
+    pool: &Pool,
+    node: &Node,
+    world: &WorldRef,
+    sandbox: &str,
+    sid: &str,
+    token: &str,
+    opts: &SessionOpts,
+) -> ApiResult<String> {
+    let (oozd_url, proxy_url) = app.public_urls(&world.backend);
+    let mut vars: HashMap<&str, String> = HashMap::new();
+    vars.insert("proxy.url", proxy_url.clone());
+    vars.insert("oozd.url", oozd_url.clone());
+    vars.insert("session.token", token.to_string());
+    vars.insert("session.id", sid.to_string());
+    vars.insert("node.id", node.id.clone());
+    vars.insert("model.name", node.model.name.clone());
+    let session_json = json!({"oozd_url": oozd_url, "token": token, "session": sid, "node": node.id, "agent": opts.advance});
+    pool.write(
+        sandbox,
+        "/run/ooz/session.json",
+        serde_json::to_string_pretty(&session_json)?.as_bytes(),
+        Some("644"),
+    )
+    .await?;
+    if let Some(files) = node.harness.extra.get("files").and_then(Value::as_object) {
+        for (path, v) in files {
+            let (bytes, mode) = file_bytes(v)?;
+            let text = render(&String::from_utf8_lossy(&bytes), &vars);
+            pool.write(sandbox, path, text.as_bytes(), mode.as_deref())
+                .await?;
+        }
+    }
+    let mut env = Map::new();
+    for (k, v) in &node.harness.env {
+        env.insert(
+            k.clone(),
+            Value::String(render(v.as_str().unwrap_or(""), &vars)),
+        );
+    }
+    for (k, v) in &opts.env {
+        env.insert(k.clone(), v.clone());
+    }
+    env.insert("OOZ_URL".into(), json!(oozd_url));
+    env.insert("OOZ_TOKEN".into(), json!(token));
+    env.insert("OOZ_SESSION".into(), json!(sid));
+    env.insert("OOZ_NODE".into(), json!(node.id));
+    let cmd = render(&node.harness.run, &vars);
+    let workdir = node
+        .harness
+        .extra
+        .get("workdir")
+        .and_then(Value::as_str)
+        .or_else(|| world.recipe.get("workdir").and_then(Value::as_str));
+    Ok(pool
+        .spawn(
+            sandbox,
+            &cmd,
+            &Value::Object(env),
+            workdir,
+            opts.stdin.as_deref(),
+        )
+        .await?)
+}
+
+fn set_status(app: &App, sid: &str, status: &str) {
+    if let Some(l) = app
+        .live
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get_mut(sid)
+    {
+        l.status = status.to_string();
+    }
+}
+
+async fn monitor(
+    app: Arc<App>,
+    pool: Arc<Pool>,
+    node: Node,
+    sid: String,
+    proc: String,
+    advance: Option<String>,
+) {
+    let mut errors = 0;
+    let (exit, reason, error) = loop {
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+        let (wall_over, stop, budget_over) = {
+            let live = app.live.lock().unwrap_or_else(|e| e.into_inner());
+            match live.get(&sid) {
+                Some(l) => (
+                    l.started.elapsed().as_secs() > l.limits.wall_s,
+                    l.stop_requested,
+                    l.spent_usd >= l.limits.usd || l.calls >= l.limits.calls,
+                ),
+                None => return,
+            }
+        };
+        if stop {
+            break (None, StopReason::Killed, None);
+        }
+        if wall_over {
+            break (None, StopReason::Limit, Some("wall time limit".to_string()));
+        }
+        let sandbox = app
+            .live
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&sid)
+            .map(|l| l.sandbox.clone())
+            .unwrap_or_default();
+        match pool.proc_status(&sandbox, &proc).await {
+            Ok(Some(code)) => {
+                let reason = if budget_over {
+                    StopReason::Limit
+                } else {
+                    StopReason::Exit
+                };
+                break (Some(code), reason, None);
+            }
+            Ok(None) => errors = 0,
+            Err(e) => {
+                errors += 1;
+                if errors >= 5 {
+                    break (None, StopReason::Lost, Some(e.to_string()));
+                }
+            }
+        }
+    };
+    finish(
+        &app,
+        &pool,
+        &node,
+        &sid,
+        Some(&proc),
+        exit,
+        reason,
+        error,
+        advance,
+    )
+    .await;
+}
+
+/// End a session: collect output, freeze the disk, write the `play` node and the stop record, drop the token.
+#[allow(clippy::too_many_arguments)]
+async fn finish(
+    app: &Arc<App>,
+    pool: &Pool,
+    from: &Node,
+    sid: &str,
+    proc: Option<&str>,
+    exit: Option<i64>,
+    reason: StopReason,
+    error: Option<String>,
+    advance: Option<String>,
+) {
+    set_status(app, sid, "stopping");
+    let Some((sandbox, token, started, heads, spent, calls, backend)) = ({
+        let live = app.live.lock().unwrap_or_else(|e| e.into_inner());
+        live.get(sid).map(|l| {
+            (
+                l.sandbox.clone(),
+                l.token.clone(),
+                l.started,
+                l.conv.heads.clone(),
+                l.spent_usd,
+                l.calls,
+                l.backend.clone(),
+            )
+        })
+    }) else {
+        return;
+    };
+    // The model route closes first, so nothing lands after the freeze.
+    app.tokens
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(&token);
+    let mut data = obj(json!({
+        "exit_code": exit,
+        "calls": calls,
+        "usd": {"model": (spent * 1e6).round() / 1e6},
+        "wall_s": started.elapsed().as_secs(),
+    }));
+    if let Some(p) = proc
+        && let Ok((out, err)) = pool.proc_output(&sandbox, p).await
+    {
+        for (k, text) in [("stdout", out), ("stderr", err)] {
+            if !text.is_empty()
+                && let Ok(sha) = app.blob_put(text.as_bytes())
+            {
+                data.insert(k.into(), json!(blob_ref(&sha)));
+            }
+        }
+    }
+    let mut error = error;
+    let mut node_id = None;
+    match pool.freeze(&sandbox, &["disk"]).await {
+        Ok((snapshot, holds)) => {
+            let recipe = from
+                .world
+                .as_ref()
+                .map(|w| w.recipe.clone())
+                .unwrap_or(Value::Null);
+            let node = Node {
+                id: new_id(),
+                parents: vec![from.id.clone()],
+                op: NodeOp::Play,
+                by: format!("session:{sid}"),
+                why: None,
+                model: from.model.clone(),
+                harness: from.harness.clone(),
+                history: heads,
+                world: Some(WorldRef {
+                    backend,
+                    snapshot,
+                    holds,
+                    recipe,
+                }),
+                data: Data::new(),
+            };
+            match app.append(Record::Node(Box::new(node.clone()))) {
+                Ok(_) => node_id = Some(node.id.clone()),
+                Err(e) => {
+                    error = Some(format!(
+                        "{}; node: {}",
+                        error.unwrap_or_default(),
+                        e.message
+                    ))
+                }
+            }
+        }
+        Err(e) => error = Some(format!("{}; freeze: {e}", error.unwrap_or_default())),
+    }
+    let _ = pool.destroy(&sandbox).await;
+    if let Some(e) = &error {
+        data.insert("error".into(), json!(e));
+    }
+    let reason = if node_id.is_none() && reason == StopReason::Exit {
+        StopReason::Error
+    } else {
+        reason
+    };
+    let stop = Session::Stop {
+        id: new_id(),
+        by: "core".into(),
+        session: sid.to_string(),
+        reason,
+        node: node_id.clone(),
+        data,
+    };
+    if let Err(e) = app.append(Record::Session(stop)) {
+        tracing::error!(session = sid, "cannot write stop: {}", e.message);
+    }
+    app.live
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(sid);
+    if let (Some(label), Some(n)) = (advance, node_id) {
+        let _ = move_label(app, &label, Some(&n), &format!("session:{sid}"));
+    }
+}
+
+// ---------- judge ----------
+
+#[derive(Deserialize)]
+pub struct JudgeSpec {
+    pub name: String,
+    #[serde(default)]
+    pub source: String,
+    #[serde(default)]
+    pub version: String,
+    pub run: String,
+    /// File name → content (`{"b64": ...}` or text); written under /judge/.
+    #[serde(default)]
+    pub files: Map<String, Value>,
+    #[serde(default = "judge_timeout")]
+    pub timeout_s: u64,
+}
+fn judge_timeout() -> u64 {
+    600
+}
+
+#[derive(Deserialize)]
+pub struct JudgeReq {
+    pub judge: JudgeSpec,
+}
+
+/// Run a non-AI judge in a fresh copy of the node's world and pin its verdict to the node.
+pub async fn judge(app: &Arc<App>, node_id: &str, req: JudgeReq) -> ApiResult<Note> {
+    let node = get_node(app, node_id)?;
+    let world = node
+        .world
+        .clone()
+        .ok_or_else(|| ApiError::invalid("node has no world"))?;
+    let pool = app.pool(&world.backend)?;
+    let spec = req.judge;
+    let t0 = Instant::now();
+    let live = pool
+        .restore(&world.snapshot, 1)
+        .await?
+        .into_iter()
+        .next()
+        .ok_or_else(|| ApiError::internal("restore returned no machine"))?;
+    let result = async {
+        for (name, v) in &spec.files {
+            if name.contains('/') || name.starts_with('.') {
+                return Err(ApiError::invalid(format!("bad judge file name {name}")));
+            }
+            let (bytes, mode) = file_bytes(v)?;
+            pool.write(&live, &format!("/judge/{name}"), &bytes, mode.as_deref())
+                .await?;
+        }
+        let workdir = world.recipe.get("workdir").and_then(Value::as_str);
+        Ok(pool
+            .exec(&live, &spec.run, &json!({}), workdir, spec.timeout_s)
+            .await?)
+    }
+    .await;
+    let _ = pool.destroy(&live).await;
+    let r = result?;
+    let output = format!("== stdout ==\n{}\n== stderr ==\n{}", r.stdout, r.stderr);
+    let sha = app.blob_put(output.as_bytes())?;
+    let parsed: Option<Map<String, Value>> = r.stdout.lines().rev().find_map(|l| {
+        serde_json::from_str::<Value>(l.trim())
+            .ok()
+            .and_then(|v| v.as_object().cloned())
+            .filter(|o| o.contains_key("score"))
+    });
+    let mut data = obj(json!({
+        "judge": {"name": spec.name, "source": spec.source, "version": spec.version},
+        "exit": r.exit,
+        "output": blob_ref(&sha),
+        "judge_s": t0.elapsed().as_secs(),
+    }));
+    match parsed {
+        Some(o) => {
+            data.insert(
+                "score".into(),
+                o.get("score").cloned().unwrap_or(Value::Null),
+            );
+            data.insert("result".into(), Value::Object(o));
+        }
+        None => {
+            data.insert("score".into(), Value::Null);
+            data.insert("error".into(), json!("no JSON line with a score on stdout"));
+        }
+    }
+    if r.exit != 0 && !data.contains_key("error") {
+        data.insert(
+            "error".into(),
+            json!(format!("judge exited with {}", r.exit)),
+        );
+    }
+    let note = Note {
+        id: new_id(),
+        by: format!("judge:{}", spec.name),
+        node: Some(node.id.clone()),
+        kind: "verdict".into(),
+        data,
+    };
+    app.append(Record::Note(note.clone()))?;
+    Ok(note)
+}

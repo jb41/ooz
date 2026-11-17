@@ -1,0 +1,22 @@
+[package]
+name = "oozd"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+ooz-types = { path = "../ooz-types" }
+ooz-store = { path = "../ooz-store" }
+anyhow.workspace = true
+axum = "0.8"
+base64 = "0.22"
+clap = { version = "4", features = ["derive"] }
+futures-util = "0.3"
+hex.workspace = true
+rand = "0.9"
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tokio = { version = "1", features = ["full"] }
+tokio-stream = { version = "0.1", features = ["sync"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }

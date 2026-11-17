@@ -57,8 +57,9 @@ def sh(c, cmd, env=None, workdir=None):
 
 
 def caps(_):
+    arch = {"arm64": "aarch64", "amd64": "x86_64"}.get(client.info().get("Architecture", ""), client.info().get("Architecture", ""))
     return {"backend": "docker", "disk_snapshot": True, "ram_snapshot": False, "fork_max": 64,
-            "screen": False, "gpu": False, "os": ["linux"]}
+            "screen": False, "gpu": False, "os": ["linux"], "arch": arch}
 
 
 def create(p):

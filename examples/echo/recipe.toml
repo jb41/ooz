@@ -1,0 +1,7 @@
+# Smallest world: plain Debian, one setup step. For testing oozd without a model.
+backend = "docker"
+
+[recipe]
+image = "debian:bookworm-slim"
+workdir = "/work"
+setup = ["mkdir -p /work && echo created > /work/created"]
