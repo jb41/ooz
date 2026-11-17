@@ -1,0 +1,332 @@
+//! Record types shared by every ooz module.
+//!
+//! Six kinds of records, all append-only: node, entry, session (start and stop), note, label, and blobs (raw files,
+//! not JSON records). Every record has a few fields the core reads plus a free `data` map, so new conventions need
+//! no schema change. IDs are ULIDs (the first 10 characters encode the creation time in milliseconds).
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+use std::sync::Mutex;
+
+pub type Data = Map<String, Value>;
+
+static GEN: Mutex<Option<ulid::Generator>> = Mutex::new(None);
+
+/// A new ULID, strictly increasing within this process so append order equals ID order.
+pub fn new_id() -> String {
+    let mut g = GEN.lock().unwrap_or_else(|e| e.into_inner());
+    let generator = g.get_or_insert_with(ulid::Generator::new);
+    match generator.generate() {
+        Ok(id) => id.to_string(),
+        // Overflow of the random part within one millisecond: fall back to a fresh ULID.
+        Err(_) => ulid::Ulid::new().to_string(),
+    }
+}
+
+/// Creation time of a record, decoded from its ULID (milliseconds since the Unix epoch).
+pub fn id_millis(id: &str) -> Option<u64> {
+    ulid::Ulid::from_string(id).ok().map(|u| u.timestamp_ms())
+}
+
+/// The kind of a stored record; also the name of its JSONL file.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[serde(rename_all = "snake_case")]
+pub enum Kind {
+    Node,
+    Entry,
+    Session,
+    Note,
+    Label,
+}
+
+impl Kind {
+    pub const ALL: [Kind; 5] = [
+        Kind::Node,
+        Kind::Entry,
+        Kind::Session,
+        Kind::Note,
+        Kind::Label,
+    ];
+
+    pub fn file_name(self) -> &'static str {
+        match self {
+            Kind::Node => "nodes.jsonl",
+            Kind::Entry => "entries.jsonl",
+            Kind::Session => "sessions.jsonl",
+            Kind::Note => "notes.jsonl",
+            Kind::Label => "labels.jsonl",
+        }
+    }
+}
+
+/// How a node came to be.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum NodeOp {
+    /// From nothing: a world built from a recipe.
+    Create,
+    /// A copy of the first parent with some parts swapped, without anyone running.
+    Fork,
+    /// Written by a session: the agent ran between the parent and this node.
+    Play,
+}
+
+/// Where the proxy routes model calls (upstream). `key_env` names the variable holding the key on the proxy side.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct ModelRoute {
+    pub api: String,
+    pub url: String,
+    pub name: String,
+    pub key_env: String,
+    #[serde(default, skip_serializing_if = "Map::is_empty")]
+    pub sampling: Data,
+}
+
+/// Where to get the harness and how to start it. Free-form beyond the listed fields.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Harness {
+    pub kind: String,
+    #[serde(rename = "where")]
+    pub where_: String,
+    pub api: String,
+    pub source: String,
+    #[serde(default)]
+    pub version: String,
+    #[serde(default)]
+    pub install: String,
+    pub run: String,
+    #[serde(default, skip_serializing_if = "Map::is_empty")]
+    pub env: Data,
+    #[serde(flatten)]
+    pub extra: Data,
+}
+
+/// Handle of a frozen world at a sandbox provider plus a recipe to rebuild it.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct WorldRef {
+    pub backend: String,
+    pub snapshot: String,
+    pub holds: Vec<String>,
+    #[serde(default)]
+    pub recipe: Value,
+}
+
+/// A frozen moment of an agent and its world. Immutable.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Node {
+    pub id: String,
+    pub parents: Vec<String>,
+    pub op: NodeOp,
+    pub by: String,
+    pub why: Option<String>,
+    pub model: ModelRoute,
+    pub harness: Harness,
+    /// Heads of the conversations seen by the proxy, most recently active first. Empty: no model call yet.
+    pub history: Vec<String>,
+    pub world: Option<WorldRef>,
+    #[serde(default)]
+    pub data: Data,
+}
+
+/// One message of a conversation, exactly as an OpenAI Chat message in `msg`, linked to the previous one.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Entry {
+    pub id: String,
+    pub prev: Option<String>,
+    pub by: String,
+    pub msg: Value,
+    #[serde(default)]
+    pub data: Data,
+}
+
+/// Why a session stopped.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum StopReason {
+    Exit,
+    Sleep,
+    Limit,
+    Killed,
+    Error,
+    Lost,
+}
+
+/// A session is the time one machine runs. Two records: start and stop; the session ID is the start record's ID.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Session {
+    Start {
+        id: String,
+        by: String,
+        from: String,
+        sandbox: String,
+        #[serde(default)]
+        data: Data,
+    },
+    Stop {
+        id: String,
+        by: String,
+        session: String,
+        reason: StopReason,
+        node: Option<String>,
+        #[serde(default)]
+        data: Data,
+    },
+}
+
+impl Session {
+    pub fn id(&self) -> &str {
+        match self {
+            Session::Start { id, .. } | Session::Stop { id, .. } => id,
+        }
+    }
+    /// The session this record belongs to (its own ID for a start record).
+    pub fn session_id(&self) -> &str {
+        match self {
+            Session::Start { id, .. } => id,
+            Session::Stop { session, .. } => session,
+        }
+    }
+}
+
+/// A note pinned to a node, or a loose message when `node` is null. Kinds by convention: verdict, lesson, status,
+/// msg, wake.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Note {
+    pub id: String,
+    pub by: String,
+    pub node: Option<String>,
+    pub kind: String,
+    #[serde(default)]
+    pub data: Data,
+}
+
+/// A label move. The current position of a label is its last record; `node: null` removes the label.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Label {
+    pub id: String,
+    pub by: String,
+    pub label: String,
+    pub node: Option<String>,
+    #[serde(default)]
+    pub data: Data,
+}
+
+/// Any record, tagged with its kind. Used on the stream and in mixed listings; files store the bare record.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(tag = "kind", content = "rec", rename_all = "snake_case")]
+pub enum Record {
+    Node(Box<Node>),
+    Entry(Entry),
+    Session(Session),
+    Note(Note),
+    Label(Label),
+}
+
+impl Record {
+    pub fn kind(&self) -> Kind {
+        match self {
+            Record::Node(_) => Kind::Node,
+            Record::Entry(_) => Kind::Entry,
+            Record::Session(_) => Kind::Session,
+            Record::Note(_) => Kind::Note,
+            Record::Label(_) => Kind::Label,
+        }
+    }
+    pub fn id(&self) -> &str {
+        match self {
+            Record::Node(r) => &r.id,
+            Record::Entry(r) => &r.id,
+            Record::Session(r) => r.id(),
+            Record::Note(r) => &r.id,
+            Record::Label(r) => &r.id,
+        }
+    }
+    /// The bare record as stored in its file.
+    pub fn to_line(&self) -> serde_json::Result<String> {
+        match self {
+            Record::Node(r) => serde_json::to_string(r),
+            Record::Entry(r) => serde_json::to_string(r),
+            Record::Session(r) => serde_json::to_string(r),
+            Record::Note(r) => serde_json::to_string(r),
+            Record::Label(r) => serde_json::to_string(r),
+        }
+    }
+    pub fn from_line(kind: Kind, line: &str) -> serde_json::Result<Record> {
+        Ok(match kind {
+            Kind::Node => Record::Node(Box::new(serde_json::from_str(line)?)),
+            Kind::Entry => Record::Entry(serde_json::from_str(line)?),
+            Kind::Session => Record::Session(serde_json::from_str(line)?),
+            Kind::Note => Record::Note(serde_json::from_str(line)?),
+            Kind::Label => Record::Label(serde_json::from_str(line)?),
+        })
+    }
+}
+
+/// `blob:sha256:<hex>` reference used inside records.
+pub fn blob_ref(sha256: &str) -> String {
+    format!("blob:sha256:{sha256}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn ids_increase_and_carry_time() {
+        let a = new_id();
+        let b = new_id();
+        assert!(b > a);
+        assert_eq!(a.len(), 26);
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis() as u64;
+        let t = id_millis(&a).unwrap();
+        assert!(t <= now && now - t < 5_000);
+    }
+
+    #[test]
+    fn session_records_round_trip_with_kind_tag() {
+        let start = Session::Start {
+            id: new_id(),
+            by: "user:michal".into(),
+            from: new_id(),
+            sandbox: "sbx_1".into(),
+            data: Data::new(),
+        };
+        let line = serde_json::to_string(&start).unwrap();
+        assert!(line.contains("\"kind\":\"start\""));
+        assert_eq!(serde_json::from_str::<Session>(&line).unwrap(), start);
+    }
+
+    #[test]
+    fn harness_keeps_unknown_fields() {
+        let h: Harness = serde_json::from_value(json!({
+            "kind": "script", "where": "inside", "api": "openai-chat", "source": "pypi:mini-swe-agent",
+            "run": "mini -t task", "bridge": {"cli": "/opt/ooz/bin/ooz-bridge"}
+        }))
+        .unwrap();
+        assert_eq!(h.where_, "inside");
+        let back = serde_json::to_value(&h).unwrap();
+        assert_eq!(back["bridge"]["cli"], "/opt/ooz/bin/ooz-bridge");
+        assert_eq!(back["where"], "inside");
+    }
+
+    #[test]
+    fn record_line_round_trip() {
+        let note = Record::Note(Note {
+            id: new_id(),
+            by: "judge:hidden-tests".into(),
+            node: Some(new_id()),
+            kind: "verdict".into(),
+            data: json!({"score": 0.62}).as_object().unwrap().clone(),
+        });
+        let line = note.to_line().unwrap();
+        assert!(!line.contains("\"rec\""));
+        assert_eq!(Record::from_line(Kind::Note, &line).unwrap(), note);
+        let tagged = serde_json::to_value(&note).unwrap();
+        assert_eq!(tagged["kind"], "note");
+    }
+}

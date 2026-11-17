@@ -1,0 +1,621 @@
+<title>Magazyn forków agentów</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;700&family=VT323&display=swap">
+<style>
+/* Układ: wstęp z mapą „kto co robi”, lepki pasek kroków, graf węzłów obok inspektora rekordu
+   (jedna kolumna na wąskim ekranie), niżej zakładki: historia, dysk, kanały, budzik, bloby. */
+:root{
+  --bg:#eceef2; --panel:#fafbfc; --fg:#14161b; --muted:#596070; --line:#d1d6de; --soft:#e2e6ec;
+  --accent:#b3312a; --hi:#fbe6a2;
+  --t-node:#2a5ec2; --t-session:#a35500; --t-entry:#14766a; --t-note:#7140b8; --t-label:#b3312a; --t-blob:#566a10;
+  --display:"VT323","Courier New",monospace;
+  --mono:"IBM Plex Mono",ui-monospace,"SFMono-Regular",Menlo,Consolas,monospace;
+}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){
+  --bg:#0c0e11; --panel:#13161b; --fg:#e2e5ea; --muted:#959eab; --line:#29303a; --soft:#1b1f26;
+  --accent:#ff6d60; --hi:#463b14;
+  --t-node:#7ca8ff; --t-session:#ffb058; --t-entry:#5acdb8; --t-note:#c19aff; --t-label:#ff7a6b; --t-blob:#bfd55a;
+  color-scheme:dark}}
+:root[data-theme="dark"]{
+  --bg:#0c0e11; --panel:#13161b; --fg:#e2e5ea; --muted:#959eab; --line:#29303a; --soft:#1b1f26;
+  --accent:#ff6d60; --hi:#463b14;
+  --t-node:#7ca8ff; --t-session:#ffb058; --t-entry:#5acdb8; --t-note:#c19aff; --t-label:#ff7a6b; --t-blob:#bfd55a;
+  color-scheme:dark}
+*{box-sizing:border-box}
+body{background:var(--bg);color:var(--fg);font-family:var(--mono);font-size:13px;line-height:1.55}
+body::before{content:"";position:fixed;inset:0 0 auto;height:env(safe-area-inset-top,0px);z-index:10;background:var(--bg)}
+.wrap{max-width:1320px;margin:0 auto;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));padding-block:20px 56px;display:grid;gap:18px}
+h1,h2{font-family:var(--display);font-weight:400;letter-spacing:.02em;margin:0;text-wrap:balance}
+h1{font-size:46px;line-height:1}
+h2{font-size:26px;line-height:1.1}
+h3{font-size:12px;margin:0;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);font-weight:500}
+p{margin:0;max-width:84ch}
+code{background:var(--soft);padding:0 4px;border-radius:2px}
+.muted{color:var(--muted)}
+.intro{display:grid;gap:12px}
+.kicker{font-size:11px;letter-spacing:.12em;text-transform:uppercase;color:var(--accent)}
+.legend{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:6px 18px}
+.legend div{display:flex;gap:8px;align-items:baseline;min-width:0}
+.legend span:last-child{color:var(--muted)}
+.chip{display:inline-flex;align-items:center;gap:6px;padding:0 7px;border:1px solid var(--line);border-left:4px solid var(--c,var(--line));background:var(--panel);border-radius:3px;font:inherit;font-size:12px;line-height:20px;white-space:nowrap;color:var(--fg)}
+button.chip{cursor:pointer}
+button.chip:hover{border-color:var(--c,var(--fg))}
+.t-node{--c:var(--t-node)} .t-session{--c:var(--t-session)} .t-entry{--c:var(--t-entry)}
+.t-note{--c:var(--t-note)} .t-label{--c:var(--t-label)} .t-blob{--c:var(--t-blob)}
+.mini{font-size:11px;color:var(--muted);margin-right:6px}
+.who-map{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:10px}
+.who-map article{background:var(--panel);border:1px solid var(--line);padding:10px 12px;display:grid;gap:6px;align-content:start}
+.who-map article h4{margin:0;font-size:13px}
+.who-map ul{margin:0;padding-left:16px;display:grid;gap:3px;color:var(--muted)}
+.flow{font-size:12px;color:var(--muted);border-left:3px solid var(--accent);padding:4px 10px;background:var(--panel)}
+details.box{border:1px dashed var(--line);padding:10px 14px;background:var(--panel)}
+details.box summary{cursor:pointer;font-weight:500}
+details.box ul{margin:8px 0 0;padding-left:18px;display:grid;gap:4px;max-width:100ch}
+.cols2{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:12px 24px}
+.player{position:sticky;top:env(safe-area-inset-top,0px);z-index:5;background:var(--bg);border-bottom:1px solid var(--line);padding-block:10px;display:grid;gap:8px}
+.controls{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.controls button{font:inherit;padding:3px 10px;border:1px solid var(--line);background:var(--panel);color:var(--fg);cursor:pointer;border-radius:3px}
+.controls button:hover{border-color:var(--fg)}
+.controls button:disabled{opacity:.4;cursor:default}
+button:focus-visible,[role="button"]:focus-visible,[role="tab"]:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+#stepRange{flex:1 1 200px;min-width:0;accent-color:var(--accent)}
+.stepno{font-variant-numeric:tabular-nums;color:var(--muted);white-space:nowrap}
+.narr{display:grid;gap:6px;background:var(--panel);border:1px solid var(--line);border-left:4px solid var(--accent);padding:8px 12px}
+.who{display:flex;flex-wrap:wrap;gap:8px;align-items:center;font-size:12px;color:var(--muted)}
+.written{display:flex;flex-wrap:wrap;gap:6px;align-items:center;font-size:12px;color:var(--muted)}
+.main{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);gap:18px;align-items:start}
+@media (max-width:980px){.main{grid-template-columns:minmax(0,1fr)}}
+.panel{background:var(--panel);border:1px solid var(--line);padding:12px;display:grid;gap:10px;min-width:0}
+.graphbox{overflow-x:auto}
+.graphbox svg{display:block;width:100%;min-width:620px;height:auto}
+svg text{font-family:var(--mono)}
+.g-edge{fill:none;stroke:var(--muted);stroke-width:1.4}
+.g-edge.fork{stroke-dasharray:5 4}
+.g-edge.live{stroke:var(--t-session);stroke-dasharray:2 4}
+.arrowhead{fill:var(--muted)}
+.g-elab{fill:var(--muted);font-size:11px}
+.g-lane{fill:var(--muted);font-size:11px;letter-spacing:.06em;text-transform:uppercase}
+.g-laneline{stroke:var(--line);stroke-dasharray:2 4}
+.g-node{cursor:pointer}
+.g-node rect{fill:var(--panel);stroke:var(--t-node);stroke-width:1.6}
+.g-node.fork rect{stroke-dasharray:5 3}
+.g-node.create rect{stroke-width:2.4}
+.g-node.new rect{fill:var(--hi)}
+.g-node.sel rect{stroke:var(--accent);stroke-width:3}
+.g-node.dead .g-alias{text-decoration:line-through}
+.g-alias{fill:var(--fg);font-size:15px;font-weight:700}
+.g-op{fill:var(--muted);font-size:11px}
+.g-score{font-size:12px;font-weight:700}
+.g-score.ok{fill:var(--t-entry)} .g-score.bad{fill:var(--accent)}
+.g-alarm{fill:var(--t-note);font-size:11px}
+.g-label rect{fill:var(--t-label)}
+.g-label text{fill:var(--bg);font-size:11px;font-weight:700}
+.g-ghost{cursor:pointer}
+.g-ghost rect{fill:none;stroke:var(--t-session);stroke-width:1.6;stroke-dasharray:3 3}
+.g-ghost text{fill:var(--t-session)}
+.gh1{font-size:14px;font-weight:700} .gh2{font-size:10.5px}
+.gkey{display:flex;flex-wrap:wrap;gap:6px 16px;font-size:11.5px;color:var(--muted)}
+.insp-head{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.big{font-size:18px}
+pre.json{margin:0;white-space:pre-wrap;word-break:break-word;font:inherit;font-size:12px;line-height:1.5;background:var(--soft);padding:10px;border-radius:3px;overflow-x:auto}
+.j-k{color:var(--muted)} .j-s{color:var(--fg)} .j-n{color:var(--t-entry)} .j-b{color:var(--t-note)}
+.ref{font:inherit;background:none;border:0;padding:0;color:var(--c);cursor:pointer;text-align:left;word-break:break-all;text-decoration:underline dotted;text-underline-offset:3px}
+.ref i{font-style:normal;margin-left:5px;padding:0 4px;border:1px solid var(--c);border-radius:2px;font-size:11px;display:inline-block;text-decoration:none;word-break:normal}
+.rel{display:grid;gap:5px}
+.rel .row{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.rel .k{color:var(--muted);min-width:12ch;font-size:12px}
+.gloss dl{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:4px 14px;margin:6px 0 0}
+.gloss dt{font-weight:700}
+.gloss dd{margin:0;color:var(--muted)}
+@media (max-width:520px){.gloss dl{grid-template-columns:minmax(0,1fr)}.gloss dd{margin-bottom:6px}}
+.tabs{display:flex;flex-wrap:wrap;gap:2px;border-bottom:1px solid var(--line)}
+[role="tab"]{font:inherit;background:none;border:1px solid transparent;border-bottom:0;padding:6px 12px;cursor:pointer;color:var(--muted);border-radius:3px 3px 0 0}
+[role="tab"][aria-selected="true"]{color:var(--fg);border-color:var(--line);background:var(--panel);margin-bottom:-1px}
+.tabpanel{background:var(--panel);border:1px solid var(--line);border-top:0;padding:12px;display:grid;gap:12px;min-width:0}
+.histhead{display:flex;flex-wrap:wrap;gap:8px 18px;align-items:baseline;justify-content:space-between}
+.tog{display:inline-flex;gap:6px;align-items:center;cursor:pointer;white-space:nowrap}
+.chainbox{display:grid;gap:4px}
+.chainbox h4{margin:0;font-size:12.5px;display:flex;gap:10px;flex-wrap:wrap;align-items:baseline}
+.hist{display:grid;gap:2px}
+.hrow{display:grid;grid-template-columns:4.2ch 8ch minmax(0,1fr) auto;gap:10px;align-items:baseline;padding:3px 8px;border-left:4px solid var(--hc);cursor:pointer}
+.hrow:hover{background:var(--soft)}
+.hrow.new{background:var(--hi)}
+.hrow .al{font-weight:700}
+.hrow .role{color:var(--muted)}
+.hrow .sum{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hrow .by{color:var(--muted);font-size:12px}
+@media (max-width:560px){.hrow{grid-template-columns:4.2ch minmax(0,1fr)}.hrow .role,.hrow .by{display:none}}
+.divider{color:var(--muted);font-size:11.5px;padding:6px 0 4px 12px;border-top:1px dashed var(--line);margin-top:4px}
+.file{display:grid;gap:4px}
+.file h4{font-size:12.5px;margin:0;display:flex;gap:10px;flex-wrap:wrap;font-weight:700}
+.lines{overflow-x:auto;background:var(--soft);padding:4px 0;border-radius:3px}
+.line{white-space:pre;padding:1px 10px;cursor:pointer;font-size:11.5px;width:max-content;min-width:100%}
+.line:hover{background:var(--line)}
+.line.new{background:var(--hi)}
+.chan{display:grid;gap:8px}
+.msg{border-left:4px solid var(--t-note);padding:6px 10px;display:grid;gap:4px;background:var(--soft);cursor:pointer}
+.msg.new{background:var(--hi)}
+.mh{display:flex;flex-wrap:wrap;gap:8px;align-items:center;font-size:12px}
+.tablewrap{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:12px}
+th,td{text-align:left;padding:5px 10px;border-bottom:1px solid var(--line);vertical-align:top;white-space:nowrap}
+th{color:var(--muted);font-weight:500}
+td.wrap{white-space:normal;min-width:24ch}
+.state{display:inline-block;padding:0 6px;border-radius:2px;border:1px solid var(--line)}
+.state.run{border-color:var(--t-session);color:var(--t-session)}
+.state.sleep{border-color:var(--t-note);color:var(--t-note)}
+.blobs{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:12px}
+.blob{border:1px solid var(--line);padding:8px;display:grid;gap:6px;cursor:pointer;background:var(--panel);align-content:start;min-width:0}
+.blob.new{background:var(--hi)}
+pre.btxt{margin:0;font:inherit;font-size:11px;line-height:1.35;background:var(--soft);padding:8px;overflow:auto;max-height:180px;white-space:pre-wrap;word-break:break-word}
+footer{color:var(--muted);font-size:12px;border-top:1px solid var(--line);padding-top:10px}
+</style>
+
+<div class="wrap">
+  <header class="intro">
+    <div class="kicker">ooz · struktura danych · wersja 2: harness w maszynie</div>
+    <h1>Magazyn forków agentów</h1>
+    <p>Dwa przykłady obok siebie. U góry Claude Code w pudełku robi zadanie w bashu: węzeł po każdym
+      <code>claude -p</code>, potem trzy kopie z jednego węzła i sędzia w postaci ukrytych testów. Na dole Hermes jako
+      demon: zasypia po bezczynności, budzi go budzik z crontaba, a potem dzwonek, czyli wiadomość. Przewijaj kroki,
+      klikaj węzły, wpisy i dowolne ID.</p>
+    <div class="who-map" aria-label="Kto co robi">
+      <article><h4>Maszyna u dostawcy</h4><ul>
+        <li>harness zainstalowany komendą dostawcy, kręci się sam</li>
+        <li>jego cron, pliki i pamięć</li>
+        <li><code>ooz-bridge</code>: serwer MCP uruchamiany przez harness i CLI agenta; u demonów też <code>ooz-bridge relay</code></li>
+        <li>token sesji: jednorazowe dostają go wprost jako klucz, demony przez przekaźnik</li></ul></article>
+      <article><h4>Pośrednik · <code>ooz-proxy</code></h4><ul>
+        <li>jedyne miejsce z prawdziwymi kluczami</li>
+        <li>po tokenie wie, która sesja pyta, pilnuje jej limitu</li>
+        <li>zapisuje każde wywołanie jako wpisy (OpenAI Chat, tłumaczy z Anthropic)</li>
+        <li>podmienia model, widzi ciche chwile</li></ul></article>
+      <article><h4>Rdzeń · <code>oozd</code></h4><ul>
+        <li>magazyn: węzły, wpisy, sesje, notatki, etykiety, bloby</li>
+        <li>start, zamrożenie, fork i stop maszyn u dostawcy</li>
+        <li>budzik (crontab, prośby agenta) i dzwonek (wiadomości)</li>
+        <li>nie kręci turami</li></ul></article>
+      <article><h4>Na zewnątrz</h4><ul>
+        <li>dostawca sandboxów: E2B, Daytona, własny QEMU, przez wtyczki <code>ooz-world-*</code></li>
+        <li>model: nasz węzeł albo OpenRouter</li>
+        <li>sędziowie i reguły wołają rdzeń jak każdy inny klient</li></ul></article>
+    </div>
+    <p class="flow">jednorazowy harness → pośrednik wprost (token sesji jako klucz) · demon po forku z RAM-u → <code>ooz-bridge relay</code> na localhost dokleja nowy token → pośrednik: sesja, limit, prawdziwy klucz, zapis wpisów → model</p>
+    <div class="legend" aria-label="Rodzaje rekordów">
+      <div><span class="chip t-node">węzeł</span><span>zamrożona chwila; niezmienny</span></div>
+      <div><span class="chip t-entry">wpis</span><span>wiadomość OpenAI z ruchu harnessu; łańcuch po prev</span></div>
+      <div><span class="chip t-session">sesja</span><span>czas, gdy działa maszyna: rekord start i stop</span></div>
+      <div><span class="chip t-note">notatka</span><span>werdykt, lekcja, status, wiadomość, budzik</span></div>
+      <div><span class="chip t-label">etykieta</span><span>nazwa wskazująca węzeł; imię agenta</span></div>
+      <div><span class="chip t-blob">blob</span><span>surowy plik pod swoim hashem</span></div>
+    </div>
+    <details class="box">
+      <summary>Co się zmieniło względem wersji 1 i jakie są zasady</summary>
+      <div class="cols2">
+        <ul>
+          <li><b>Harness siedzi w maszynie i kręci się sam.</b> Rdzeń nie wie, co to tura.</li>
+          <li><b>Wpisy pisze pośrednik:</b> każde wywołanie modelu to nowe wiadomości z zapytania plus odpowiedź. Wynik narzędzia widać dopiero w następnym zapytaniu.</li>
+          <li><b>Historia węzła to lista rozmów.</b> Demon prowadzi kilka naraz (czat, zadanie z crona, kanał 1337). Pośrednik przypisuje wywołanie do rozmowy po wspólnym początku.</li>
+          <li><b>Węzeł po każdym zakończeniu</b> <code>claude -p</code> (sam dysk). U demona przy zamrożeniu RAM-u w cichej chwili.</li>
+          <li><b>Budzik</b> to notatka <code>kind: wake</code> (z crontaba albo z prośby agenta przez MCP). <b>Dzwonek</b> to wiadomość do uśpionego agenta. Sesja zapisuje w <code>data.trigger</code>, co ją obudziło.</li>
+          <li><b>stdout i stderr harnessu</b> lądują w blobie sesji, a kod wyjścia w rekordzie stop.</li>
+        </ul>
+        <ul>
+          <li><b>by</b>: <code>user:nazwa</code>, <code>session:ID</code> (agent w tej sesji), <code>rule:nazwa</code>, <code>judge:nazwa</code>, <code>core</code> (rdzeń: zamrożenia, budzik, dzwonek).</li>
+          <li><b>Nic się nie zmienia i nie znika.</b> Zmiana to nowy rekord; wyjątkiem jest sprzątanie zrzutów i blobów.</li>
+          <li><b>Treść wpisów pochodzi tylko z ruchu harnessu</b> albo z jawnej edycji w forku.</li>
+          <li><b>Pisze tylko rdzeń</b> (i pośrednik w jego imieniu); indeksy to pamięć podręczna.</li>
+          <li><b>Imię agenta to etykieta</b>, która idzie po jego ścieżce (<code>advance</code> w sesji).</li>
+        </ul>
+      </div>
+    </details>
+  </header>
+
+  <section class="player" aria-label="Kroki przykładu">
+    <div class="controls">
+      <button type="button" id="bFirst" aria-label="Pierwszy krok">⏮</button>
+      <button type="button" id="bPrev" aria-label="Poprzedni krok">◀</button>
+      <button type="button" id="bNext" aria-label="Następny krok">▶</button>
+      <button type="button" id="bLast" aria-label="Ostatni krok">⏭</button>
+      <input type="range" id="stepRange" min="1" max="1" value="1" aria-label="Krok">
+      <span class="stepno" id="stepNo"></span>
+    </div>
+    <div class="narr" id="narr" aria-live="polite"></div>
+  </section>
+
+  <section class="main">
+    <div class="panel">
+      <h2>Graf węzłów</h2>
+      <div class="graphbox" id="graph"></div>
+      <div class="gkey">
+        <span>linia ciągła: sesja (nad nią nazwa i co ją obudziła)</span>
+        <span>przerywana: fork z podmianą</span>
+        <span>kropkowana: sesja w toku</span>
+        <span>liczba w rogu: ostatni werdykt</span>
+        <span>⏰ pod węzłem: budzik czeka</span>
+      </div>
+    </div>
+    <div class="panel" id="insp" aria-live="polite"></div>
+  </section>
+
+  <section>
+    <div class="tabs" role="tablist" aria-label="Widoki">
+      <button type="button" role="tab" id="tab-hist" aria-selected="true" aria-controls="tabpanel">Historia węzła</button>
+      <button type="button" role="tab" id="tab-disk" aria-selected="false" aria-controls="tabpanel">Na dysku</button>
+      <button type="button" role="tab" id="tab-chan" aria-selected="false" aria-controls="tabpanel">Kanały</button>
+      <button type="button" role="tab" id="tab-alarm" aria-selected="false" aria-controls="tabpanel">Budzik i dzwonek</button>
+      <button type="button" role="tab" id="tab-blobs" aria-selected="false" aria-controls="tabpanel">Bloby</button>
+    </div>
+    <div class="tabpanel" id="tabpanel" role="tabpanel"></div>
+  </section>
+
+  <footer>ID, hashe, repozytoria, treści, tokeny i kwoty są wymyślone na potrzeby przykładu; komendy instalacyjne to przykłady. Struktura i nazwy pól to propozycja do decyzji.</footer>
+</div>
+
+<script>
+const D = __DATA__;
+const R = D.recs;
+const byId = new Map(), byAlias = new Map();
+R.forEach((r, i) => { r.i = i; r.id = r.rec.id || r.rec.sha256; byId.set(r.id, r); byAlias.set(r.alias, r); });
+const NSTEPS = D.steps.length;
+let step = NSTEPS;
+let selId = byAlias.get('N2').id;
+let tab = 'hist';
+let showReq = false;
+
+const $ = s => document.querySelector(s);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const vis = r => !!r && r.step <= step;
+const TYPE_PL = {node:'węzeł', entry:'wpis', note:'notatka', label:'etykieta', session:'sesja', blob:'blob'};
+const SESS_HUE = {S1:28, S2:130, S3:200, S4:0, S5:275, S6:48, S7:320};
+const enc = new TextEncoder();
+
+function ulidTime(id){ const A='0123456789ABCDEFGHJKMNPQRSTVWXYZ'; let n=0; for(const ch of id.slice(0,10)) n=n*32+A.indexOf(ch); return new Date(n); }
+const fmtT = new Intl.DateTimeFormat('pl-PL',{timeZone:'Europe/Warsaw',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit'});
+const fmtHM = new Intl.DateTimeFormat('pl-PL',{timeZone:'Europe/Warsaw',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'});
+function timeOf(r){ return r.type==='blob' ? '' : fmtT.format(ulidTime(r.id)); }
+function fmtBytes(n){ return n<1024 ? n+' B' : (n/1024).toFixed(1).replace('.',',')+' KB'; }
+
+function byInfo(by){
+  if(!by) return {txt:'', hue:null, id:null};
+  if(by.startsWith('session:')){ const s=byId.get(by.slice(8)); return {txt:s?s.alias:by, hue:s?SESS_HUE[s.alias]:null, id:s?s.id:null}; }
+  return {txt:by, hue:null, id:null};
+}
+function hueStyle(h){ return h==null ? '' : ` style="--c:hsl(${h} 65% 50%)"`; }
+function byChip(by){
+  const b=byInfo(by);
+  return b.id ? `<button type="button" class="chip" data-id="${esc(b.id)}"${hueStyle(b.hue)}>${esc(b.txt)}</button>`
+              : `<span class="chip">${esc(b.txt)}</span>`;
+}
+function recChip(r){ return r ? `<button type="button" class="chip t-${r.type}" data-id="${esc(r.id)}">${esc(r.alias)}</button>` : ''; }
+
+/* ---------- JSON z klikalnymi ID ---------- */
+function strHTML(s){
+  let r = byId.get(s);
+  if(!r && s.startsWith('session:')) r = byId.get(s.slice(8));
+  if(!r && s.startsWith('blob:sha256:')) r = byId.get(s.slice(12));
+  if(r) return `<button type="button" class="ref t-${r.type}" data-id="${esc(r.id)}">"${esc(s)}"<i>${esc(r.alias)}</i></button>`;
+  return `<span class="j-s">"${esc(s)}"</span>`;
+}
+function jv(v, ind){
+  const pad='  '.repeat(ind);
+  if(v===null) return '<span class="j-b">null</span>';
+  if(Array.isArray(v)){
+    if(!v.length) return '[]';
+    if(v.every(x=>typeof x!=='object') && v.join(', ').length<60 && !v.some(x=>typeof x==='string'&&byId.has(x)))
+      return '['+v.map(x=>jv(x,ind+1)).join(', ')+']';
+    return '[\n'+v.map(x=>pad+'  '+jv(x,ind+1)).join(',\n')+'\n'+pad+']';
+  }
+  if(typeof v==='object'){
+    const ks=Object.keys(v); if(!ks.length) return '{}';
+    return '{\n'+ks.map(k=>pad+'  <span class="j-k">"'+esc(k)+'"</span>: '+jv(v[k],ind+1)).join(',\n')+'\n'+pad+'}';
+  }
+  if(typeof v==='string') return strHTML(v);
+  if(typeof v==='boolean') return '<span class="j-b">'+v+'</span>';
+  return '<span class="j-n">'+esc(v)+'</span>';
+}
+
+/* ---------- zapytania po magazynie ---------- */
+function currentLabels(){ const m={}; R.forEach(r=>{ if(r.type==='label'&&vis(r)) m[r.rec.label]=r.rec.node; }); return m; }
+function notesOf(nodeId){ return R.filter(r=>r.type==='note'&&vis(r)&&r.rec.node===nodeId); }
+function sessionNodes(sid){ return R.filter(r=>r.type==='node'&&r.rec.by==='session:'+sid); }
+function stopOf(sid){ return R.find(s=>s.type==='session'&&s.rec.kind==='stop'&&s.rec.session===sid&&vis(s)); }
+function liveSessions(){ return R.filter(r=>r.type==='session'&&r.rec.kind==='start'&&vis(r)&&!stopOf(r.id)); }
+function startsFrom(nodeId){ return R.filter(r=>r.type==='session'&&r.rec.kind==='start'&&vis(r)&&r.rec.from===nodeId); }
+function pendingWake(nodeId){
+  const w=notesOf(nodeId).filter(n=>n.rec.kind==='wake').pop(); if(!w) return null;
+  const later=startsFrom(nodeId).some(s=>s.id>w.id); return later ? null : w;
+}
+function diffParts(n, p){
+  const out=[]; const names={model:'model', harness:'harness', history:'historia', world:'świat'};
+  for(const k of Object.keys(names)) if(JSON.stringify(n.rec[k])!==JSON.stringify(p.rec[k])) out.push(names[k]);
+  return out;
+}
+function chain(id){ const out=[]; while(id){ const e=byId.get(id); if(!e) break; out.push(e); id=e.rec.prev; } return out.reverse(); }
+function blobRefs(b){ const u='blob:sha256:'+b.id; return R.filter(x=>vis(x)&&x.type!=='blob'&&JSON.stringify(x.rec).includes(u)); }
+function triggerTxt(s){ const t=s.rec.data&&s.rec.data.trigger; return !t ? '' : t.kind==='alarm' ? ' (budzik)' : t.kind==='msg' ? ' (dzwonek)' : ''; }
+
+/* ---------- pasek kroków ---------- */
+function renderStep(){
+  const s=D.steps[step-1];
+  $('#stepRange').max=NSTEPS; $('#stepRange').value=step;
+  $('#stepNo').textContent=`krok ${step} / ${NSTEPS}`;
+  $('#bFirst').disabled=$('#bPrev').disabled=step<=1;
+  $('#bNext').disabled=$('#bLast').disabled=step>=NSTEPS;
+  const born=R.filter(r=>r.step===step);
+  const t=born.filter(r=>r.type!=='blob').map(r=>ulidTime(r.id)).sort((a,b)=>a-b)[0];
+  $('#narr').innerHTML=`<div class="who"><span>kto:</span>${byChip(s.actor)}${t?`<span>${fmtT.format(t)} (Warszawa)</span>`:''}</div>
+    <div>${esc(s.text)}</div>
+    <div class="written"><span>zapisane w tym kroku:</span>${born.map(recChip).join(' ')}</div>`;
+}
+
+/* ---------- graf ---------- */
+const COL=170, ROW=96, X0=24, Y0=76, W=100, H=50;
+function P(alias){ const p=D.pos[alias]; return {x:X0+p[0]*COL, y:Y0+(p[1]+1)*ROW}; }
+function curve(a, b){ const x1=a.x+W, y1=a.y+H/2, x2=b.x, y2=b.y+H/2, mx=(x1+x2)/2; return {d:`M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2-3},${y2}`, mx, my:(y1+y2)/2}; }
+function renderGraph(){
+  const nodes=R.filter(r=>r.type==='node'&&vis(r));
+  const width=X0*2+3*COL+W, height=Y0+5*ROW+20;
+  let s=`<svg viewBox="0 0 ${width} ${height}" role="img" aria-label="Graf węzłów przykładu">`;
+  s+=`<defs><marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="arrowhead"/></marker></defs>`;
+  for(const ln of D.lanes){ const y=Y0+(ln.row+1)*ROW-50; s+=`<text class="g-lane" x="${X0}" y="${y}">${esc(ln.title)}</text>`; if(ln.row>0) s+=`<line class="g-laneline" x1="${X0}" x2="${width-X0}" y1="${y-26}" y2="${y-26}"/>`; }
+  for(const n of nodes){
+    n.rec.parents.forEach((pid,pi)=>{
+      const p=byId.get(pid); if(!vis(p)) return;
+      const c=curve(P(p.alias), P(n.alias));
+      s+=`<path class="g-edge${n.rec.op==='fork'?' fork':''}" d="${c.d}" marker-end="url(#arr)"/>`;
+      if(pi===0){
+        let lab='';
+        if(n.rec.op==='play'){ const b=byInfo(n.rec.by); const ss=b.id?byId.get(b.id):null; lab=b.txt+(ss?triggerTxt(ss):''); }
+        else if(n.rec.op==='fork') lab='fork: '+diffParts(n,p).join(', ');
+        s+=`<text class="g-elab" x="${c.mx}" y="${c.my-7}" text-anchor="middle">${esc(lab)}</text>`;
+      }
+    });
+  }
+  for(const ss of liveSessions()){
+    const sn=sessionNodes(ss.id);
+    const future=sn.find(r=>r.step>step); if(!future) continue;
+    const past=sn.filter(vis).pop();
+    const src = past ? past.alias : byId.get(ss.rec.from).alias;
+    const b=P(future.alias), c=curve(P(src), b);
+    s+=`<path class="g-edge live" d="${c.d}"/>`;
+    s+=`<g class="g-ghost" data-id="${esc(ss.id)}" tabindex="0" role="button" aria-label="Sesja ${esc(ss.alias)} w toku"><rect x="${b.x}" y="${b.y}" width="${W}" height="${H}" rx="3"/><text x="${b.x+W/2}" y="${b.y+21}" text-anchor="middle" class="gh1">${esc(ss.alias)} ▶</text><text x="${b.x+W/2}" y="${b.y+38}" text-anchor="middle" class="gh2">maszyna działa</text></g>`;
+  }
+  const labelsAt={};
+  Object.entries(currentLabels()).forEach(([name,nid])=>{ (labelsAt[nid] ||= []).push(name); });
+  for(const n of nodes){
+    const {x,y}=P(n.alias);
+    const ns=notesOf(n.id);
+    const verdict=ns.filter(q=>q.rec.kind==='verdict').pop();
+    const dead=ns.some(q=>q.rec.kind==='status'&&q.rec.data.status==='dead');
+    const holds=n.rec.world?n.rec.world.holds.join('+'):'';
+    const cls=['g-node', n.rec.op, n.id===selId?'sel':'', n.step===step?'new':'', dead?'dead':''].filter(Boolean).join(' ');
+    s+=`<g class="${cls}" data-id="${esc(n.id)}" tabindex="0" role="button" aria-label="Węzeł ${esc(n.alias)}">`;
+    s+=`<rect x="${x}" y="${y}" width="${W}" height="${H}" rx="3"/>`;
+    s+=`<text x="${x+8}" y="${y+21}" class="g-alias">${esc(n.alias)}</text>`;
+    s+=`<text x="${x+8}" y="${y+39}" class="g-op">${esc(n.rec.op)} · ${esc(holds)}</text>`;
+    if(verdict){ const sc=verdict.rec.data.score; s+=`<text x="${x+W-8}" y="${y+21}" text-anchor="end" class="g-score ${sc>=0.5?'ok':'bad'}">${sc.toFixed(2)}</text>`; }
+    s+='</g>';
+    const w=pendingWake(n.id);
+    if(w) s+=`<text class="g-alarm" x="${x}" y="${y+H+15}">⏰ ${esc(fmtHM.format(new Date(w.rec.data.at)))}</text>`;
+    (labelsAt[n.id]||[]).forEach((name,i)=>{
+      const tw=name.length*7.2+12, ty=y-20-i*19;
+      s+=`<g class="g-label"><rect x="${x}" y="${ty}" width="${tw}" height="16" rx="2"/><text x="${x+6}" y="${ty+12}">${esc(name)}</text></g>`;
+    });
+  }
+  $('#graph').innerHTML=s+'</svg>';
+}
+
+/* ---------- inspektor ---------- */
+const GLOSS = {
+  node:[['id','ULID. Pierwsze 10 znaków to czas powstania.'],
+        ['parents','ID rodziców. Pierwszy: jego świat i historia idą dalej. Kolejni (scalanie) są tylko do czytania.'],
+        ['op','create: z niczego. fork: kopia z podmienioną częścią, bez grania. play: agent żył w sesji (by mówi, w której).'],
+        ['by','Kto spowodował powstanie węzła.'],
+        ['why','Opcjonalna intencja, wpisywana przy forku.'],
+        ['model','Dokąd pośrednik kieruje wywołania: format, adres, nazwa, nazwa zmiennej z kluczem po stronie pośrednika.'],
+        ['harness','Skąd wziąć harness i jak go uruchomić; api to format, którym mówi (pośrednik tłumaczy); bridge to nasze wejścia do maszyny.'],
+        ['history','Lista głów rozmów, najświeższa pierwsza. Pusta lista: model nie był jeszcze wołany. Demon ma kilka rozmów naraz.'],
+        ['world','Uchwyt zrzutu u dostawcy, co zawiera (disk albo disk+ram) i przepis na odbudowę.'],
+        ['data','Dowolne dodatkowe pola. Rdzeń ich nie czyta.']],
+  entry:[['id','ULID wpisu.'],
+         ['prev','Poprzedni wpis tej rozmowy. null: początek rozmowy. Kilka wpisów z tym samym prev: rozgałęzienie.'],
+         ['by','Sesja, z której ruchu pochodzi wpis, albo autor jawnej edycji.'],
+         ['msg','Dokładnie wiadomość OpenAI Chat, tak jak poszła do modelu.'],
+         ['data','served (model, który odpowiedział), usage, request.tools (definicje narzędzi w blobie), edited_from przy edycji.']],
+  note:[['id','ULID notatki.'],['by','Autor.'],
+        ['node','Węzeł, do którego notatka jest przypięta. null: luźna wiadomość.'],
+        ['kind','Konwencja: verdict, lesson, status, msg, wake.'],
+        ['data','Reszta: score i judge przy werdykcie; to, re, text przy wiadomości; at i source przy budziku.']],
+  label:[['id','ULID ruchu etykiety.'],['by','Kto przesunął: sesja (advance), reguła albo człowiek.'],
+         ['label','Nazwa, np. imię agenta. Obowiązuje ostatni rekord z tą nazwą.'],
+         ['node','Węzeł, na który etykieta wskazuje od tej chwili.'],['data','Dowolne dodatki.']],
+  sessionStart:[['id','ID sesji. Rekord stop wskazuje na nie w polu session.'],
+                ['by','Kto uruchomił: człowiek, reguła albo core (budzik, dzwonek).'],['kind','start'],
+                ['from','Węzeł, z którego zrzutu rdzeń odtworzył maszynę.'],
+                ['sandbox','ID działającej maszyny u dostawcy. Żyje tylko do stopu.'],
+                ['data','run (co uruchomiono), token (tylko ID), seed, limits, advance, trigger (co obudziło: budzik albo wiadomość).']],
+  sessionStop:[['id','ULID rekordu stop.'],['by','core: rdzeń wykrył koniec procesu albo bezczynność.'],['kind','stop'],
+               ['session','ID sesji, czyli rekordu start.'],
+               ['reason','exit (proces się zakończył), sleep (uśpiony), limit, killed, error, lost.'],
+               ['node','Węzeł zapisany na koniec.'],
+               ['data','exit_code, liczba wywołań, koszt (model i maszyna osobno), stdout w blobie.']],
+  blob:[['sha256','Hash treści. Ten sam plik ma zawsze ten sam hash, więc leży na dysku raz.'],
+        ['path','Gdzie leży w magazynie plików.'],['size','Rozmiar w bajtach.'],
+        ['type','Typ pliku. Blob to surowy plik, nie rekord JSON.']]
+};
+function related(r){
+  const rows=[];
+  const add=(k,arr)=>{ arr=arr.filter(Boolean); if(arr.length) rows.push(`<div class="row"><span class="k">${k}</span>${arr.join(' ')}</div>`); };
+  if(r.type==='node'){
+    add('rodzice', r.rec.parents.map(id=>recChip(byId.get(id))));
+    add('dzieci', R.filter(x=>x.type==='node'&&vis(x)&&x.rec.parents.includes(r.id)).map(recChip));
+    add('notatki', notesOf(r.id).map(n=>recChip(n)+`<span class="mini">${esc(n.rec.kind)}</span>`));
+    add('etykiety', Object.entries(currentLabels()).filter(([,nid])=>nid===r.id).map(([name])=>`<span class="chip t-label">${esc(name)}</span>`));
+    add('sesje stąd', startsFrom(r.id).map(recChip));
+  }
+  if(r.type==='entry'){
+    add('poprzedni', r.rec.prev?[recChip(byId.get(r.rec.prev))]:[]);
+    add('następne', R.filter(x=>x.type==='entry'&&vis(x)&&x.rec.prev===r.id).map(recChip));
+    add('głowa w węzłach', R.filter(x=>x.type==='node'&&vis(x)&&x.rec.history.includes(r.id)).map(recChip));
+  }
+  if(r.type==='session'){
+    const sid = r.rec.kind==='start' ? r.id : r.rec.session;
+    add('start i stop', R.filter(x=>x.type==='session'&&vis(x)&&(x.id===sid||x.rec.session===sid)).map(recChip));
+    add('wpisy', R.filter(x=>x.type==='entry'&&vis(x)&&x.rec.by==='session:'+sid).map(recChip));
+    add('węzły', R.filter(x=>x.type==='node'&&vis(x)&&x.rec.by==='session:'+sid).map(recChip));
+    add('notatki', R.filter(x=>x.type==='note'&&vis(x)&&x.rec.by==='session:'+sid).map(recChip));
+    add('etykiety', R.filter(x=>x.type==='label'&&vis(x)&&x.rec.by==='session:'+sid).map(recChip));
+  }
+  if(r.type==='note'){
+    if(r.rec.node) add('węzeł',[recChip(byId.get(r.rec.node))]);
+    if(r.rec.data&&r.rec.data.re) add('odpowiedź na',[recChip(byId.get(r.rec.data.re))]);
+    add('odpowiedzi', R.filter(x=>x.type==='note'&&vis(x)&&x.rec.data&&x.rec.data.re===r.id).map(recChip));
+    add('obudziła sesję', R.filter(x=>x.type==='session'&&vis(x)&&JSON.stringify((x.rec.data||{}).trigger||{}).includes(r.id)).map(recChip));
+  }
+  if(r.type==='label') add('ruchy tej etykiety', R.filter(x=>x.type==='label'&&vis(x)&&x.rec.label===r.rec.label).map(x=>recChip(x)+' → '+recChip(byId.get(x.rec.node))));
+  if(r.type==='blob') add('wskazują', blobRefs(r).map(recChip));
+  return rows.join('');
+}
+function blobPreview(b){ return b.text ? `<pre class="btxt">${esc(b.text)}</pre>` : ''; }
+function renderInspector(){
+  let r=byId.get(selId);
+  if(!vis(r)){ r=R.filter(x=>x.type==='node'&&vis(x)).pop(); selId=r.id; }
+  const g = r.type==='session' ? GLOSS[r.rec.kind==='start'?'sessionStart':'sessionStop'] : GLOSS[r.type];
+  const t=timeOf(r);
+  let h=`<div class="insp-head"><span class="chip t-${r.type}">${TYPE_PL[r.type]}</span><strong class="big">${esc(r.alias)}</strong>${t?`<span class="muted">${t} · czas z ULID, Warszawa</span>`:''}</div>`;
+  if(r.type==='blob') h+=`<div class="muted">${esc(r.title||'')}</div>`+blobPreview(r);
+  h+=`<pre class="json">${jv(r.rec,0)}</pre>`;
+  const rel=related(r); if(rel) h+=`<div class="rel"><h3>Powiązane</h3>${rel}</div>`;
+  h+=`<div class="gloss"><h3>Pola</h3><dl>${g.map(([k,v])=>`<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl></div>`;
+  $('#insp').innerHTML=h;
+}
+
+/* ---------- zakładki ---------- */
+function headsFor(r){
+  if(r.type==='node') return {heads:r.rec.history, node:r};
+  if(r.type==='entry') return {heads:[r.id], node:null};
+  if(r.type==='session'){
+    const sid=r.rec.kind==='start'?r.id:r.rec.session;
+    const n=sessionNodes(sid).filter(vis).pop(); if(n) return {heads:n.rec.history, node:n};
+    const f=byId.get(byId.get(sid).rec.from); return {heads:f.rec.history, node:f};
+  }
+  if(r.type==='note'&&r.rec.node){ const n=byId.get(r.rec.node); return {heads:n.rec.history, node:n}; }
+  const n=R.filter(x=>x.type==='node'&&vis(x)).pop(); return {heads:n.rec.history, node:n};
+}
+function entrySummary(e){
+  const m=e.rec.msg;
+  if(m.role==='tool') return '→ '+m.content;
+  let txt = typeof m.content==='string' ? m.content : '';
+  if(m.tool_calls&&m.tool_calls.length) txt+='  ⟶ '+m.tool_calls.map(c=>c.function.name+' '+c.function.arguments).join(', ');
+  return txt;
+}
+function renderHist(){
+  const r=byId.get(selId); const {heads,node}=headsFor(r);
+  let h=`<div class="histhead"><p>${node?`Węzeł <b>${esc(node.alias)}</b>`:'Wybrany wpis'}: ${heads.length} ${heads.length===1?'rozmowa':'rozmowy'}. Każdą czyta się od głowy po <code>prev</code> aż do początku. Kolor paska to sesja, z której ruchu pochodzi wpis.</p>
+    <label class="tog"><input type="checkbox" id="reqTog" ${showReq?'checked':''}> pokaż, co poszło do modelu</label></div>`;
+  if(!heads.length){ return h+'<p class="muted">Model nie był jeszcze wołany: historia to pusta lista. Zadanie leży w świecie (AGENT_PROMPT.md) i w data.run sesji.</p>'; }
+  const parent = node&&node.rec.parents.length ? byId.get(node.rec.parents[0]) : null;
+  const parentChains = parent ? parent.rec.history.map(chain) : [];
+  heads.forEach((hd,ci)=>{
+    const ch=chain(hd);
+    let split=-1, same=false;
+    const pch=parentChains.find(pc=>pc.length&&ch.length&&pc[0].id===ch[0].id);
+    if(pch){ let k=0; while(k<ch.length&&k<pch.length&&ch[k].id===pch[k].id) k++; split=k-1; same=k===ch.length&&k===pch.length; }
+    h+=`<div class="chainbox"><h4><span>rozmowa ${ci+1}${ci===0?' (ostatnio aktywna)':''}</span><span class="muted">${ch.length} wpisów · głowa ${esc(byId.get(hd).alias)}${same?` · bez zmian względem ${esc(parent.alias)}`:''}${parent&&!pch?' · nowa w tym węźle':''}</span></h4>`;
+    if(showReq){
+      h+=`<pre class="json">${jv(ch.map(e=>e.rec.msg),0)}</pre>`;
+    } else {
+      h+='<div class="hist">';
+      ch.forEach((e,i)=>{
+        const b=byInfo(e.rec.by), hc=b.hue!=null?`hsl(${b.hue} 65% 50%)`:'var(--muted)';
+        h+=`<div class="hrow${e.step===step?' new':''}" data-id="${esc(e.id)}" role="button" tabindex="0" style="--hc:${hc}"><span class="al">${esc(e.alias)}</span><span class="role">${esc(e.rec.msg.role)}</span><span class="sum">${esc(entrySummary(e))}</span><span class="by">${esc(b.txt)}</span></div>`;
+        if(i===split && i<ch.length-1) h+=`<div class="divider">↑ wspólne z ${esc(parent.alias)} · ↓ nowe w ${esc(node.alias)}</div>`;
+      });
+      h+='</div>';
+    }
+    h+='</div>';
+  });
+  if(showReq) h+='<p class="muted">To same pola msg wzdłuż łańcucha. Definicje narzędzi szły obok, w polu tools zapytania (blob w data.request.tools odpowiedzi).</p>';
+  return h;
+}
+function renderDisk(){
+  const files=[['nodes.jsonl','node'],['entries.jsonl','entry'],['sessions.jsonl','session'],['notes.jsonl','note'],['labels.jsonl','label']];
+  let h='<p class="muted">Magazyn z plików: jeden plik JSONL na rodzaj rekordu i katalog blobs/. Wiersze leżą w kolejności dopisywania, czyli według ID. Kopie S2, S3 i S4 działały równolegle, więc ich wiersze się przeplatają.</p>';
+  for(const [fname,typ] of files){
+    const rs=R.filter(x=>x.type===typ&&vis(x)).sort((a,b)=>a.id<b.id?-1:a.id>b.id?1:0);
+    const lines=rs.map(x=>JSON.stringify(x.rec));
+    const bytes=lines.reduce((s,l)=>s+enc.encode(l).length+1,0);
+    h+=`<div class="file"><h4><span>store/${fname}</span><span class="muted">${rs.length} wierszy · ${fmtBytes(bytes)}</span></h4><div class="lines">${rs.map((x,i)=>`<div class="line${x.step===step?' new':''}" data-id="${esc(x.id)}" role="button" tabindex="0">${esc(lines[i])}</div>`).join('')}</div></div>`;
+  }
+  const bl=R.filter(x=>x.type==='blob'&&vis(x));
+  h+=`<div class="file"><h4><span>store/blobs/</span><span class="muted">${bl.length} plików · ${fmtBytes(bl.reduce((s,x)=>s+x.rec.size,0))}</span></h4><div class="lines">${bl.map(x=>`<div class="line${x.step===step?' new':''}" data-id="${esc(x.id)}" role="button" tabindex="0">${esc(x.rec.path)}   ${fmtBytes(x.rec.size)}   ${esc(x.rec.type)}</div>`).join('')}</div></div>`;
+  return h;
+}
+function renderChan(){
+  const ms=R.filter(x=>x.type==='note'&&vis(x)&&x.rec.kind==='msg');
+  if(!ms.length) return '<p class="muted">Kanały są jeszcze puste. Pierwszą wiadomość wyśle agent z sesji S2 przez narzędzie MCP naszego mostu (krok 7).</p>';
+  return '<p class="muted">Wiadomości to notatki z kind: msg. data.to to kanał (#csv), imię agenta (hermes-1) albo człowiek. Każdy widzi wszystkie i sam filtruje, jak w IRC-u.</p><div class="chan">'+ms.map(x=>{
+    const d=x.rec.data, re=d.re?byId.get(d.re):null;
+    return `<div class="msg${x.step===step?' new':''}" data-id="${esc(x.id)}" role="button" tabindex="0"><div class="mh">${byChip(x.rec.by)}<span class="muted">→ ${esc(d.to||'')} · ${timeOf(x)}</span>${re?`<span class="muted">odpowiedź na ${esc(re.alias)}</span>`:''}</div><div>${esc(d.text||'')}</div></div>`;
+  }).join('')+'</div>';
+}
+function renderAlarm(){
+  const labels=currentLabels();
+  const rows=Object.entries(labels).filter(([name])=>name!=='main').map(([name,nid])=>{
+    const n=byId.get(nid);
+    const live=liveSessions().find(s=>{ let x=byId.get(s.rec.from); return x && (x.id===nid || sessionNodes(s.id).some(v=>vis(v)&&v.id===nid)); });
+    const w=pendingWake(nid);
+    const state = live ? `<span class="state run">działa (${esc(live.alias)})</span>` : w ? '<span class="state sleep">śpi</span>' : '<span class="state">zatrzymany</span>';
+    const next = w ? `${esc(fmtHM.format(new Date(w.rec.data.at)))} · ${esc(w.rec.data.source)}` : '–';
+    return `<tr><td><span class="chip t-label">${esc(name)}</span></td><td>${recChip(n)}</td><td>${state}</td><td>${next}</td></tr>`;
+  }).join('');
+  const wakes=R.filter(x=>vis(x)&&((x.type==='note'&&x.rec.kind==='wake')||(x.type==='session'&&x.rec.kind==='start'&&x.rec.data&&x.rec.data.trigger))).sort((a,b)=>a.id<b.id?-1:1);
+  const evs=wakes.map(x=>{
+    if(x.type==='note') return `<tr><td>${timeOf(x)}</td><td>${recChip(x)}</td><td class="wrap">budzik ustawiony na ${esc(fmtHM.format(new Date(x.rec.data.at)))} z ${esc(x.rec.data.source)} (${esc(x.rec.data.line||'')}) przy ${recChip(byId.get(x.rec.node))}</td></tr>`;
+    const t=x.rec.data.trigger;
+    const what = t.kind==='alarm' ? `budzik ${recChip(byId.get(t.note))}` : `dzwonek: ${(t.notes||[]).map(id=>recChip(byId.get(id))).join(' ')}`;
+    return `<tr><td>${timeOf(x)}</td><td>${recChip(x)}</td><td class="wrap">${what} → maszyna odtworzona z ${recChip(byId.get(x.rec.from))}</td></tr>`;
+  }).join('');
+  return `<p class="muted">Agenci (etykiety), ich stan i najbliższy budzik. Budzik to notatka kind: wake; dzwonek to wiadomość do uśpionego agenta. Sesja zapisuje w data.trigger, co ją obudziło, i to jest zarazem potwierdzenie dostarczenia.</p>
+    <div class="tablewrap"><table><thead><tr><th>agent</th><th>węzeł</th><th>stan</th><th>najbliższy budzik</th></tr></thead><tbody>${rows}</tbody></table></div>
+    <h3>Historia budzenia</h3>
+    ${evs?`<div class="tablewrap"><table><thead><tr><th>kiedy</th><th>rekord</th><th>co</th></tr></thead><tbody>${evs}</tbody></table></div>`:'<p class="muted">Jeszcze nic. Pierwszy budzik ustawi rdzeń w kroku 15.</p>'}`;
+}
+function renderBlobs(){
+  const bl=R.filter(x=>x.type==='blob'&&vis(x));
+  if(!bl.length) return '<p class="muted">Jeszcze żadnych blobów.</p>';
+  return '<p class="muted">Bloby to surowe pliki pod swoim hashem: definicje narzędzi z zapytań (zapisane raz dla wszystkich wywołań), stdout i logi sesji, wyniki sędziego.</p><div class="blobs">'+
+    bl.map(x=>`<div class="blob${x.step===step?' new':''}" data-id="${esc(x.id)}" role="button" tabindex="0"><div><b>${esc(x.alias)}</b> · ${esc(x.title)}</div>${blobPreview(x)}<div class="muted">${esc(x.id.slice(0,12))}… · ${fmtBytes(x.rec.size)} · wskazań: ${blobRefs(x).length}</div></div>`).join('')+'</div>';
+}
+function renderTab(){
+  document.querySelectorAll('[role="tab"]').forEach(b=>b.setAttribute('aria-selected', b.id==='tab-'+tab ? 'true':'false'));
+  const f={hist:renderHist, disk:renderDisk, chan:renderChan, alarm:renderAlarm, blobs:renderBlobs}[tab];
+  $('#tabpanel').innerHTML=f();
+}
+
+function renderAll(){ renderStep(); renderGraph(); renderInspector(); renderTab(); }
+function go(n){ step=Math.max(1,Math.min(NSTEPS,n)); renderAll(); }
+function select(id){ if(!byId.has(id)) return; selId=id; renderGraph(); renderInspector(); renderTab(); }
+
+$('#bFirst').addEventListener('click',()=>go(1));
+$('#bPrev').addEventListener('click',()=>go(step-1));
+$('#bNext').addEventListener('click',()=>go(step+1));
+$('#bLast').addEventListener('click',()=>go(NSTEPS));
+$('#stepRange').addEventListener('input',e=>go(+e.target.value));
+document.querySelectorAll('[role="tab"]').forEach(b=>b.addEventListener('click',()=>{ tab=b.id.slice(4); renderTab(); }));
+document.addEventListener('click',e=>{
+  if(e.target.closest('.controls,[role="tab"],label')) return;
+  const el=e.target.closest('[data-id]'); if(el) select(el.dataset.id);
+});
+document.addEventListener('change',e=>{ if(e.target.id==='reqTog'){ showReq=e.target.checked; renderTab(); } });
+document.addEventListener('keydown',e=>{
+  const el=e.target.closest && e.target.closest('[data-id][role="button"]');
+  if(el && (e.key==='Enter'||e.key===' ')){ e.preventDefault(); select(el.dataset.id); return; }
+  if(e.target.tagName==='INPUT'||e.target.tagName==='TEXTAREA') return;
+  if(e.key==='ArrowLeft'){ go(step-1); } else if(e.key==='ArrowRight'){ go(step+1); }
+});
+renderAll();
+</script>

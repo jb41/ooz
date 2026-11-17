@@ -1,0 +1,6 @@
+/target
+.env
+/store
+.venv/
+__pycache__/
+*.pyc
