@@ -1,15 +1,379 @@
-//! `ooz viz`: the explorer page built from the real store (placeholder until the template lands).
+//! `ooz viz`: the explorer page built from the real store. One self-contained HTML file: every record, blob previews,
+//! steps grouped from the record order, a git-graph style layout of nodes.
 
 use crate::Client;
 use anyhow::Result;
+use serde_json::{Map, Value, json};
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
+
+const TEMPLATE: &str = include_str!("viz.html");
+const PREVIEW: usize = 6000;
+
+struct Ctx {
+    alias: HashMap<String, String>,
+}
+
+impl Ctx {
+    fn a(&self, id: &str) -> String {
+        self.alias
+            .get(id)
+            .cloned()
+            .unwrap_or_else(|| id.chars().take(8).collect())
+    }
+    fn by(&self, by: &str) -> String {
+        match by.strip_prefix("session:") {
+            Some(s) => self.a(s),
+            None => by.to_string(),
+        }
+    }
+}
+
+fn s<'a>(v: &'a Value, p: &str) -> &'a str {
+    v.pointer(p).and_then(Value::as_str).unwrap_or("")
+}
+
+fn short(t: &str, n: usize) -> String {
+    let one = t.split_whitespace().collect::<Vec<_>>().join(" ");
+    if one.chars().count() > n {
+        format!("{}…", one.chars().take(n).collect::<String>())
+    } else {
+        one
+    }
+}
+
+/// Every `blob:sha256:<hex>` string inside a value.
+fn blob_refs(v: &Value, out: &mut Vec<String>) {
+    match v {
+        Value::String(x) => {
+            if let Some(h) = x.strip_prefix("blob:sha256:") {
+                out.push(h.to_string());
+            }
+        }
+        Value::Array(a) => a.iter().for_each(|x| blob_refs(x, out)),
+        Value::Object(o) => o.values().for_each(|x| blob_refs(x, out)),
+        _ => {}
+    }
+}
+
+fn describe(c: &Ctx, kind: &str, rec: &Value) -> String {
+    match kind {
+        "node" => match s(rec, "/op") {
+            "create" => format!(
+                "{} buduje świat z przepisu ({}: {}) i instaluje harness {}; zamrożony dysk to węzeł {}.",
+                s(rec, "/by"),
+                s(rec, "/world/backend"),
+                rec.pointer("/world/recipe/image")
+                    .or(rec.pointer("/world/recipe/template"))
+                    .and_then(Value::as_str)
+                    .unwrap_or("?"),
+                s(rec, "/harness/source"),
+                c.a(s(rec, "/id"))
+            ),
+            "fork" => format!(
+                "Fork {} z podmianą ({}): model {}. Nowy węzeł {} bez grania.",
+                c.a(s(rec, "/parents/0")),
+                rec.pointer("/data/changed")
+                    .map(|v| v.to_string())
+                    .unwrap_or_default(),
+                s(rec, "/model/name"),
+                c.a(s(rec, "/id"))
+            ),
+            _ => format!(
+                "Sesja {} zapisuje węzeł {}: zrzut dysku po wyjściu harnessu.",
+                c.by(s(rec, "/by")),
+                c.a(s(rec, "/id"))
+            ),
+        },
+        "session" if s(rec, "/kind") == "start" => format!(
+            "Start sesji {} z węzła {}: maszyna {} odtworzona ze zrzutu, harness uruchomiony z tokenem sesji.",
+            c.a(s(rec, "/id")),
+            c.a(s(rec, "/from")),
+            short(s(rec, "/sandbox"), 14)
+        ),
+        "session" => {
+            let d = &rec["data"];
+            let mut t = format!(
+                "Koniec sesji {}: {} (kod {}, {} wywołań modelu, ${}).",
+                c.a(s(rec, "/session")),
+                s(rec, "/reason"),
+                d["exit_code"],
+                d["calls"],
+                d.pointer("/usd/model")
+                    .map(|v| v.to_string())
+                    .unwrap_or_default()
+            );
+            if let Some(e) = d.get("error").and_then(Value::as_str) {
+                t.push_str(&format!(" Błąd: {}.", short(e, 120)));
+            }
+            t
+        }
+        "note" => match s(rec, "/kind") {
+            "verdict" => format!(
+                "Sędzia {} ocenia {}: {}.",
+                s(rec, "/data/judge/name"),
+                c.a(s(rec, "/node")),
+                rec.pointer("/data/score")
+                    .map(|v| v.to_string())
+                    .unwrap_or_default()
+            ),
+            "msg" => format!(
+                "{} pisze do {}: „{}”.",
+                c.by(s(rec, "/by")),
+                s(rec, "/data/to"),
+                short(s(rec, "/data/text"), 160)
+            ),
+            k => format!("{} dopisuje notatkę {k}.", c.by(s(rec, "/by"))),
+        },
+        "label" => format!(
+            "{} przesuwa etykietę {} na {}.",
+            c.by(s(rec, "/by")),
+            s(rec, "/label"),
+            c.a(s(rec, "/node"))
+        ),
+        _ => String::new(),
+    }
+}
 
 pub async fn write(c: &Client, out: &Path) -> Result<PathBuf> {
     let records = c.get("/v1/records").await?;
-    let html = format!(
-        "<!doctype html><meta charset=utf-8><title>ooz store</title><pre id=r></pre><script>const R={};document.getElementById('r').textContent=JSON.stringify(R,null,1)</script>",
-        serde_json::to_string(&records)?.replace("</", "<\\/")
+    let records = records.as_array().cloned().unwrap_or_default();
+    // Aliases in record order.
+    let mut alias = HashMap::new();
+    let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
+    let mut hues: Map<String, Value> = Map::new();
+    for r in &records {
+        let kind = s(r, "/kind");
+        let rec = &r["rec"];
+        let id = s(rec, "/id").to_string();
+        let (prefix, start) = match kind {
+            "node" => ("N", 0),
+            "entry" => ("e", 1),
+            "note" => ("n", 1),
+            "label" => ("l", 1),
+            "session" if s(rec, "/kind") == "start" => ("S", 1),
+            "session" => {
+                let sa = alias
+                    .get(s(rec, "/session"))
+                    .cloned()
+                    .unwrap_or_else(|| "S?".into());
+                alias.insert(id, format!("{sa}·stop"));
+                continue;
+            }
+            _ => continue,
+        };
+        let n = counts.entry(prefix).or_insert(start);
+        let a = format!("{prefix}{n}");
+        if prefix == "S" {
+            hues.insert(a.clone(), json!((*n as u64 * 67 + 28) % 360));
+        }
+        *n += 1;
+        alias.insert(id, a);
+    }
+    let ctx = Ctx { alias };
+
+    // Steps: each non-entry record opens a step, except a stop that follows its session's node (one moment) and
+    // a label moved by that session right after; consecutive entries of one session form one step.
+    let mut recs: Vec<Value> = Vec::new();
+    let mut steps: Vec<Value> = Vec::new();
+    let mut last: Option<(String, String)> = None; // (kind of step, by)
+    let mut entry_count = 0usize;
+    for r in &records {
+        let kind = s(r, "/kind");
+        let rec = &r["rec"];
+        let by = match kind {
+            "session" => s(rec, "/by").to_string(),
+            _ => s(rec, "/by").to_string(),
+        };
+        let joins = match (kind, last.as_ref()) {
+            ("entry", Some((k, b))) => k == "entries" && *b == by,
+            ("session", Some((k, b))) if s(rec, "/kind") == "stop" => {
+                k == "play" && *b == format!("session:{}", s(rec, "/session"))
+            }
+            ("label", Some((k, b))) => k == "play" && *b == by,
+            _ => false,
+        };
+        if !joins {
+            let text = if kind == "entry" {
+                String::new()
+            } else {
+                describe(&ctx, kind, rec)
+            };
+            steps.push(json!({"actor": by, "text": text}));
+            entry_count = 0;
+            let step_kind = match kind {
+                "entry" => "entries",
+                "node" if s(rec, "/op") == "play" => "play",
+                _ => kind,
+            };
+            last = Some((step_kind.to_string(), by.clone()));
+        }
+        if kind == "entry" {
+            entry_count += 1;
+            let st = steps.last_mut().expect("step");
+            st["text"] = json!(format!(
+                "{} rozmawia z modelem przez ooz-proxy: {} {} w magazynie.",
+                ctx.by(&by),
+                entry_count,
+                if entry_count == 1 {
+                    "nowy wpis"
+                } else {
+                    "nowe wpisy"
+                }
+            ));
+        } else if joins {
+            let st = steps.last_mut().expect("step");
+            let extra = describe(&ctx, kind, rec);
+            let t = format!("{} {}", st["text"].as_str().unwrap_or(""), extra);
+            st["text"] = json!(t);
+        }
+        recs.push(
+            json!({"type": kind, "alias": ctx.a(s(rec, "/id")), "step": steps.len(), "rec": rec}),
+        );
+    }
+
+    // Blobs referenced by records, with previews of text content.
+    let mut seen: Vec<String> = Vec::new();
+    let mut blob_step: HashMap<String, (usize, String)> = HashMap::new();
+    for r in &recs {
+        let mut refs = Vec::new();
+        blob_refs(&r["rec"], &mut refs);
+        for h in refs {
+            if !blob_step.contains_key(&h) {
+                let title = blob_title(&ctx, r, &h);
+                blob_step.insert(h.clone(), (r["step"].as_u64().unwrap_or(1) as usize, title));
+                seen.push(h);
+            }
+        }
+    }
+    for (i, h) in seen.iter().enumerate() {
+        let bytes = c
+            .http
+            .get(format!("{}/v1/blobs/{h}", c.url))
+            .bearer_auth(&c.key)
+            .send()
+            .await?
+            .bytes()
+            .await?;
+        let (step, title) = blob_step[h].clone();
+        let (text, typ) = match std::str::from_utf8(&bytes) {
+            Ok(t) => {
+                let typ = if t.trim_start().starts_with(['{', '[']) {
+                    "application/json"
+                } else {
+                    "text/plain"
+                };
+                let mut p: String = t.chars().take(PREVIEW).collect();
+                if t.len() > p.len() {
+                    p.push_str(&format!("\n… ({} B więcej)", t.len() - p.len()));
+                }
+                (Some(p), typ)
+            }
+            Err(_) => (None, "application/octet-stream"),
+        };
+        recs.push(json!({
+            "type": "blob", "alias": format!("b{}", i + 1), "step": step, "title": title, "text": text,
+            "rec": {"sha256": h, "path": format!("blobs/{}/{h}", &h[..2]), "size": bytes.len(), "type": typ},
+        }));
+    }
+
+    // Layout: depth = column; leaves take rows in order, a parent sits on its first child's row.
+    let nodes: Vec<&Value> = recs.iter().filter(|r| r["type"] == "node").collect();
+    let mut children: HashMap<String, Vec<String>> = HashMap::new();
+    let mut roots = Vec::new();
+    for n in &nodes {
+        let id = s(&n["rec"], "/id").to_string();
+        match n["rec"]["parents"].get(0).and_then(Value::as_str) {
+            Some(p) => children.entry(p.to_string()).or_default().push(id),
+            None => roots.push(id),
+        }
+    }
+    let mut pos: HashMap<String, (usize, usize)> = HashMap::new();
+    let mut next_row = 0usize;
+    fn place(
+        id: &str,
+        depth: usize,
+        children: &HashMap<String, Vec<String>>,
+        pos: &mut HashMap<String, (usize, usize)>,
+        next_row: &mut usize,
+    ) -> usize {
+        let kids = children.get(id).cloned().unwrap_or_default();
+        let row = if kids.is_empty() {
+            let r = *next_row;
+            *next_row += 1;
+            r
+        } else {
+            let mut first = None;
+            for k in &kids {
+                let r = place(k, depth + 1, children, pos, next_row);
+                first.get_or_insert(r);
+            }
+            first.unwrap_or(0)
+        };
+        pos.insert(id.to_string(), (depth, row));
+        row
+    }
+    for r in &roots {
+        place(r, 0, &children, &mut pos, &mut next_row);
+    }
+    let mut pos_alias = Map::new();
+    let (mut max_col, mut max_row) = (0, 0);
+    for (id, (x, y)) in &pos {
+        pos_alias.insert(ctx.a(id), json!([x, y]));
+        max_col = max_col.max(*x);
+        max_row = max_row.max(*y);
+    }
+
+    let counts_txt: Vec<String> = [
+        ("node", "węzłów"),
+        ("entry", "wpisów"),
+        ("session", "rekordów sesji"),
+        ("note", "notatek"),
+        ("label", "ruchów etykiet"),
+        ("blob", "blobów"),
+    ]
+    .iter()
+    .map(|(k, pl)| format!("{} {pl}", recs.iter().filter(|r| r["type"] == *k).count()))
+    .collect();
+    let store = ooz_types::local::find_store()
+        .map(|p| p.display().to_string())
+        .unwrap_or_default();
+    let data = json!({
+        "recs": recs, "steps": steps, "pos": pos_alias, "lanes": [], "hues": hues,
+        "maxCol": max_col, "maxRow": max_row,
+        "meta": {
+            "summary": format!("{}. Kroki ułożone z kolejności rekordów; klikaj węzły, wpisy i dowolne ID.", counts_txt.join(", ")),
+            "footer": format!("Wygenerowane przez ooz viz z {} ({}). Treść blobów obcięta do {} znaków.", store, c.url, PREVIEW),
+        },
+    });
+    let html = TEMPLATE.replace(
+        "__DATA__",
+        &serde_json::to_string(&data)?.replace("</", "<\\/"),
     );
     std::fs::write(out, html)?;
     Ok(out.canonicalize()?)
+}
+
+fn blob_title(c: &Ctx, r: &Value, h: &str) -> String {
+    let rec = &r["rec"];
+    let target = format!("blob:sha256:{h}");
+    let field = |v: &Value| -> Option<String> {
+        v.as_object().and_then(|o| {
+            o.iter()
+                .find(|(_, x)| x.as_str() == Some(target.as_str()))
+                .map(|(k, _)| k.clone())
+        })
+    };
+    let alias = r["alias"].as_str().unwrap_or("");
+    match r["type"].as_str().unwrap_or("") {
+        "session" => format!(
+            "{} sesji {}",
+            field(&rec["data"]).unwrap_or_else(|| "plik".into()),
+            c.a(s(rec, "/session"))
+        ),
+        "node" => format!("log przygotowania świata {alias}"),
+        "entry" => "definicje narzędzi z zapytania".to_string(),
+        "note" => format!("wynik sędziego ({alias})"),
+        _ => alias.to_string(),
+    }
 }
