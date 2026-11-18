@@ -14,26 +14,76 @@ harness and model route), so a node can be restored, forked or judged without th
 
 Everything runs as root. Setup steps run from `/`; the harness and the judge run in `recipe.workdir`.
 
+## Who talks to whom, with what
+
+Seven connections. Each one has an address and a credential; this table is where every URL, key and token in the
+system belongs.
+
+| # | from → to | address | credential | why |
+|---|---|---|---|---|
+| 1 | `ooz` (CLI, Mac) → `oozd` | `.ooz/oozd.addr` (written by `oozd`), or `OOZ_URL` / `--url` | project key, `.ooz/keys/project.key` | you drive the system |
+| 2 | `ooz-proxy` → `oozd` | `.ooz/oozd.addr`, or `OOZ_URL` | proxy key, `.ooz/keys/proxy.key` | ask what a session token may do; report each finished model call |
+| 3 | `ooz-proxy` → model provider | model route `url` (`models.toml`) | the variable named in the route's `key_env` (`OPENROUTER_API_KEY` in `.env`) | the only place the real key is used |
+| 4 | `oozd` → world plugin | stdin/stdout of a child process | – (the plugin gets `.env` as its environment) | start, freeze, restore machines |
+| 5 | world plugin → provider API | Docker socket; E2B's own API | Docker: none; E2B: `E2B_API_KEY` from `.env` | the provider does the machine work; only the plugin talks to it |
+| 6 | harness (in the machine) → `ooz-proxy` | `{proxy.url}` | `{session.token}` as the API key | model calls, recorded as entries |
+| 7 | `ooz-bridge` (in the machine) → `oozd` | `{oozd.url}`, given as `OOZ_URL` | `{session.token}`, given as `OOZ_TOKEN` | messages between agents |
+
+The machine knows only connections 6 and 7, and only one secret: the session token. The provider's API address and
+key (5) and the model provider's key (3) never reach it.
+
+`oozd` and `ooz-proxy` each have one listening port on the Mac, but a machine reaches them by different addresses
+depending on where it runs. That is what `{proxy.url}` and `{oozd.url}` resolve:
+
+| the machine runs in | `{proxy.url}` (ooz-proxy as seen from the machine) | `{oozd.url}` (oozd as seen from the machine) |
+|---|---|---|
+| local Docker | `http://host.docker.internal:7778/v1` (Docker's name for the Mac) | `http://host.docker.internal:7777` |
+| E2B, Daytona, any remote world | a public URL that forwards to the Mac: `OOZ_PROXY_PUBLIC_URL` in `.env`, else the tunnel URL in `.ooz/tunnel.json` (`https://<random>.trycloudflare.com/v1` from `scripts/tunnel.sh`) | `OOZ_PUBLIC_URL`, else the tunnel URL |
+
+So `{proxy.url}` is always our `ooz-proxy`, never the sandbox provider's API. Ports come from flags: `oozd --listen`,
+`oozd --proxy-port` (must match `ooz-proxy --listen`; `oozd` does not discover the proxy).
+
 ## Placeholders
 
-`harness.run`, the values of `harness.env` and the contents of the harness `[files]` may contain these placeholders.
-`oozd` fills them at the start of each session (`launch` in `crates/oozd/src/ops.rs`), because some exist only then:
+`oozd` fills placeholders in exactly three places, at the start of each session (`launch` in
+`crates/oozd/src/ops.rs`): `harness.run`, the values of `harness.env`, and the contents of the harness `[files]`.
+Nothing else is filled: not `[recipe.files]`, not `setup`, not `harness.install` (they run at `create`, before any
+session exists).
 
-| placeholder | value | where it comes from |
+| placeholder | value | used by (in the csvsum example) |
 |---|---|---|
-| `{proxy.url}` | model endpoint for the harness | Docker: `http://host.docker.internal:<proxy port>/v1` (port from `oozd --proxy-port`, default 7778). Remote worlds (E2B): `OOZ_PROXY_PUBLIC_URL` in `.env`, else `proxy` in `.ooz/tunnel.json` |
-| `{oozd.url}` | core endpoint for `ooz-bridge` | Docker: `http://host.docker.internal:<oozd port>`. Remote: `OOZ_PUBLIC_URL`, else `oozd` in `.ooz/tunnel.json` |
-| `{session.token}` | this session's token (`ooz_s_…`) | made by `oozd` at session start, valid until the stop; the proxy accepts it as the API key |
-| `{session.id}` | session ID (ULID of the start record) | `oozd` |
-| `{node.id}` | the node the session started from | `oozd` |
-| `{model.name}` | the model route's `name` | the node's model route |
+| `{proxy.url}` | ooz-proxy as seen from the machine (table above) | `mini-ooz.yaml`: `model_kwargs.api_base`, the model URL LiteLLM calls |
+| `{session.token}` | this session's token (`ooz_s_…`), made at session start, dead after the stop | `mini.toml` `[env]`: `OPENAI_API_KEY`, the key LiteLLM sends to the proxy |
+| `{oozd.url}` | oozd as seen from the machine | not needed there: every harness process gets it as `OOZ_URL` anyway |
+| `{session.id}` | session ID (ULID of the start record) | – |
+| `{node.id}` | the node the session started from | – |
+| `{model.name}` | the model route's `name` | `mini-ooz.yaml`: `model_name`; cosmetic, the proxy sets the model itself |
 
-`oozd` does not discover `ooz-proxy`: both run on the Mac, and the proxy port is a flag on each (`ooz-proxy --listen`,
-`oozd --proxy-port`). Placeholders are plain text substitution: a harness file that contains the literal text
+`mini-ooz.yaml` is a harness `[files]` entry, so it is filled; `mini` reads it because `harness.run` passes
+`-c /opt/ooz/mini-ooz.yaml`. Placeholders are plain text substitution: a harness file that contains the literal text
 `{session.id}` gets it replaced.
 
-Besides `harness.env`, every harness process gets `OOZ_URL`, `OOZ_TOKEN`, `OOZ_SESSION`, `OOZ_NODE`, the variables from
-`ooz run --env K=V`, and `OOZ_TASK` from `ooz run --task "…"`.
+Every harness process also gets these variables, whatever the harness file says:
+
+| variable | value | read by |
+|---|---|---|
+| `OOZ_URL` | `{oozd.url}` | `ooz-bridge` |
+| `OOZ_TOKEN` | `{session.token}` | `ooz-bridge` |
+| `OOZ_SESSION`, `OOZ_NODE` | session ID, start node | scripts, for logs |
+| `OOZ_TASK` | `ooz run --task "…"` | the `run` command, if it uses it (csvsum: `${OOZ_TASK:-$(cat /work/AGENT_PROMPT.md)}`) |
+| any `K` | `ooz run --env K=V` | anything |
+
+`/run/ooz/session.json` holds the same session data (oozd URL, token, session, node) for processes that did not
+inherit the environment; `ooz-bridge` falls back to it.
+
+On the Mac, `.env` is read by `oozd` (and passed to world plugins) and by `ooz-proxy`:
+
+| variable in `.env` | read by | for |
+|---|---|---|
+| `OPENROUTER_API_KEY` (any name used as `key_env`) | `ooz-proxy` | connection 3 |
+| `E2B_API_KEY` | world plugin `ooz-world-e2b` (via `oozd`) | connection 5 |
+| `OOZ_PUBLIC_URL`, `OOZ_PROXY_PUBLIC_URL` | `oozd` | `{oozd.url}`, `{proxy.url}` for remote worlds, when you have fixed public addresses instead of a quick tunnel |
+| `OOZ_WORLD_<BACKEND>` | `oozd` | run a world plugin with another command |
 
 ## Files
 
