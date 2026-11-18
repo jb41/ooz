@@ -50,14 +50,17 @@ So `{proxy.url}` is always our `ooz-proxy`, never the sandbox provider's API. Po
 Nothing else is filled: not `[recipe.files]`, not `setup`, not `harness.install` (they run at `create`, before any
 session exists).
 
-| placeholder | value | used by (in the csvsum example) |
-|---|---|---|
-| `{proxy.url}` | ooz-proxy as seen from the machine (table above) | `mini-ooz.yaml`: `model_kwargs.api_base`, the model URL LiteLLM calls |
-| `{session.token}` | this session's token (`ooz_s_…`), made at session start, dead after the stop | `mini.toml` `[env]`: `OPENAI_API_KEY`, the key LiteLLM sends to the proxy |
-| `{oozd.url}` | oozd as seen from the machine | not needed there: every harness process gets it as `OOZ_URL` anyway |
-| `{session.id}` | session ID (ULID of the start record) | – |
-| `{node.id}` | the node the session started from | – |
-| `{model.name}` | the model route's `name` | `mini-ooz.yaml`: `model_name`; cosmetic, the proxy sets the model itself |
+| placeholder | carries | example values | typical use |
+|---|---|---|---|
+| `{proxy.url}` | base URL of ooz-proxy's OpenAI-compatible API, as reached from inside the machine; ends in `/v1` | `http://host.docker.internal:7778/v1` (Docker), `https://wins-permanent-publishers-regional.trycloudflare.com/v1` (E2B via quick tunnel) | `base_url` / `api_base` in a harness config, `OPENAI_BASE_URL` |
+| `{session.token}` | this session's token, the API key for the proxy and the bridge; dead after the stop | `ooz_s_` + 48 hex characters | `api_key` in a config, `OPENAI_API_KEY` |
+| `{oozd.url}` | base URL of oozd as reached from inside the machine (no `/v1`) | `http://host.docker.internal:7777`, `https://aviation-nuts-retirement-unix.trycloudflare.com` | rarely: processes already get it as `OOZ_URL` |
+| `{session.id}` | ULID of the session's start record | `01M7PK1WC3NYVQ2G72598MFM8M` | file names or log tags per session (`-o /var/lib/ooz/traj-{session.id}.json`) |
+| `{node.id}` | ULID of the node the session started from | `01M7PK1WBCBD5JCSY0B6GWWDS6` | the same, per starting point |
+| `{model.name}` | the model route's `name`, what the proxy sends upstream | `deepseek/deepseek-v4.1-flash-1017`, `qwen/qwen3.8-27b` | configs that insist on a model name; cosmetic, the proxy sets the model anyway |
+
+In the csvsum example: `mini-ooz.yaml` uses `{proxy.url}` (`model_kwargs.api_base`) and `{model.name}`
+(`model_name`); `mini.toml` uses `{session.token}` (`OPENAI_API_KEY`).
 
 `mini-ooz.yaml` is a harness `[files]` entry, so it is filled; `mini` reads it because `harness.run` passes
 `-c /opt/ooz/mini-ooz.yaml`. Placeholders are plain text substitution: a harness file that contains the literal text
@@ -94,6 +97,9 @@ gets a copy; whatever was at that path before is overwritten.
 
 - `[recipe.files]`: written once at `create`, before the setup steps; part of every snapshot after that. Use it for
   the task, data, scripts that never change.
+- Spec files are read once, by the CLI, at `ooz create` (and `ooz fork --harness` / `--model`). Their content is
+  copied into the node record, so editing `ping.py` later changes nothing for existing nodes: `ooz run` on them uses
+  the copy. To use the edited file, make a new node: `ooz fork <node> --harness harness.toml`.
 - harness `[files]`: written at the start of every session, with placeholders filled. Use it for configs that need
   the proxy URL or the token (`mini-ooz.yaml`). They are also part of the node record, so keep them small.
 
