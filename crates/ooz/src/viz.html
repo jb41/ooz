@@ -1,14 +1,14 @@
 <!doctype html>
-<html lang="pl">
+<html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Magazyn ooz</title>
+<title>ooz store</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;700&family=VT323&display=swap">
 <style>
-/* Układ: wstęp z mapą „kto co robi”, lepki pasek kroków, graf węzłów obok inspektora rekordu
-   (jedna kolumna na wąskim ekranie), niżej zakładki: historia, dysk, kanały, budzik, bloby. */
+/* Layout: intro with a "who does what" map, sticky step bar, node graph next to the record inspector
+   (one column on narrow screens), tabs below: history, disk, channels, alarm, blobs. */
 :root{
   --bg:#eceef2; --panel:#fafbfc; --fg:#14161b; --muted:#596070; --line:#d1d6de; --soft:#e2e6ec;
   --accent:#b3312a; --hi:#fbe6a2;
@@ -158,26 +158,26 @@ footer{color:var(--muted);font-size:12px;border-top:1px solid var(--line);paddin
 
 <div class="wrap">
   <header class="intro">
-    <div class="kicker">ooz viz · prawdziwy magazyn</div>
-    <h1>Magazyn ooz</h1>
+    <div class="kicker">ooz viz · real store</div>
+    <h1>ooz store</h1>
     <p id="meta"></p>
-    <div class="legend" aria-label="Rodzaje rekordów">
-      <div><span class="chip t-node">węzeł</span><span>zamrożona chwila; niezmienny</span></div>
-      <div><span class="chip t-entry">wpis</span><span>wiadomość OpenAI z ruchu harnessu; łańcuch po prev</span></div>
-      <div><span class="chip t-session">sesja</span><span>czas, gdy działa maszyna: rekord start i stop</span></div>
-      <div><span class="chip t-note">notatka</span><span>werdykt, lekcja, status, wiadomość, budzik</span></div>
-      <div><span class="chip t-label">etykieta</span><span>nazwa wskazująca węzeł; imię agenta</span></div>
-      <div><span class="chip t-blob">blob</span><span>surowy plik pod swoim hashem</span></div>
+    <div class="legend" aria-label="Record types">
+      <div><span class="chip t-node">node</span><span>a frozen moment; immutable</span></div>
+      <div><span class="chip t-entry">entry</span><span>an OpenAI message from harness traffic; chained by prev</span></div>
+      <div><span class="chip t-session">session</span><span>the time a machine runs: a start and a stop record</span></div>
+      <div><span class="chip t-note">note</span><span>verdict, lesson, status, message, alarm</span></div>
+      <div><span class="chip t-label">label</span><span>a name pointing at a node; the agent's name</span></div>
+      <div><span class="chip t-blob">blob</span><span>a raw file stored under its hash</span></div>
     </div>
   </header>
 
-  <section class="player" aria-label="Kroki przykładu">
+  <section class="player" aria-label="Example steps">
     <div class="controls">
-      <button type="button" id="bFirst" aria-label="Pierwszy krok">⏮</button>
-      <button type="button" id="bPrev" aria-label="Poprzedni krok">◀</button>
-      <button type="button" id="bNext" aria-label="Następny krok">▶</button>
-      <button type="button" id="bLast" aria-label="Ostatni krok">⏭</button>
-      <input type="range" id="stepRange" min="1" max="1" value="1" aria-label="Krok">
+      <button type="button" id="bFirst" aria-label="First step">⏮</button>
+      <button type="button" id="bPrev" aria-label="Previous step">◀</button>
+      <button type="button" id="bNext" aria-label="Next step">▶</button>
+      <button type="button" id="bLast" aria-label="Last step">⏭</button>
+      <input type="range" id="stepRange" min="1" max="1" value="1" aria-label="Step">
       <span class="stepno" id="stepNo"></span>
     </div>
     <div class="narr" id="narr" aria-live="polite"></div>
@@ -185,26 +185,26 @@ footer{color:var(--muted);font-size:12px;border-top:1px solid var(--line);paddin
 
   <section class="main">
     <div class="panel">
-      <h2>Graf węzłów</h2>
+      <h2>Node graph</h2>
       <div class="graphbox" id="graph"></div>
       <div class="gkey">
-        <span>linia ciągła: sesja (nad nią nazwa i co ją obudziła)</span>
-        <span>przerywana: fork z podmianą</span>
-        <span>kropkowana: sesja w toku</span>
-        <span>liczba w rogu: ostatni werdykt</span>
-        <span>⏰ pod węzłem: budzik czeka</span>
+        <span>solid line: session (above it: its name and what woke it)</span>
+        <span>dashed: fork with a swap</span>
+        <span>dotted: session in progress</span>
+        <span>number in the corner: latest verdict</span>
+        <span>⏰ under a node: alarm pending</span>
       </div>
     </div>
     <div class="panel" id="insp" aria-live="polite"></div>
   </section>
 
   <section>
-    <div class="tabs" role="tablist" aria-label="Widoki">
-      <button type="button" role="tab" id="tab-hist" aria-selected="true" aria-controls="tabpanel">Historia węzła</button>
-      <button type="button" role="tab" id="tab-disk" aria-selected="false" aria-controls="tabpanel">Na dysku</button>
-      <button type="button" role="tab" id="tab-chan" aria-selected="false" aria-controls="tabpanel">Kanały</button>
-      <button type="button" role="tab" id="tab-alarm" aria-selected="false" aria-controls="tabpanel">Budzik i dzwonek</button>
-      <button type="button" role="tab" id="tab-blobs" aria-selected="false" aria-controls="tabpanel">Bloby</button>
+    <div class="tabs" role="tablist" aria-label="Views">
+      <button type="button" role="tab" id="tab-hist" aria-selected="true" aria-controls="tabpanel">Node history</button>
+      <button type="button" role="tab" id="tab-disk" aria-selected="false" aria-controls="tabpanel">On disk</button>
+      <button type="button" role="tab" id="tab-chan" aria-selected="false" aria-controls="tabpanel">Channels</button>
+      <button type="button" role="tab" id="tab-alarm" aria-selected="false" aria-controls="tabpanel">Alarm and doorbell</button>
+      <button type="button" role="tab" id="tab-blobs" aria-selected="false" aria-controls="tabpanel">Blobs</button>
     </div>
     <div class="tabpanel" id="tabpanel" role="tabpanel"></div>
   </section>
@@ -226,15 +226,15 @@ let showReq = false;
 const $ = s => document.querySelector(s);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const vis = r => !!r && r.step <= step;
-const TYPE_PL = {node:'węzeł', entry:'wpis', note:'notatka', label:'etykieta', session:'sesja', blob:'blob'};
+const TYPE_NAME = {node:'node', entry:'entry', note:'note', label:'label', session:'session', blob:'blob'};
 const SESS_HUE = D.hues || {};
 const enc = new TextEncoder();
 
 function ulidTime(id){ const A='0123456789ABCDEFGHJKMNPQRSTVWXYZ'; let n=0; for(const ch of id.slice(0,10)) n=n*32+A.indexOf(ch); return new Date(n); }
-const fmtT = new Intl.DateTimeFormat('pl-PL',{timeZone:'Europe/Warsaw',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit'});
-const fmtHM = new Intl.DateTimeFormat('pl-PL',{timeZone:'Europe/Warsaw',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'});
+const fmtT = new Intl.DateTimeFormat('en-GB',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit'});
+const fmtHM = new Intl.DateTimeFormat('en-GB',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'});
 function timeOf(r){ return r.type==='blob' ? '' : fmtT.format(ulidTime(r.id)); }
-function fmtBytes(n){ return n<1024 ? n+' B' : (n/1024).toFixed(1).replace('.',',')+' KB'; }
+function fmtBytes(n){ return n<1024 ? n+' B' : (n/1024).toFixed(1)+' KB'; }
 
 function byInfo(by){
   if(!by) return {txt:'', hue:null, id:null};
@@ -249,7 +249,7 @@ function byChip(by){
 }
 function recChip(r){ return r ? `<button type="button" class="chip t-${r.type}" data-id="${esc(r.id)}">${esc(r.alias)}</button>` : ''; }
 
-/* ---------- JSON z klikalnymi ID ---------- */
+/* ---------- JSON with clickable IDs ---------- */
 function strHTML(s){
   let r = byId.get(s);
   if(!r && s.startsWith('session:')) r = byId.get(s.slice(8));
@@ -275,7 +275,7 @@ function jv(v, ind){
   return '<span class="j-n">'+esc(v)+'</span>';
 }
 
-/* ---------- zapytania po magazynie ---------- */
+/* ---------- store queries ---------- */
 function currentLabels(){ const m={}; R.forEach(r=>{ if(r.type==='label'&&vis(r)) m[r.rec.label]=r.rec.node; }); return m; }
 function notesOf(nodeId){ return R.filter(r=>r.type==='note'&&vis(r)&&r.rec.node===nodeId); }
 function sessionNodes(sid){ return R.filter(r=>r.type==='node'&&r.rec.by==='session:'+sid); }
@@ -287,36 +287,36 @@ function pendingWake(nodeId){
   const later=startsFrom(nodeId).some(s=>s.id>w.id); return later ? null : w;
 }
 function diffParts(n, p){
-  const out=[]; const names={model:'model', harness:'harness', history:'historia', world:'świat'};
+  const out=[]; const names={model:'model', harness:'harness', history:'history', world:'world'};
   for(const k of Object.keys(names)) if(JSON.stringify(n.rec[k])!==JSON.stringify(p.rec[k])) out.push(names[k]);
   return out;
 }
 function chain(id){ const out=[]; while(id){ const e=byId.get(id); if(!e) break; out.push(e); id=e.rec.prev; } return out.reverse(); }
 function blobRefs(b){ const u='blob:sha256:'+b.id; return R.filter(x=>vis(x)&&x.type!=='blob'&&JSON.stringify(x.rec).includes(u)); }
-function triggerTxt(s){ const t=s.rec.data&&s.rec.data.trigger; return !t ? '' : t.kind==='alarm' ? ' (budzik)' : t.kind==='msg' ? ' (dzwonek)' : ''; }
+function triggerTxt(s){ const t=s.rec.data&&s.rec.data.trigger; return !t ? '' : t.kind==='alarm' ? ' (alarm)' : t.kind==='msg' ? ' (doorbell)' : ''; }
 
-/* ---------- pasek kroków ---------- */
+/* ---------- step bar ---------- */
 function renderStep(){
   const s=D.steps[step-1];
   $('#stepRange').max=NSTEPS; $('#stepRange').value=step;
-  $('#stepNo').textContent=`krok ${step} / ${NSTEPS}`;
+  $('#stepNo').textContent=`step ${step} / ${NSTEPS}`;
   $('#bFirst').disabled=$('#bPrev').disabled=step<=1;
   $('#bNext').disabled=$('#bLast').disabled=step>=NSTEPS;
   const born=R.filter(r=>r.step===step);
   const t=born.filter(r=>r.type!=='blob').map(r=>ulidTime(r.id)).sort((a,b)=>a-b)[0];
-  $('#narr').innerHTML=`<div class="who"><span>kto:</span>${byChip(s.actor)}${t?`<span>${fmtT.format(t)} (Warszawa)</span>`:''}</div>
+  $('#narr').innerHTML=`<div class="who"><span>who:</span>${byChip(s.actor)}${t?`<span>${fmtT.format(t)} (local time)</span>`:''}</div>
     <div>${esc(s.text)}</div>
-    <div class="written"><span>zapisane w tym kroku:</span>${born.map(recChip).join(' ')}</div>`;
+    <div class="written"><span>written in this step:</span>${born.map(recChip).join(' ')}</div>`;
 }
 
-/* ---------- graf ---------- */
+/* ---------- graph ---------- */
 const COL=170, ROW=96, X0=24, Y0=34, W=100, H=50;
 function P(alias){ const p=D.pos[alias]; return {x:X0+p[0]*COL, y:Y0+p[1]*ROW}; }
 function curve(a, b){ const x1=a.x+W, y1=a.y+H/2, x2=b.x, y2=b.y+H/2, mx=(x1+x2)/2; return {d:`M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2-3},${y2}`, mx, my:(y1+y2)/2}; }
 function renderGraph(){
   const nodes=R.filter(r=>r.type==='node'&&vis(r));
   const width=X0*2+D.maxCol*COL+W, height=Y0+D.maxRow*ROW+H+30;
-  let s=`<svg viewBox="0 0 ${width} ${height}" role="img" aria-label="Graf węzłów przykładu">`;
+  let s=`<svg viewBox="0 0 ${width} ${height}" role="img" aria-label="Node graph of the example">`;
   s+=`<defs><marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="arrowhead"/></marker></defs>`;
   for(const ln of D.lanes){ const y=Y0+(ln.row+1)*ROW-50; s+=`<text class="g-lane" x="${X0}" y="${y}">${esc(ln.title)}</text>`; if(ln.row>0) s+=`<line class="g-laneline" x1="${X0}" x2="${width-X0}" y1="${y-26}" y2="${y-26}"/>`; }
   for(const n of nodes){
@@ -339,7 +339,7 @@ function renderGraph(){
     const src = past ? past.alias : byId.get(ss.rec.from).alias;
     const b=P(future.alias), c=curve(P(src), b);
     s+=`<path class="g-edge live" d="${c.d}"/>`;
-    s+=`<g class="g-ghost" data-id="${esc(ss.id)}" tabindex="0" role="button" aria-label="Sesja ${esc(ss.alias)} w toku"><rect x="${b.x}" y="${b.y}" width="${W}" height="${H}" rx="3"/><text x="${b.x+W/2}" y="${b.y+21}" text-anchor="middle" class="gh1">${esc(ss.alias)} ▶</text><text x="${b.x+W/2}" y="${b.y+38}" text-anchor="middle" class="gh2">maszyna działa</text></g>`;
+    s+=`<g class="g-ghost" data-id="${esc(ss.id)}" tabindex="0" role="button" aria-label="Session ${esc(ss.alias)} in progress"><rect x="${b.x}" y="${b.y}" width="${W}" height="${H}" rx="3"/><text x="${b.x+W/2}" y="${b.y+21}" text-anchor="middle" class="gh1">${esc(ss.alias)} ▶</text><text x="${b.x+W/2}" y="${b.y+38}" text-anchor="middle" class="gh2">machine running</text></g>`;
   }
   const labelsAt={};
   Object.entries(currentLabels()).forEach(([name,nid])=>{ (labelsAt[nid] ||= []).push(name); });
@@ -350,7 +350,7 @@ function renderGraph(){
     const dead=ns.some(q=>q.rec.kind==='status'&&q.rec.data.status==='dead');
     const holds=n.rec.world?n.rec.world.holds.join('+'):'';
     const cls=['g-node', n.rec.op, n.id===selId?'sel':'', n.step===step?'new':'', dead?'dead':''].filter(Boolean).join(' ');
-    s+=`<g class="${cls}" data-id="${esc(n.id)}" tabindex="0" role="button" aria-label="Węzeł ${esc(n.alias)}">`;
+    s+=`<g class="${cls}" data-id="${esc(n.id)}" tabindex="0" role="button" aria-label="Node ${esc(n.alias)}">`;
     s+=`<rect x="${x}" y="${y}" width="${W}" height="${H}" rx="3"/>`;
     s+=`<text x="${x+8}" y="${y+21}" class="g-alias">${esc(n.alias)}</text>`;
     s+=`<text x="${x+8}" y="${y+39}" class="g-op">${esc(n.rec.op)} · ${esc(holds)}</text>`;
@@ -366,75 +366,75 @@ function renderGraph(){
   $('#graph').innerHTML=s+'</svg>';
 }
 
-/* ---------- inspektor ---------- */
+/* ---------- inspector ---------- */
 const GLOSS = {
-  node:[['id','ULID. Pierwsze 10 znaków to czas powstania.'],
-        ['parents','ID rodziców. Pierwszy: jego świat i historia idą dalej. Kolejni (scalanie) są tylko do czytania.'],
-        ['op','create: z niczego. fork: kopia z podmienioną częścią, bez grania. play: agent żył w sesji (by mówi, w której).'],
-        ['by','Kto spowodował powstanie węzła.'],
-        ['why','Opcjonalna intencja, wpisywana przy forku.'],
-        ['model','Dokąd pośrednik kieruje wywołania: format, adres, nazwa, nazwa zmiennej z kluczem po stronie pośrednika.'],
-        ['harness','Skąd wziąć harness i jak go uruchomić; api to format, którym mówi (pośrednik tłumaczy); bridge to nasze wejścia do maszyny.'],
-        ['history','Lista głów rozmów, najświeższa pierwsza. Pusta lista: model nie był jeszcze wołany. Demon ma kilka rozmów naraz.'],
-        ['world','Uchwyt zrzutu u dostawcy, co zawiera (disk albo disk+ram) i przepis na odbudowę.'],
-        ['data','Dowolne dodatkowe pola. Rdzeń ich nie czyta.']],
-  entry:[['id','ULID wpisu.'],
-         ['prev','Poprzedni wpis tej rozmowy. null: początek rozmowy. Kilka wpisów z tym samym prev: rozgałęzienie.'],
-         ['by','Sesja, z której ruchu pochodzi wpis, albo autor jawnej edycji.'],
-         ['msg','Dokładnie wiadomość OpenAI Chat, tak jak poszła do modelu.'],
-         ['data','served (model, który odpowiedział), usage, request.tools (definicje narzędzi w blobie), edited_from przy edycji.']],
-  note:[['id','ULID notatki.'],['by','Autor.'],
-        ['node','Węzeł, do którego notatka jest przypięta. null: luźna wiadomość.'],
-        ['kind','Konwencja: verdict, lesson, status, msg, wake.'],
-        ['data','Reszta: score i judge przy werdykcie; to, re, text przy wiadomości; at i source przy budziku.']],
-  label:[['id','ULID ruchu etykiety.'],['by','Kto przesunął: sesja (advance), reguła albo człowiek.'],
-         ['label','Nazwa, np. imię agenta. Obowiązuje ostatni rekord z tą nazwą.'],
-         ['node','Węzeł, na który etykieta wskazuje od tej chwili.'],['data','Dowolne dodatki.']],
-  sessionStart:[['id','ID sesji. Rekord stop wskazuje na nie w polu session.'],
-                ['by','Kto uruchomił: człowiek, reguła albo core (budzik, dzwonek).'],['kind','start'],
-                ['from','Węzeł, z którego zrzutu rdzeń odtworzył maszynę.'],
-                ['sandbox','ID działającej maszyny u dostawcy. Żyje tylko do stopu.'],
-                ['data','run (co uruchomiono), token (tylko ID), seed, limits, advance, trigger (co obudziło: budzik albo wiadomość).']],
-  sessionStop:[['id','ULID rekordu stop.'],['by','core: rdzeń wykrył koniec procesu albo bezczynność.'],['kind','stop'],
-               ['session','ID sesji, czyli rekordu start.'],
-               ['reason','exit (proces się zakończył), sleep (uśpiony), limit, killed, error, lost.'],
-               ['node','Węzeł zapisany na koniec.'],
-               ['data','exit_code, liczba wywołań, koszt (model i maszyna osobno), stdout w blobie.']],
-  blob:[['sha256','Hash treści. Ten sam plik ma zawsze ten sam hash, więc leży na dysku raz.'],
-        ['path','Gdzie leży w magazynie plików.'],['size','Rozmiar w bajtach.'],
-        ['type','Typ pliku. Blob to surowy plik, nie rekord JSON.']]
+  node:[['id','ULID. The first 10 characters are the creation time.'],
+        ['parents','Parent IDs. The first one: its world and history carry on. The others (merge) are read-only.'],
+        ['op','create: from nothing. fork: a copy with one part swapped, nothing runs. play: the agent lived in a session (by says which one).'],
+        ['by','Who caused the node to be created.'],
+        ['why','Optional intent, written at fork time.'],
+        ['model','Where the proxy routes calls: format, URL, name, and the name of the variable that holds the key on the proxy side.'],
+        ['harness','Where to get the harness and how to run it; api is the format it speaks (the proxy translates); bridge is our entry points into the machine.'],
+        ['history','List of conversation heads, most recent first. Empty list: the model has not been called yet. A daemon has several conversations at once.'],
+        ['world','Snapshot handle at the provider, what it holds (disk or disk+ram) and the recipe to rebuild it.'],
+        ['data','Any extra fields. The core does not read them.']],
+  entry:[['id','Entry ULID.'],
+         ['prev','Previous entry in this conversation. null: start of the conversation. Several entries with the same prev: a branch.'],
+         ['by','The session whose traffic produced the entry, or the author of an explicit edit.'],
+         ['msg','The exact OpenAI Chat message, as it was sent to the model.'],
+         ['data','served (the model that answered), usage, request.tools (tool definitions in a blob), edited_from on an edit.']],
+  note:[['id','Note ULID.'],['by','Author.'],
+        ['node','The node the note is pinned to. null: a loose message.'],
+        ['kind','Convention: verdict, lesson, status, msg, wake.'],
+        ['data','The rest: score and judge on a verdict; to, re, text on a message; at and source on an alarm.']],
+  label:[['id','ULID of the label move.'],['by','Who moved it: a session (advance), a rule or a human.'],
+         ['label','The name, e.g. an agent\'s name. The latest record with this name wins.'],
+         ['node','The node the label points at from now on.'],['data','Any extras.']],
+  sessionStart:[['id','Session ID. The stop record points to it in the session field.'],
+                ['by','Who started it: a human, a rule or core (alarm, doorbell).'],['kind','start'],
+                ['from','The node whose snapshot the core restored the machine from.'],
+                ['sandbox','ID of the running machine at the provider. Lives only until stop.'],
+                ['data','run (what was started), token (ID only), seed, limits, advance, trigger (what woke it: alarm or message).']],
+  sessionStop:[['id','ULID of the stop record.'],['by','core: the core detected the end of the process or idleness.'],['kind','stop'],
+               ['session','Session ID, i.e. the start record.'],
+               ['reason','exit (the process ended), sleep (put to sleep), limit, killed, error, lost.'],
+               ['node','The node written at the end.'],
+               ['data','exit_code, number of calls, cost (model and machine separately), stdout in a blob.']],
+  blob:[['sha256','Content hash. The same file always has the same hash, so it is stored on disk once.'],
+        ['path','Where it lives in the file store.'],['size','Size in bytes.'],
+        ['type','File type. A blob is a raw file, not a JSON record.']]
 };
 function related(r){
   const rows=[];
   const add=(k,arr)=>{ arr=arr.filter(Boolean); if(arr.length) rows.push(`<div class="row"><span class="k">${k}</span>${arr.join(' ')}</div>`); };
   if(r.type==='node'){
-    add('rodzice', r.rec.parents.map(id=>recChip(byId.get(id))));
-    add('dzieci', R.filter(x=>x.type==='node'&&vis(x)&&x.rec.parents.includes(r.id)).map(recChip));
-    add('notatki', notesOf(r.id).map(n=>recChip(n)+`<span class="mini">${esc(n.rec.kind)}</span>`));
-    add('etykiety', Object.entries(currentLabels()).filter(([,nid])=>nid===r.id).map(([name])=>`<span class="chip t-label">${esc(name)}</span>`));
-    add('sesje stąd', startsFrom(r.id).map(recChip));
+    add('parents', r.rec.parents.map(id=>recChip(byId.get(id))));
+    add('children', R.filter(x=>x.type==='node'&&vis(x)&&x.rec.parents.includes(r.id)).map(recChip));
+    add('notes', notesOf(r.id).map(n=>recChip(n)+`<span class="mini">${esc(n.rec.kind)}</span>`));
+    add('labels', Object.entries(currentLabels()).filter(([,nid])=>nid===r.id).map(([name])=>`<span class="chip t-label">${esc(name)}</span>`));
+    add('sessions from here', startsFrom(r.id).map(recChip));
   }
   if(r.type==='entry'){
-    add('poprzedni', r.rec.prev?[recChip(byId.get(r.rec.prev))]:[]);
-    add('następne', R.filter(x=>x.type==='entry'&&vis(x)&&x.rec.prev===r.id).map(recChip));
-    add('głowa w węzłach', R.filter(x=>x.type==='node'&&vis(x)&&x.rec.history.includes(r.id)).map(recChip));
+    add('previous', r.rec.prev?[recChip(byId.get(r.rec.prev))]:[]);
+    add('next', R.filter(x=>x.type==='entry'&&vis(x)&&x.rec.prev===r.id).map(recChip));
+    add('head in nodes', R.filter(x=>x.type==='node'&&vis(x)&&x.rec.history.includes(r.id)).map(recChip));
   }
   if(r.type==='session'){
     const sid = r.rec.kind==='start' ? r.id : r.rec.session;
-    add('start i stop', R.filter(x=>x.type==='session'&&vis(x)&&(x.id===sid||x.rec.session===sid)).map(recChip));
-    add('wpisy', R.filter(x=>x.type==='entry'&&vis(x)&&x.rec.by==='session:'+sid).map(recChip));
-    add('węzły', R.filter(x=>x.type==='node'&&vis(x)&&x.rec.by==='session:'+sid).map(recChip));
-    add('notatki', R.filter(x=>x.type==='note'&&vis(x)&&x.rec.by==='session:'+sid).map(recChip));
-    add('etykiety', R.filter(x=>x.type==='label'&&vis(x)&&x.rec.by==='session:'+sid).map(recChip));
+    add('start and stop', R.filter(x=>x.type==='session'&&vis(x)&&(x.id===sid||x.rec.session===sid)).map(recChip));
+    add('entries', R.filter(x=>x.type==='entry'&&vis(x)&&x.rec.by==='session:'+sid).map(recChip));
+    add('nodes', R.filter(x=>x.type==='node'&&vis(x)&&x.rec.by==='session:'+sid).map(recChip));
+    add('notes', R.filter(x=>x.type==='note'&&vis(x)&&x.rec.by==='session:'+sid).map(recChip));
+    add('labels', R.filter(x=>x.type==='label'&&vis(x)&&x.rec.by==='session:'+sid).map(recChip));
   }
   if(r.type==='note'){
-    if(r.rec.node) add('węzeł',[recChip(byId.get(r.rec.node))]);
-    if(r.rec.data&&r.rec.data.re) add('odpowiedź na',[recChip(byId.get(r.rec.data.re))]);
-    add('odpowiedzi', R.filter(x=>x.type==='note'&&vis(x)&&x.rec.data&&x.rec.data.re===r.id).map(recChip));
-    add('obudziła sesję', R.filter(x=>x.type==='session'&&vis(x)&&JSON.stringify((x.rec.data||{}).trigger||{}).includes(r.id)).map(recChip));
+    if(r.rec.node) add('node',[recChip(byId.get(r.rec.node))]);
+    if(r.rec.data&&r.rec.data.re) add('reply to',[recChip(byId.get(r.rec.data.re))]);
+    add('replies', R.filter(x=>x.type==='note'&&vis(x)&&x.rec.data&&x.rec.data.re===r.id).map(recChip));
+    add('woke session', R.filter(x=>x.type==='session'&&vis(x)&&JSON.stringify((x.rec.data||{}).trigger||{}).includes(r.id)).map(recChip));
   }
-  if(r.type==='label') add('ruchy tej etykiety', R.filter(x=>x.type==='label'&&vis(x)&&x.rec.label===r.rec.label).map(x=>recChip(x)+' → '+recChip(byId.get(x.rec.node))));
-  if(r.type==='blob') add('wskazują', blobRefs(r).map(recChip));
+  if(r.type==='label') add('moves of this label', R.filter(x=>x.type==='label'&&vis(x)&&x.rec.label===r.rec.label).map(x=>recChip(x)+' → '+recChip(byId.get(x.rec.node))));
+  if(r.type==='blob') add('referenced by', blobRefs(r).map(recChip));
   return rows.join('');
 }
 function blobPreview(b){ return b.text ? `<pre class="btxt">${esc(b.text)}</pre>` : ''; }
@@ -443,15 +443,15 @@ function renderInspector(){
   if(!vis(r)){ r=R.filter(x=>x.type==='node'&&vis(x)).pop(); selId=r.id; }
   const g = r.type==='session' ? GLOSS[r.rec.kind==='start'?'sessionStart':'sessionStop'] : GLOSS[r.type];
   const t=timeOf(r);
-  let h=`<div class="insp-head"><span class="chip t-${r.type}">${TYPE_PL[r.type]}</span><strong class="big">${esc(r.alias)}</strong>${t?`<span class="muted">${t} · czas z ULID, Warszawa</span>`:''}</div>`;
+  let h=`<div class="insp-head"><span class="chip t-${r.type}">${TYPE_NAME[r.type]}</span><strong class="big">${esc(r.alias)}</strong>${t?`<span class="muted">${t} · time from the ULID, local</span>`:''}</div>`;
   if(r.type==='blob') h+=`<div class="muted">${esc(r.title||'')}</div>`+blobPreview(r);
   h+=`<pre class="json">${jv(r.rec,0)}</pre>`;
-  const rel=related(r); if(rel) h+=`<div class="rel"><h3>Powiązane</h3>${rel}</div>`;
-  h+=`<div class="gloss"><h3>Pola</h3><dl>${g.map(([k,v])=>`<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl></div>`;
+  const rel=related(r); if(rel) h+=`<div class="rel"><h3>Related</h3>${rel}</div>`;
+  h+=`<div class="gloss"><h3>Fields</h3><dl>${g.map(([k,v])=>`<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl></div>`;
   $('#insp').innerHTML=h;
 }
 
-/* ---------- zakładki ---------- */
+/* ---------- tabs ---------- */
 function headsFor(r){
   if(r.type==='node') return {heads:r.rec.history, node:r};
   if(r.type==='entry') return {heads:[r.id], node:null};
@@ -472,9 +472,9 @@ function entrySummary(e){
 }
 function renderHist(){
   const r=byId.get(selId); const {heads,node}=headsFor(r);
-  let h=`<div class="histhead"><p>${node?`Węzeł <b>${esc(node.alias)}</b>`:'Wybrany wpis'}: ${heads.length} ${heads.length===1?'rozmowa':'rozmowy'}. Każdą czyta się od głowy po <code>prev</code> aż do początku. Kolor paska to sesja, z której ruchu pochodzi wpis.</p>
-    <label class="tog"><input type="checkbox" id="reqTog" ${showReq?'checked':''}> pokaż, co poszło do modelu</label></div>`;
-  if(!heads.length){ return h+'<p class="muted">Model nie był jeszcze wołany: historia to pusta lista. </p>'; }
+  let h=`<div class="histhead"><p>${node?`Node <b>${esc(node.alias)}</b>`:'Selected entry'}: ${heads.length} ${heads.length===1?'conversation':'conversations'}. Read each one from its head along <code>prev</code> back to the start. The bar color is the session whose traffic produced the entry.</p>
+    <label class="tog"><input type="checkbox" id="reqTog" ${showReq?'checked':''}> show what went to the model</label></div>`;
+  if(!heads.length){ return h+'<p class="muted">The model has not been called yet: history is an empty list. </p>'; }
   const parent = node&&node.rec.parents.length ? byId.get(node.rec.parents[0]) : null;
   const parentChains = parent ? parent.rec.history.map(chain) : [];
   heads.forEach((hd,ci)=>{
@@ -482,7 +482,7 @@ function renderHist(){
     let split=-1, same=false;
     const pch=parentChains.find(pc=>pc.length&&ch.length&&pc[0].id===ch[0].id);
     if(pch){ let k=0; while(k<ch.length&&k<pch.length&&ch[k].id===pch[k].id) k++; split=k-1; same=k===ch.length&&k===pch.length; }
-    h+=`<div class="chainbox"><h4><span>rozmowa ${ci+1}${ci===0?' (ostatnio aktywna)':''}</span><span class="muted">${ch.length} wpisów · głowa ${esc(byId.get(hd).alias)}${same?` · bez zmian względem ${esc(parent.alias)}`:''}${parent&&!pch?' · nowa w tym węźle':''}</span></h4>`;
+    h+=`<div class="chainbox"><h4><span>conversation ${ci+1}${ci===0?' (last active)':''}</span><span class="muted">${ch.length} entries · head ${esc(byId.get(hd).alias)}${same?` · unchanged from ${esc(parent.alias)}`:''}${parent&&!pch?' · new in this node':''}</span></h4>`;
     if(showReq){
       h+=`<pre class="json">${jv(ch.map(e=>e.rec.msg),0)}</pre>`;
     } else {
@@ -490,34 +490,34 @@ function renderHist(){
       ch.forEach((e,i)=>{
         const b=byInfo(e.rec.by), hc=b.hue!=null?`hsl(${b.hue} 65% 50%)`:'var(--muted)';
         h+=`<div class="hrow${e.step===step?' new':''}" data-id="${esc(e.id)}" role="button" tabindex="0" style="--hc:${hc}"><span class="al">${esc(e.alias)}</span><span class="role">${esc(e.rec.msg.role)}</span><span class="sum">${esc(entrySummary(e))}</span><span class="by">${esc(b.txt)}</span></div>`;
-        if(i===split && i<ch.length-1) h+=`<div class="divider">↑ wspólne z ${esc(parent.alias)} · ↓ nowe w ${esc(node.alias)}</div>`;
+        if(i===split && i<ch.length-1) h+=`<div class="divider">↑ shared with ${esc(parent.alias)} · ↓ new in ${esc(node.alias)}</div>`;
       });
       h+='</div>';
     }
     h+='</div>';
   });
-  if(showReq) h+='<p class="muted">To same pola msg wzdłuż łańcucha. Definicje narzędzi szły obok, w polu tools zapytania (blob w data.request.tools odpowiedzi).</p>';
+  if(showReq) h+='<p class="muted">These are just the msg fields along the chain. Tool definitions went alongside, in the request\'s tools field (a blob in the response\'s data.request.tools).</p>';
   return h;
 }
 function renderDisk(){
   const files=[['nodes.jsonl','node'],['entries.jsonl','entry'],['sessions.jsonl','session'],['notes.jsonl','note'],['labels.jsonl','label']];
-  let h='<p class="muted">Magazyn z plików: jeden plik JSONL na rodzaj rekordu i katalog blobs/. Wiersze leżą w kolejności dopisywania, czyli według ID. Kopie S2, S3 i S4 działały równolegle, więc ich wiersze się przeplatają.</p>';
+  let h='<p class="muted">A store made of files: one JSONL file per record type and a blobs/ directory. Lines are in append order, i.e. by ID. Sessions that ran in parallel have interleaved lines.</p>';
   for(const [fname,typ] of files){
     const rs=R.filter(x=>x.type===typ&&vis(x)).sort((a,b)=>a.id<b.id?-1:a.id>b.id?1:0);
     const lines=rs.map(x=>JSON.stringify(x.rec));
     const bytes=lines.reduce((s,l)=>s+enc.encode(l).length+1,0);
-    h+=`<div class="file"><h4><span>store/${fname}</span><span class="muted">${rs.length} wierszy · ${fmtBytes(bytes)}</span></h4><div class="lines">${rs.map((x,i)=>`<div class="line${x.step===step?' new':''}" data-id="${esc(x.id)}" role="button" tabindex="0">${esc(lines[i])}</div>`).join('')}</div></div>`;
+    h+=`<div class="file"><h4><span>store/${fname}</span><span class="muted">${rs.length} lines · ${fmtBytes(bytes)}</span></h4><div class="lines">${rs.map((x,i)=>`<div class="line${x.step===step?' new':''}" data-id="${esc(x.id)}" role="button" tabindex="0">${esc(lines[i])}</div>`).join('')}</div></div>`;
   }
   const bl=R.filter(x=>x.type==='blob'&&vis(x));
-  h+=`<div class="file"><h4><span>store/blobs/</span><span class="muted">${bl.length} plików · ${fmtBytes(bl.reduce((s,x)=>s+x.rec.size,0))}</span></h4><div class="lines">${bl.map(x=>`<div class="line${x.step===step?' new':''}" data-id="${esc(x.id)}" role="button" tabindex="0">${esc(x.rec.path)}   ${fmtBytes(x.rec.size)}   ${esc(x.rec.type)}</div>`).join('')}</div></div>`;
+  h+=`<div class="file"><h4><span>store/blobs/</span><span class="muted">${bl.length} files · ${fmtBytes(bl.reduce((s,x)=>s+x.rec.size,0))}</span></h4><div class="lines">${bl.map(x=>`<div class="line${x.step===step?' new':''}" data-id="${esc(x.id)}" role="button" tabindex="0">${esc(x.rec.path)}   ${fmtBytes(x.rec.size)}   ${esc(x.rec.type)}</div>`).join('')}</div></div>`;
   return h;
 }
 function renderChan(){
   const ms=R.filter(x=>x.type==='note'&&vis(x)&&x.rec.kind==='msg');
-  if(!ms.length) return '<p class="muted">Kanały są puste: żaden agent nie napisał jeszcze wiadomości.</p>';
-  return '<p class="muted">Wiadomości to notatki z kind: msg. data.to to kanał (#csv), imię agenta (hermes-1) albo człowiek. Każdy widzi wszystkie i sam filtruje, jak w IRC-u.</p><div class="chan">'+ms.map(x=>{
+  if(!ms.length) return '<p class="muted">Channels are empty: no agent has written a message yet.</p>';
+  return '<p class="muted">Messages are notes with kind: msg. data.to is a channel (#csv), an agent\'s name (hermes-1) or a human. Everyone sees all of them and filters on their own, as on IRC.</p><div class="chan">'+ms.map(x=>{
     const d=x.rec.data, re=d.re?byId.get(d.re):null;
-    return `<div class="msg${x.step===step?' new':''}" data-id="${esc(x.id)}" role="button" tabindex="0"><div class="mh">${byChip(x.rec.by)}<span class="muted">→ ${esc(d.to||'')} · ${timeOf(x)}</span>${re?`<span class="muted">odpowiedź na ${esc(re.alias)}</span>`:''}</div><div>${esc(d.text||'')}</div></div>`;
+    return `<div class="msg${x.step===step?' new':''}" data-id="${esc(x.id)}" role="button" tabindex="0"><div class="mh">${byChip(x.rec.by)}<span class="muted">→ ${esc(d.to||'')} · ${timeOf(x)}</span>${re?`<span class="muted">reply to ${esc(re.alias)}</span>`:''}</div><div>${esc(d.text||'')}</div></div>`;
   }).join('')+'</div>';
 }
 function renderAlarm(){
@@ -526,27 +526,27 @@ function renderAlarm(){
     const n=byId.get(nid);
     const live=liveSessions().find(s=>{ let x=byId.get(s.rec.from); return x && (x.id===nid || sessionNodes(s.id).some(v=>vis(v)&&v.id===nid)); });
     const w=pendingWake(nid);
-    const state = live ? `<span class="state run">działa (${esc(live.alias)})</span>` : w ? '<span class="state sleep">śpi</span>' : '<span class="state">zatrzymany</span>';
+    const state = live ? `<span class="state run">running (${esc(live.alias)})</span>` : w ? '<span class="state sleep">asleep</span>' : '<span class="state">stopped</span>';
     const next = w ? `${esc(fmtHM.format(new Date(w.rec.data.at)))} · ${esc(w.rec.data.source)}` : '–';
     return `<tr><td><span class="chip t-label">${esc(name)}</span></td><td>${recChip(n)}</td><td>${state}</td><td>${next}</td></tr>`;
   }).join('');
   const wakes=R.filter(x=>vis(x)&&((x.type==='note'&&x.rec.kind==='wake')||(x.type==='session'&&x.rec.kind==='start'&&x.rec.data&&x.rec.data.trigger))).sort((a,b)=>a.id<b.id?-1:1);
   const evs=wakes.map(x=>{
-    if(x.type==='note') return `<tr><td>${timeOf(x)}</td><td>${recChip(x)}</td><td class="wrap">budzik ustawiony na ${esc(fmtHM.format(new Date(x.rec.data.at)))} z ${esc(x.rec.data.source)} (${esc(x.rec.data.line||'')}) przy ${recChip(byId.get(x.rec.node))}</td></tr>`;
+    if(x.type==='note') return `<tr><td>${timeOf(x)}</td><td>${recChip(x)}</td><td class="wrap">alarm set for ${esc(fmtHM.format(new Date(x.rec.data.at)))} from ${esc(x.rec.data.source)} (${esc(x.rec.data.line||'')}) on ${recChip(byId.get(x.rec.node))}</td></tr>`;
     const t=x.rec.data.trigger;
-    const what = t.kind==='alarm' ? `budzik ${recChip(byId.get(t.note))}` : `dzwonek: ${(t.notes||[]).map(id=>recChip(byId.get(id))).join(' ')}`;
-    return `<tr><td>${timeOf(x)}</td><td>${recChip(x)}</td><td class="wrap">${what} → maszyna odtworzona z ${recChip(byId.get(x.rec.from))}</td></tr>`;
+    const what = t.kind==='alarm' ? `alarm ${recChip(byId.get(t.note))}` : `doorbell: ${(t.notes||[]).map(id=>recChip(byId.get(id))).join(' ')}`;
+    return `<tr><td>${timeOf(x)}</td><td>${recChip(x)}</td><td class="wrap">${what} → machine restored from ${recChip(byId.get(x.rec.from))}</td></tr>`;
   }).join('');
-  return `<p class="muted">Agenci (etykiety), ich stan i najbliższy budzik. Budzik to notatka kind: wake; dzwonek to wiadomość do uśpionego agenta. Sesja zapisuje w data.trigger, co ją obudziło, i to jest zarazem potwierdzenie dostarczenia.</p>
-    <div class="tablewrap"><table><thead><tr><th>agent</th><th>węzeł</th><th>stan</th><th>najbliższy budzik</th></tr></thead><tbody>${rows}</tbody></table></div>
-    <h3>Historia budzenia</h3>
-    ${evs?`<div class="tablewrap"><table><thead><tr><th>kiedy</th><th>rekord</th><th>co</th></tr></thead><tbody>${evs}</tbody></table></div>`:'<p class="muted">Jeszcze nic. Budzik i dzwonek przychodzą w kamieniu milowym 2.</p>'}`;
+  return `<p class="muted">Agents (labels), their state and next alarm. An alarm is a note with kind: wake; a doorbell is a message to a sleeping agent. The session records in data.trigger what woke it, which also confirms delivery.</p>
+    <div class="tablewrap"><table><thead><tr><th>agent</th><th>node</th><th>state</th><th>next alarm</th></tr></thead><tbody>${rows}</tbody></table></div>
+    <h3>Wake history</h3>
+    ${evs?`<div class="tablewrap"><table><thead><tr><th>when</th><th>record</th><th>what</th></tr></thead><tbody>${evs}</tbody></table></div>`:'<p class="muted">Nothing yet. Alarm and doorbell come in milestone 2.</p>'}`;
 }
 function renderBlobs(){
   const bl=R.filter(x=>x.type==='blob'&&vis(x));
-  if(!bl.length) return '<p class="muted">Jeszcze żadnych blobów.</p>';
-  return '<p class="muted">Bloby to surowe pliki pod swoim hashem: definicje narzędzi z zapytań (zapisane raz dla wszystkich wywołań), stdout i logi sesji, wyniki sędziego.</p><div class="blobs">'+
-    bl.map(x=>`<div class="blob${x.step===step?' new':''}" data-id="${esc(x.id)}" role="button" tabindex="0"><div><b>${esc(x.alias)}</b> · ${esc(x.title)}</div>${blobPreview(x)}<div class="muted">${esc(x.id.slice(0,12))}… · ${fmtBytes(x.rec.size)} · wskazań: ${blobRefs(x).length}</div></div>`).join('')+'</div>';
+  if(!bl.length) return '<p class="muted">No blobs yet.</p>';
+  return '<p class="muted">Blobs are raw files stored under their hash: tool definitions from requests (stored once for all calls), session stdout and logs, judge results.</p><div class="blobs">'+
+    bl.map(x=>`<div class="blob${x.step===step?' new':''}" data-id="${esc(x.id)}" role="button" tabindex="0"><div><b>${esc(x.alias)}</b> · ${esc(x.title)}</div>${blobPreview(x)}<div class="muted">${esc(x.id.slice(0,12))}… · ${fmtBytes(x.rec.size)} · refs: ${blobRefs(x).length}</div></div>`).join('')+'</div>';
 }
 function renderTab(){
   document.querySelectorAll('[role="tab"]').forEach(b=>b.setAttribute('aria-selected', b.id==='tab-'+tab ? 'true':'false'));

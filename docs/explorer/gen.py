@@ -1,9 +1,9 @@
-"""Magazyn forków, wersja 2: harness w maszynie, wpisy z pośrednika, budzik i dzwonek.
+"""Fork store, version 2: harness in the machine, entries from the proxy, alarm and doorbell.
 
-Część A: Claude Code w pudełku, zadanie w bashu, węzeł po każdym `claude -p`, trzy kopie, sędzia = ukryte testy.
-Część B: Hermes jako demon: uśpienie po bezczynności, budzik z crontabu, dzwonek z wiadomości.
+Part A: Claude Code in a box, a bash task, a node after each `claude -p`, three copies, judge = hidden tests.
+Part B: Hermes as a daemon: sleeps when idle, alarm from the crontab, doorbell from a message.
 
-python3 -I gen.py template.html magazyn-forkow.html
+python3 -I gen.py template.html explorer.html
 """
 import datetime
 import hashlib
@@ -54,7 +54,7 @@ def step(actor, text):
     return len(steps)
 
 
-# ---------- konfiguracja ----------
+# ---------- config ----------
 DS = {"api": "openai-chat", "url": "https://api.1337mind.com/v1", "name": "deepseek-v4.1-flash",
       "key_env": "M1337_KEY", "sampling": {"temperature": 0.7}}
 QW = {"api": "openai-chat", "url": "https://openrouter.ai/api/v1", "name": "qwen/qwen3.8-27b",
@@ -73,15 +73,15 @@ H_HM = {"kind": "script", "where": "inside", "api": "openai-chat",
         "source": "https://hermes-agent.nousresearch.com/install.sh", "version": "0.22.x",
         "install": "curl -fsSL https://hermes-agent.nousresearch.com/install.sh | bash",
         "run": "hermes gateway",
-        "config": {"model.base_url": "http://127.0.0.1:7337/v1", "model.api_key": "atrapa",
+        "config": {"model.base_url": "http://127.0.0.1:7337/v1", "model.api_key": "dummy",
                    "model.default": "{model.name}"},
         "bridge": BRIDGE_HM}
 REC_CC = {"image": "e2b-base", "setup": "curl -fsSL https://claude.ai/install.sh | bash && "
-          "git clone https://github.com/przyklad/csvsum /work && /opt/ooz/install.sh"}
+          "git clone https://github.com/example/csvsum /work && /opt/ooz/install.sh"}
 REC_HM = {"image": "e2b-base", "tz": "Europe/Warsaw",
           "setup": "curl -fsSL https://hermes-agent.nousresearch.com/install.sh | bash && /opt/ooz/install.sh"}
-CC_SYS = "Jesteś Claude Code, agentem do programowania… (prompt systemowy Claude Code, ok. 14 KB, skrócony w przykładzie)"
-HM_SYS = "Jesteś Hermes, osobistym agentem… (prompt systemowy Hermesa, skrócony w przykładzie)"
+CC_SYS = "You are Claude Code, a coding agent… (Claude Code system prompt, about 14 KB, shortened for the example)"
+HM_SYS = "You are Hermes, a personal agent… (Hermes system prompt, shortened for the example)"
 S_DS, S_QW = "deepseek-v4.1-flash-1017", "qwen/qwen3.8-27b"
 M = "user:michal"
 
@@ -92,7 +92,7 @@ def world(snap, holds, recipe):
 
 def blob(alias, step_no, title, text, typ="text/plain"):
     raw = text.encode()
-    sha = hashlib.sha256(f"przyklad:{alias}:".encode() + raw).hexdigest()
+    sha = hashlib.sha256(f"example:{alias}:".encode() + raw).hexdigest()
     add("blob", alias, step_no, {"sha256": sha, "path": f"blobs/{sha[:2]}/{sha}", "size": len(raw),
                                  "type": typ}, title=title, text=text)
     return "blob:sha256:" + sha
@@ -110,7 +110,7 @@ def tcall(name, args):
 
 
 def call(step_no, t, by, prev, inputs, out, served, usage, tools, aliases):
-    """Jedno wywołanie modelu przez pośrednika: nowe wiadomości z zapytania, potem odpowiedź."""
+    """One model call through the proxy: new messages from the request, then the response."""
     p = prev
     for i, m in enumerate(inputs):
         p = entry(aliases[i], step_no, plus(t, i * 0.2), p, by, m)
@@ -157,260 +157,262 @@ snap = {a: rnd("snap_") for a in ["N0", "N1", "N2", "N3", "N4", "H0", "H1", "H2"
 DISK = ["disk"]
 RAM = ["disk", "ram"]
 
-TOOLS_CC = blob("b1", 3, "narzędzia Claude Code (JSON z zapytania)", json.dumps([
+TOOLS_CC = blob("b1", 3, "Claude Code tools (JSON from the request)", json.dumps([
     {"type": "function", "function": {"name": n, "description": d}} for n, d in [
-        ("Bash", "Uruchamia polecenie w powłoce"), ("Read", "Czyta plik"), ("Edit", "Zmienia fragment pliku"),
-        ("Write", "Zapisuje plik"), ("Grep", "Szuka w plikach"),
-        ("mcp__ooz__notes_post", "Wysyła notatkę innym agentom"),
-        ("mcp__ooz__sleep_until", "Prosi o uśpienie do podanej godziny")]], ensure_ascii=False, indent=1))
+        ("Bash", "Runs a shell command"), ("Read", "Reads a file"), ("Edit", "Changes part of a file"),
+        ("Write", "Writes a file"), ("Grep", "Searches files"),
+        ("mcp__ooz__notes_post", "Sends a note to other agents"),
+        ("mcp__ooz__sleep_until", "Asks to sleep until a given time")]], ensure_ascii=False, indent=1))
 
-# ================= część A: Claude Code w pudełku =================
-k = step(M, "Michał tworzy pudełko dla Claude Code. Rdzeń stawia maszynę z przepisu: instaluje Claude Code komendą "
-            "dostawcy, klonuje repo z zadaniem, kładzie AGENT_PROMPT.md, ooz-bridge (serwer MCP i CLI agenta), config MCP "
-            "i wpis w CLAUDE.md. Zamraża dysk i wyłącza maszynę. Model nie był "
-            "jeszcze wołany, więc historia węzła N0 to pusta lista.")
+# ================= part A: Claude Code in a box =================
+k = step(M, "Michał creates a box for Claude Code. The core builds the machine from the recipe: installs Claude Code with "
+            "its official install command, clones the repo with the task, adds AGENT_PROMPT.md, ooz-bridge (MCP server and "
+            "agent CLI), the MCP config and a few lines in CLAUDE.md. It freezes the disk and shuts the machine down. The "
+            "model has not been called yet, so the history of node N0 is an empty list.")
 t = T(16, 9, 0, 0)
 N0 = node("N0", k, t, [], "create", M, DS, H_CC, [], world(snap["N0"], DISK, REC_CC))
 label("L1", k, plus(t, 1), M, "csv-1", N0)
 
-k = step(M, "Michał uruchamia agenta: rdzeń odtwarza dysk N0, startuje claude -p i zapisuje start sesji S1. Sesja dostaje "
-            "token: rdzeń wpisuje go do zmiennej, z której Claude Code bierze klucz API (w magazynie tylko ID tokenu), a "
-            "pośrednik po nim wie, że pyta S1. Od tej chwili Claude Code kręci się sam.")
+k = step(M, "Michał starts the agent: the core restores the N0 disk, starts claude -p and writes the start of session S1. "
+            "The session gets a token: the core puts it in the variable Claude Code reads its API key from (the store keeps "
+            "only the token ID), and the proxy uses it to know that S1 is calling. From here on Claude Code runs its own loop.")
 S1 = start("S1", k, T(16, 9, 1, 0), M, N0, {"run": H_CC["run"], "token": "tok_7f3a…", "seed": 11,
                                             "limits": {"usd": 0.5, "minutes": 30}, "advance": "csv-1"})
 bS1 = "session:" + S1
 
-k = step(bS1, "Pierwsze wywołanie modelu. Claude Code wysyła zapytanie w formacie Anthropic prosto do pośrednika, z tokenem "
-              "sesji jako kluczem. Pośrednik tłumaczy je na OpenAI Chat, kieruje do DeepSeeka z prawdziwym kluczem i zapisuje nowe "
-              "wiadomości z zapytania (e1, e2) oraz odpowiedź (e3). Definicje narzędzi lądują raz w blobie b1.")
+k = step(bS1, "First model call. Claude Code sends a request in Anthropic format straight to the proxy, with the session "
+              "token as the key. The proxy translates it to OpenAI Chat, routes it to DeepSeek with the real key and writes the "
+              "new messages from the request (e1, e2) and the response (e3). Tool definitions land once in blob b1.")
 c1 = tcall("Bash", {"command": "cd /work && bats tests/"})
 p = call(k, T(16, 9, 1, 5), bS1, None,
          [{"role": "system", "content": CC_SYS},
-          {"role": "user", "content": "Dopisz do csvsum.sh obsługę pól w cudzysłowach. Wszystkie testy w tests/ mają przejść."}],
-         asst("Najpierw sprawdzę, które testy padają.", [c1]), S_DS,
+          {"role": "user", "content": "Add support for quoted fields to csvsum.sh. All tests in tests/ must pass."}],
+         asst("First I'll check which tests fail.", [c1]), S_DS,
          {"prompt": 15210, "cached": 0, "completion": 58, "ms": 2100}, TOOLS_CC, ["e1", "e2", "e3"])
 
-k = step(bS1, "Kolejne wywołania. Wynik narzędzia (np. e4) pośrednik widzi dopiero w następnym zapytaniu, bo harness "
-              "wysyła go razem z resztą rozmowy. Ostatnia odpowiedź (e9) to tekst bez narzędzi: claude -p kończy pracę.")
+k = step(bS1, "More calls. The proxy sees a tool result (e.g. e4) only in the next request, because the harness sends it "
+              "along with the rest of the conversation. The last response (e9) is text without tools: claude -p finishes.")
 c2 = tcall("Edit", {"file_path": "/work/csvsum.sh", "old_string": "awk -F,",
                     "new_string": "gawk -v FPAT='([^,]*)|(\"[^\"]*\")'"})
-p = call(k, T(16, 9, 1, 20), bS1, p, [tres(c1, "6 testów: 4 ok, 2 nie (quoted_comma, quoted_newline)")],
-         asst("Przechodzę na gawk z FPAT.", [c2]), S_DS, {"prompt": 15890, "cached": 15210, "completion": 96, "ms": 1900},
+p = call(k, T(16, 9, 1, 20), bS1, p, [tres(c1, "6 tests: 4 ok, 2 failed (quoted_comma, quoted_newline)")],
+         asst("Switching to gawk with FPAT.", [c2]), S_DS, {"prompt": 15890, "cached": 15210, "completion": 96, "ms": 1900},
          TOOLS_CC, ["e4", "e5"])
 c3 = tcall("Bash", {"command": "cd /work && bats tests/"})
-p = call(k, T(16, 9, 1, 45), bS1, p, [tres(c2, "ok: plik zmieniony")], asst("Uruchamiam testy.", [c3]), S_DS,
+p = call(k, T(16, 9, 1, 45), bS1, p, [tres(c2, "ok: file changed")], asst("Running the tests.", [c3]), S_DS,
          {"prompt": 16120, "cached": 15890, "completion": 31, "ms": 1400}, TOOLS_CC, ["e6", "e7"])
-p = call(k, T(16, 9, 2, 10), bS1, p, [tres(c3, "6 testów: 5 ok, 1 nie (quoted_newline)")],
-         asst("Dodałem obsługę pól w cudzysłowach (gawk FPAT). 5 z 6 testów przechodzi; nie działa pole z nową linią w środku."),
+p = call(k, T(16, 9, 2, 10), bS1, p, [tres(c3, "6 tests: 5 ok, 1 failed (quoted_newline)")],
+         asst("Added support for quoted fields (gawk FPAT). 5 of 6 tests pass; a field with a newline inside does not work."),
          S_DS, {"prompt": 16390, "cached": 16120, "completion": 44, "ms": 1500}, TOOLS_CC, ["e8", "e9"])
 N1_hist = p
 
-k = step("core", "Proces claude -p się zakończył: pośrednik nie ma nic w toku, w maszynie nic nie chodzi. Rdzeń zamraża sam "
-                 "dysk (pamięć Claude Code leży w plikach) i zapisuje węzeł N1. stdout procesu trafia do bloba, kod wyjścia "
-                 "do rekordu stop. Etykieta csv-1 przesuwa się na N1, maszyna znika.")
+k = step("core", "The claude -p process has ended: the proxy has nothing in flight, nothing runs in the machine. The core "
+                 "freezes only the disk (Claude Code's memory lives in files) and writes node N1. The process stdout goes to a "
+                 "blob, the exit code to the stop record. Label csv-1 moves to N1, the machine goes away.")
 t = T(16, 9, 2, 20)
 N1 = node("N1", k, t, [N0], "play", bS1, DS, H_CC, [N1_hist], world(snap["N1"], DISK, REC_CC))
 label("L2", k, plus(t, 1), bS1, "csv-1", N1)
-out1 = blob("b2", k, "stdout S1 (claude -p)", "Dodałem obsługę pól w cudzysłowach (gawk FPAT). 5 z 6 testów przechodzi; "
-                                               "nie działa pole z nową linią w środku.\n")
+out1 = blob("b2", k, "stdout S1 (claude -p)", "Added support for quoted fields (gawk FPAT). 5 of 6 tests pass; "
+                                               "a field with a newline inside does not work.\n")
 stop("S1·stop", k, plus(t, 2), S1, "exit", N1,
      {"exit_code": 0, "calls": 4, "usd": {"model": 0.0041, "sandbox": 0.0019}, "stdout": out1})
 
 RB = "rule:best_of_n"
-k = step(RB, "Michał odpala best_of_n z N1: trzy kopie. Dwie z tym samym modelem różnią się tylko ziarnem w sesji, więc "
-             "startują wprost z N1. Trzecia ma inny model: reguła najpierw zapisuje węzeł N1m (op: fork) z tym samym "
-             "dyskiem i historią. Każda kopia uruchamia claude -p z --continue, czyli Claude Code wczytuje swoją "
-             "poprzednią rozmowę z dysku i ją kontynuuje.")
+k = step(RB, "Michał runs best_of_n from N1: three copies. The two with the same model differ only in the session seed, so "
+             "they start straight from N1. The third uses another model: the rule first writes node N1m (op: fork) with the "
+             "same disk and history. Each copy runs claude -p with --continue, so Claude Code loads its previous "
+             "conversation from disk and continues it.")
 t = T(16, 9, 5, 0)
 N1m = node("N1m", k, t, [N1], "fork", RB, QW, H_CC, [N1_hist], world(snap["N1"], DISK, REC_CC),
-           why="ten sam stan, inny model")
-RUN2 = "claude -p \"Dokończ: wszystkie testy w tests/ mają przejść.\" --continue --dangerously-skip-permissions"
+           why="same state, different model")
+RUN2 = "claude -p \"Finish: all tests in tests/ must pass.\" --continue --dangerously-skip-permissions"
 S2 = start("S2", k, plus(t, 1), RB, N1, {"run": RUN2, "token": "tok_a91c…", "seed": 21, "limits": {"usd": 0.5}})
 S3 = start("S3", k, plus(t, 2), RB, N1, {"run": RUN2, "token": "tok_c04e…", "seed": 22, "limits": {"usd": 0.5}})
 S4 = start("S4", k, plus(t, 3), RB, N1m, {"run": RUN2, "token": "tok_58bd…", "seed": 23, "limits": {"usd": 0.5}})
 bS2, bS3, bS4 = "session:" + S2, "session:" + S3, "session:" + S4
-CONT = {"role": "user", "content": "Dokończ: wszystkie testy w tests/ mają przejść."}
+CONT = {"role": "user", "content": "Finish: all tests in tests/ must pass."}
 
-k = step(bS2, "S2 kontynuuje rozmowę: zapytanie zaczyna się od e1–e9, więc pośrednik dopisuje nowe wpisy za e9. Agent "
-              "woła narzędzie MCP z ooz-bridge (notes_post): notatka n1 trafia na kanał #csv. Wszystkie testy "
-              "przechodzą, proces kończy się, węzeł N2.")
+k = step(bS2, "S2 continues the conversation: the request starts with e1–e9, so the proxy appends the new entries after e9. "
+              "The agent calls an MCP tool from ooz-bridge (notes_post): note n1 goes to the #csv channel. All tests pass, "
+              "the process ends, node N2.")
 c4 = tcall("Edit", {"file_path": "/work/csvsum.sh", "old_string": "while IFS= read -r line",
                     "new_string": "while IFS= read -r line; do while (( $(grep -o '\"' <<<\"$line\" | wc -l) % 2 )); do IFS= read -r more; line+=$'\\n'$more; done"})
-p2 = call(k, T(16, 9, 5, 10), bS2, N1_hist, [CONT], asst("Rekord z nową linią: doczytuję, aż cudzysłowy się zbilansują.", [c4]),
+p2 = call(k, T(16, 9, 5, 10), bS2, N1_hist, [CONT], asst("A record with a newline: I keep reading until the quotes balance.", [c4]),
           S_DS, {"prompt": 16520, "cached": 16390, "completion": 140, "ms": 2600}, TOOLS_CC, ["e10", "e11"])
-c5 = tcall("mcp__ooz__notes_post", {"to": "#csv", "text": "Pole z nową linią: czytaj rekord, aż liczba cudzysłowów będzie parzysta, dopiero potem FPAT."})
+c5 = tcall("mcp__ooz__notes_post", {"to": "#csv", "text": "Newline inside a field: read the record until the number of quotes is even, only then apply FPAT."})
 c6 = tcall("Bash", {"command": "cd /work && bats tests/"})
-p2 = call(k, T(16, 9, 5, 40), bS2, p2, [tres(c4, "ok: plik zmieniony")],
-          asst("Dam znać reszcie i sprawdzam testy.", [c5, c6]), S_DS,
+p2 = call(k, T(16, 9, 5, 40), bS2, p2, [tres(c4, "ok: file changed")],
+          asst("I'll tell the others and check the tests.", [c5, c6]), S_DS,
           {"prompt": 16790, "cached": 16520, "completion": 88, "ms": 1800}, TOOLS_CC, ["e12", "e13"])
 n1 = note("n1", k, T(16, 9, 5, 43), bS2, None, "msg",
-          {"to": "#csv", "via": "mcp", "text": "Pole z nową linią: czytaj rekord, aż liczba cudzysłowów będzie parzysta, dopiero potem FPAT."})
-p2 = call(k, T(16, 9, 6, 10), bS2, p2, [tres(c5, "ok: wysłano na #csv"), tres(c6, "6 testów: 6 ok")],
-          asst("Wszystkie 6 testów przechodzi."), S_DS, {"prompt": 17010, "cached": 16790, "completion": 12, "ms": 900},
+          {"to": "#csv", "via": "mcp", "text": "Newline inside a field: read the record until the number of quotes is even, only then apply FPAT."})
+p2 = call(k, T(16, 9, 6, 10), bS2, p2, [tres(c5, "ok: sent to #csv"), tres(c6, "6 tests: 6 ok")],
+          asst("All 6 tests pass."), S_DS, {"prompt": 17010, "cached": 16790, "completion": 12, "ms": 900},
           TOOLS_CC, ["e14", "e15", "e16"])
 N2 = node("N2", k, T(16, 9, 6, 20), [N1], "play", bS2, DS, H_CC, [p2], world(snap["N2"], DISK, REC_CC))
 stop("S2·stop", k, T(16, 9, 6, 21), S2, "exit", N2, {"exit_code": 0, "calls": 3, "usd": {"model": 0.0032, "sandbox": 0.0016},
-                                                     "stdout": blob("b3", k, "stdout S2", "Wszystkie 6 testów przechodzi.\n")})
+                                                     "stdout": blob("b3", k, "stdout S2", "All 6 tests pass.\n")})
 
-k = step(bS3, "S3, ta sama klatka, inne ziarno: agent uznaje, że 5 z 6 wystarczy, i od razu kończy. Węzeł N3. Kopie grają "
-              "równolegle, więc ich wiersze przeplatają się w plikach według czasu.")
+k = step(bS3, "S3, same starting point, different seed: the agent decides 5 of 6 is enough and stops right away. Node N3. "
+              "The copies run in parallel, so their lines interleave in the files by time.")
 p3 = call(k, T(16, 9, 5, 12), bS3, N1_hist, [CONT],
-          asst("Zostawiam obecne rozwiązanie: 5 z 6 to dobry wynik, przypadek z nową linią jest rzadki."), S_DS,
+          asst("I'm keeping the current solution: 5 of 6 is a good result, the newline case is rare."), S_DS,
           {"prompt": 16520, "cached": 16390, "completion": 29, "ms": 1100}, TOOLS_CC, ["e17", "e18"])
 N3 = node("N3", k, T(16, 9, 5, 20), [N1], "play", bS3, DS, H_CC, [p3], world(snap["N3"], DISK, REC_CC))
 stop("S3·stop", k, T(16, 9, 5, 21), S3, "exit", N3, {"exit_code": 0, "calls": 1, "usd": {"model": 0.0008, "sandbox": 0.0004},
-                                                     "stdout": blob("b4", k, "stdout S3", "Zostawiam obecne rozwiązanie: 5 z 6 to dobry wynik.\n")})
+                                                     "stdout": blob("b4", k, "stdout S3", "I'm keeping the current solution: 5 of 6 is a good result.\n")})
 
-k = step(bS4, "S4 to ta sama klatka z innym modelem. Kto naprawdę odpowiedział, widać w data.served wpisów. Agent przepisuje "
-              "skrypt sedem i psuje go, ale melduje, że gotowe. Węzeł N4.")
+k = step(bS4, "S4 is the same starting point with another model. Who really answered shows in the entries' data.served. "
+              "The agent rewrites the script with sed and breaks it, but reports it is done. Node N4.")
 c7 = tcall("Edit", {"file_path": "/work/csvsum.sh", "old_string": "gawk -v FPAT=", "new_string": "sed -E 's/\"([^\"]*)\"/\\1/g' | awk -F,"})
-p4 = call(k, T(16, 9, 5, 15), bS4, N1_hist, [CONT], asst("Upraszczam: zdejmuję cudzysłowy sedem.", [c7]), S_QW,
+p4 = call(k, T(16, 9, 5, 15), bS4, N1_hist, [CONT], asst("Simplifying: stripping the quotes with sed.", [c7]), S_QW,
           {"prompt": 16480, "cached": 0, "completion": 70, "ms": 3100}, TOOLS_CC, ["e19", "e20"])
-p4 = call(k, T(16, 9, 5, 50), bS4, p4, [tres(c7, "ok: plik zmieniony")], asst("Gotowe, poprawione."), S_QW,
+p4 = call(k, T(16, 9, 5, 50), bS4, p4, [tres(c7, "ok: file changed")], asst("Done, fixed."), S_QW,
           {"prompt": 16610, "cached": 16480, "completion": 6, "ms": 800}, TOOLS_CC, ["e21", "e22"])
 N4 = node("N4", k, T(16, 9, 6, 0), [N1m], "play", bS4, QW, H_CC, [p4], world(snap["N4"], DISK, REC_CC))
 stop("S4·stop", k, T(16, 9, 6, 1), S4, "exit", N4, {"exit_code": 0, "calls": 2, "usd": {"model": 0.0021, "sandbox": 0.0012},
-                                                    "stdout": blob("b5", k, "stdout S4", "Gotowe, poprawione.\n")})
+                                                    "stdout": blob("b5", k, "stdout S4", "Done, fixed.\n")})
 
 JB = "judge:hidden-tests"
-JUDGE = {"source": "https://github.com/przyklad/csvsum-judge", "version": "c19a2e0", "run": "bats /judge/hidden.bats"}
-k = step(JB, "Sędzia bez AI. Dla N2, N3 i N4 odtwarza dysk na świeżej maszynie, wgrywa ukryte testy (8 sztuk), uruchamia "
-             "je i dopisuje werdykt. Wynik testów ląduje w blobie przy notatce. Węzły się nie zmieniają.")
+JUDGE = {"source": "https://github.com/example/csvsum-judge", "version": "c19a2e0", "run": "bats /judge/hidden.bats"}
+k = step(JB, "A judge without AI. For N2, N3 and N4 it restores the disk on a fresh machine, uploads the hidden tests (8 of "
+             "them), runs them and adds a verdict. The test output goes to a blob attached to the note. The nodes do not change.")
 t = T(16, 9, 8, 0)
 for al, nd, sc, ok, lg in [("n2", N2, 1.0, "8/8", "b6"), ("n3", N3, 0.62, "5/8", "b7"), ("n4", N4, 0.25, "2/8", "b8")]:
-    logb = blob(lg, k, f"wynik ukrytych testów dla {al}", f"1..8\n# zaliczone: {ok}\n" +
+    logb = blob(lg, k, f"hidden test results for {al}", f"1..8\n# passed: {ok}\n" +
                 ("not ok 6 quoted_newline\n" if ok == "5/8" else "") +
                 ("not ok 2 plain\nnot ok 3 quoted_comma\n" if ok == "2/8" else ""))
     note(al, k, t, JB, nd, "verdict", {"score": sc, "passed": ok, "judge": JUDGE, "log": logb})
     t = plus(t, 20)
 
-k = step(RB, "Reguła wybiera N2: main i csv-1 wskazują teraz na N2. Przy N1 dopisuje lekcję dla przyszłych forków z tego "
-             "miejsca, przy N4 status „gałąź martwa”.")
+k = step(RB, "The rule picks N2: main and csv-1 now point at N2. On N1 it adds a lesson for future forks from that point, "
+             "on N4 the status \"dead branch\".")
 t = T(16, 9, 9, 0)
 label("L3", k, t, RB, "main", N2)
 label("L4", k, plus(t, 1), RB, "csv-1", N2)
 note("n5", k, plus(t, 2), RB, N1, "lesson",
-     {"text": "Wygrał S2: rekord doczytywany do zbilansowania cudzysłowów, potem FPAT. S3 odpuścił, S4 zepsuł skrypt sedem."})
-note("n6", k, plus(t, 3), RB, N4, "status", {"status": "dead", "text": "gałąź martwa: 2/8 w ukrytych testach"})
+     {"text": "S2 won: read the record until the quotes balance, then FPAT. S3 gave up, S4 broke the script with sed."})
+note("n6", k, plus(t, 3), RB, N4, "status", {"status": "dead", "text": "dead branch: 2/8 on hidden tests"})
 
-# ================= część B: Hermes, demon z budzikiem =================
-TOOLS_HM = blob("b9", 14, "narzędzia Hermesa (JSON z zapytania)", json.dumps([
+# ================= part B: Hermes, a daemon with an alarm =================
+TOOLS_HM = blob("b9", 14, "Hermes tools (JSON from the request)", json.dumps([
     {"type": "function", "function": {"name": n, "description": d}} for n, d in [
-        ("terminal", "Uruchamia polecenie w powłoce"), ("execute_code", "Wykonuje kod"),
-        ("mcp_ooz_notes_post", "Wysyła notatkę innym agentom"),
-        ("mcp_ooz_sleep_until", "Prosi o uśpienie do podanej godziny")]], ensure_ascii=False, indent=1))
+        ("terminal", "Runs a shell command"), ("execute_code", "Runs code"),
+        ("mcp_ooz_notes_post", "Sends a note to other agents"),
+        ("mcp_ooz_sleep_until", "Asks to sleep until a given time")]], ensure_ascii=False, indent=1))
 
-k = step(M, "Michał tworzy pudełko dla Hermesa: instalacja komendą dostawcy, ooz-bridge (MCP, CLI, relay), AGENTS.md, "
-            "strefa czasowa Europe/Warsaw. Demon będzie forkowany z RAM-u, więc w configu Hermesa jest adres ooz-bridge relay "
-            "na localhost i atrapa klucza. Zrzut dysku, węzeł H0, "
-            "etykieta hermes-1.")
+k = step(M, "Michał creates a box for Hermes: install with its official install command, ooz-bridge (MCP, CLI, relay), "
+            "AGENTS.md, time zone Europe/Warsaw. The daemon will be forked from RAM, so Hermes's config holds the ooz-bridge "
+            "relay address on localhost and a dummy key. Disk snapshot, node H0, label hermes-1.")
 t = T(16, 19, 0, 0)
 H0 = node("H0", k, t, [], "create", M, DS, H_HM, [], world(snap["H0"], DISK, REC_HM))
 label("L5", k, plus(t, 1), M, "hermes-1", H0)
 
-k = step(M, "Start sesji S5: rdzeń odtwarza maszynę i uruchamia hermes gateway. To demon: chodzi sam, ma własny kanał "
-            "(Telegram) i sam decyduje, kiedy pytać model.")
+k = step(M, "Session S5 starts: the core restores the machine and runs hermes gateway. It is a daemon: it runs on its own, "
+            "has its own channel (Telegram) and decides by itself when to call the model.")
 S5 = start("S5", k, T(16, 19, 1, 0), M, H0, {"run": "hermes gateway", "token": "tok_e21d…", "limits": {"usd": 2.0},
                                              "advance": "hermes-1"})
 bS5 = "session:" + S5
 
-k = step(bS5, "Michał pisze do bota na Telegramie (idzie to kanałem Hermesa, nie przez nas). Hermes pyta model: pośrednik "
-              "zapisuje rozmowę A (e23–e27). Agent pisze skrypt digest.sh i dodaje go do crontaba na 7:00.")
-c8 = tcall("terminal", {"command": "cat > ~/digest.sh <<'EOF'\ngh issue list -R przyklad/csvsum --state open --json number,title > /tmp/issues.json\nhermes chat -q \"Podsumuj /tmp/issues.json i wyślij mi na Telegram\"\nEOF\nchmod +x ~/digest.sh && (crontab -l 2>/dev/null; echo '0 7 * * * ~/digest.sh') | crontab -"})
+k = step(bS5, "Michał writes to the bot on Telegram (that goes through Hermes's own channel, not through us). Hermes calls "
+              "the model: the proxy writes conversation A (e23–e27). The agent writes a digest.sh script and adds it to the "
+              "crontab for 7:00.")
+c8 = tcall("terminal", {"command": "cat > ~/digest.sh <<'EOF'\ngh issue list -R example/csvsum --state open --json number,title > /tmp/issues.json\nhermes chat -q \"Summarize /tmp/issues.json and send it to me on Telegram\"\nEOF\nchmod +x ~/digest.sh && (crontab -l 2>/dev/null; echo '0 7 * * * ~/digest.sh') | crontab -"})
 pA = call(k, T(16, 19, 2, 0), bS5, None,
           [{"role": "system", "content": HM_SYS},
-           {"role": "user", "content": "Codziennie o 7:00 przyślij mi podsumowanie nowych issue z repo przyklad/csvsum."}],
-          asst("Ustawiam skrypt i wpis w cronie.", [c8]), S_DS,
+           {"role": "user", "content": "Every day at 7:00 send me a summary of new issues in the example/csvsum repo."}],
+          asst("Setting up the script and a crontab line.", [c8]), S_DS,
           {"prompt": 9120, "cached": 0, "completion": 210, "ms": 3300}, TOOLS_HM, ["e23", "e24", "e25"])
-pA = call(k, T(16, 19, 2, 20), bS5, pA, [tres(c8, "ok")], asst("Ustawione: codziennie o 7:00 dostaniesz podsumowanie."), S_DS,
+pA = call(k, T(16, 19, 2, 20), bS5, pA, [tres(c8, "ok")], asst("Done: every day at 7:00 you will get a summary."), S_DS,
           {"prompt": 9380, "cached": 9120, "completion": 19, "ms": 1100}, TOOLS_HM, ["e26", "e27"])
 
 WAKE = "2026-11-17T05:59:30Z"
-k = step("core", "Przez 10 minut nie było wywołań modelu ani zajętych procesów. Rdzeń czyta crontab z maszyny "
-                 "(0 7 * * *, strefa Warszawa), dopisuje budzik na 6:59:30 (notatka wake), zamraża RAM i dysk w cichej "
-                 "chwili i zapisuje H1. Sesja kończy się z reason: sleep. Za śpiącego agenta płacimy tylko przechowanie zrzutu.")
+k = step("core", "No model calls and no busy processes for 10 minutes. The core reads the crontab from the machine "
+                 "(0 7 * * *, Europe/Warsaw), adds an alarm for 6:59:30 (a wake note), freezes RAM and disk at a quiet "
+                 "moment and writes H1. The session ends with reason: sleep. A sleeping agent costs only snapshot storage.")
 t = T(16, 19, 12, 30)
 H1 = node("H1", k, t, [H0], "play", bS5, DS, H_HM, [pA], world(snap["H1"], RAM, REC_HM))
 label("L6", k, plus(t, 1), bS5, "hermes-1", H1)
 w1 = note("n7", k, plus(t, 2), "core", H1, "wake", {"at": WAKE, "source": "crontab", "line": "0 7 * * * ~/digest.sh",
                                                     "tz": "Europe/Warsaw"})
 stop("S5·stop", k, plus(t, 3), S5, "sleep", H1, {"calls": 2, "idle_s": 600, "usd": {"model": 0.0019, "sandbox": 0.0310},
-                                                 "stdout": blob("b10", k, "log gateway S5", "telegram: 1 wiadomość\ncron: dodano 0 7 * * * ~/digest.sh\n")})
+                                                 "stdout": blob("b10", k, "gateway log S5", "telegram: 1 message\ncron: added 0 7 * * * ~/digest.sh\n")})
 
-k = step("core", "Budzik. O 6:59:30 rdzeń odtwarza H1 razem z RAM-em: proces Hermesa idzie dalej od miejsca zamrożenia, "
-                 "zegar maszyny przeskakuje do teraz. Sesja S6 ma w data.trigger, co ją obudziło. Rdzeń wpisuje nowy token do "
-                 "pliku, a ooz-bridge relay dokleja go do wywołań Hermesa, który w pamięci ma stary.")
-S6 = start("S6", k, T(17, 5, 59, 30), "core", H1, {"run": "(wznowienie z RAM)", "token": "tok_33f0…", "limits": {"usd": 2.0},
+k = step("core", "Alarm. At 6:59:30 (Europe/Warsaw) the core restores H1 with its RAM: the Hermes process carries on from "
+                 "where it was frozen, the machine clock jumps to now. Session S6 has in data.trigger what woke it. The core "
+                 "writes a new token to a file, and ooz-bridge relay attaches it to the calls from Hermes, which still holds "
+                 "the old one in memory.")
+S6 = start("S6", k, T(17, 5, 59, 30), "core", H1, {"run": "(resume from RAM)", "token": "tok_33f0…", "limits": {"usd": 2.0},
                                                    "advance": "hermes-1", "trigger": {"kind": "alarm", "note": w1}})
 bS6 = "session:" + S6
 
-k = step(bS6, "O 7:00 cron w maszynie odpala digest.sh, a ten zaczyna u Hermesa nową rozmowę. Zapytanie nie zaczyna się od "
-              "rozmowy A, więc pośrednik zakłada osobny łańcuch B (e28 ma prev: null). Odpowiedź idzie na Telegram.")
+k = step(bS6, "At 7:00 cron in the machine runs digest.sh, which starts a new conversation in Hermes. The request does not "
+              "start with conversation A, so the proxy starts a separate chain B (e28 has prev: null). The answer goes to "
+              "Telegram.")
 c9 = tcall("terminal", {"command": "cat /tmp/issues.json"})
 pB = call(k, T(17, 6, 0, 2), bS6, None,
           [{"role": "system", "content": HM_SYS},
-           {"role": "user", "content": "Podsumuj /tmp/issues.json i wyślij mi na Telegram"}],
-          asst("Czytam listę.", [c9]), S_DS, {"prompt": 9050, "cached": 8990, "completion": 15, "ms": 1000}, TOOLS_HM,
+           {"role": "user", "content": "Summarize /tmp/issues.json and send it to me on Telegram"}],
+          asst("Reading the list.", [c9]), S_DS, {"prompt": 9050, "cached": 8990, "completion": 15, "ms": 1000}, TOOLS_HM,
           ["e28", "e29", "e30"])
 pB = call(k, T(17, 6, 0, 20), bS6, pB,
-          [tres(c9, "[{\"number\":41,\"title\":\"Średnik jako separator\"},{\"number\":42,\"title\":\"Puste pole na końcu\"},{\"number\":43,\"title\":\"BOM w pierwszej linii\"}]")],
-          asst("Nowe issue w csvsum: #41 średnik jako separator, #42 puste pole na końcu, #43 BOM w pierwszej linii."), S_DS,
+          [tres(c9, "[{\"number\":41,\"title\":\"Semicolon as separator\"},{\"number\":42,\"title\":\"Empty field at the end\"},{\"number\":43,\"title\":\"BOM in the first line\"}]")],
+          asst("New issues in csvsum: #41 semicolon as separator, #42 empty field at the end, #43 BOM in the first line."), S_DS,
           {"prompt": 9310, "cached": 9050, "completion": 48, "ms": 1400}, TOOLS_HM, ["e31", "e32"])
 
 WAKE2 = "2026-11-18T05:59:30Z"
-k = step("core", "Znowu cisza. Rdzeń czyta crontab, ustawia budzik na jutro, zamraża i zapisuje H2. Historia H2 to już "
-                 "dwie rozmowy: B (poranna) i A (czat), każda ze swoją głową.")
+k = step("core", "Quiet again. The core reads the crontab, sets the alarm for tomorrow, freezes and writes H2. H2's history "
+                 "now has two conversations: B (morning) and A (chat), each with its own head.")
 t = T(17, 6, 11, 0)
 H2 = node("H2", k, t, [H1], "play", bS6, DS, H_HM, [pB, pA], world(snap["H2"], RAM, REC_HM))
 label("L7", k, plus(t, 1), bS6, "hermes-1", H2)
 w2 = note("n8", k, plus(t, 2), "core", H2, "wake", {"at": WAKE2, "source": "crontab", "line": "0 7 * * * ~/digest.sh",
                                                     "tz": "Europe/Warsaw"})
 stop("S6·stop", k, plus(t, 3), S6, "sleep", H2, {"calls": 2, "idle_s": 600, "usd": {"model": 0.0016, "sandbox": 0.0308},
-                                                 "stdout": blob("b11", k, "log gateway S6", "cron: ~/digest.sh\ntelegram: wysłano 1 wiadomość\n")})
+                                                 "stdout": blob("b11", k, "gateway log S6", "cron: ~/digest.sh\ntelegram: sent 1 message\n")})
 
-k = step(M, "Michał pisze do śpiącego agenta przez nasz magazyn (CLI albo dashboard): notatka msg z data.to = hermes-1, "
-            "czyli nazwa etykiety. Agent śpi, więc sam jej nie przeczyta.")
-nmsg = note("n9", k, T(17, 11, 0, 0), M, None, "msg", {"to": "hermes-1", "via": "cli", "text": "Dodaj do porannego podsumowania też nowe PR-y."})
+k = step(M, "Michał writes to the sleeping agent through our store (CLI or dashboard): a msg note with data.to = hermes-1, "
+            "i.e. the label name. The agent is asleep, so it will not read it by itself.")
+nmsg = note("n9", k, T(17, 11, 0, 0), M, None, "msg", {"to": "hermes-1", "via": "cli", "text": "Add new PRs to the morning summary too."})
 
-k = step("core", "Dzwonek. Rdzeń widzi wiadomość do uśpionego hermes-1, odtwarza H2 i startuje S7 z data.trigger wskazującym "
-                 "na tę wiadomość (to też potwierdzenie, że została dostarczona). Adapter mostu podaje ją Hermesowi jego "
-                 "kanałem; Hermes traktuje to jako nową rozmowę C.")
-S7 = start("S7", k, T(17, 11, 0, 5), "core", H2, {"run": "(wznowienie z RAM)", "token": "tok_9be2…", "limits": {"usd": 2.0},
+k = step("core", "Doorbell. The core sees a message to the sleeping hermes-1, restores H2 and starts S7 with data.trigger "
+                 "pointing at that message (this also confirms it was delivered). The bridge adapter hands it to Hermes "
+                 "through its own channel; Hermes treats it as a new conversation C.")
+S7 = start("S7", k, T(17, 11, 0, 5), "core", H2, {"run": "(resume from RAM)", "token": "tok_9be2…", "limits": {"usd": 2.0},
                                                   "advance": "hermes-1", "trigger": {"kind": "msg", "notes": [nmsg]}})
 bS7 = "session:" + S7
 
-k = step(bS7, "Hermes dopisuje PR-y do digest.sh i odpowiada zwyczajnie, w swoim kanale. Adapter mostu zamienia tę odpowiedź "
-              "w notatkę n10: autorem jest sesja S7 (by: session:S7), data.via = channel, a data.re wskazuje wiadomość "
-              "Michała. Porównaj z n1 z kroku 7: tam agent sam zawołał narzędzie MCP (data.via = mcp).")
-c10 = tcall("terminal", {"command": "sed -i '1a gh pr list -R przyklad/csvsum --state open --json number,title >> /tmp/issues.json' ~/digest.sh"})
+k = step(bS7, "Hermes adds PRs to digest.sh and replies as usual, in its own channel. The bridge adapter turns that reply into "
+              "note n10: the author is session S7 (by: session:S7), data.via = channel, and data.re points at Michał's "
+              "message. Compare with n1 from step 7: there the agent called the MCP tool itself (data.via = mcp).")
+c10 = tcall("terminal", {"command": "sed -i '1a gh pr list -R example/csvsum --state open --json number,title >> /tmp/issues.json' ~/digest.sh"})
 pC = call(k, T(17, 11, 0, 20), bS7, None,
           [{"role": "system", "content": HM_SYS},
-           {"role": "user", "content": "[kanał 1337, od user:michal] Dodaj do porannego podsumowania też nowe PR-y."}],
-          asst("Dopisuję PR-y do skryptu.", [c10]), S_DS, {"prompt": 9070, "cached": 8990, "completion": 64, "ms": 1700},
+           {"role": "user", "content": "[channel 1337, from user:michal] Add new PRs to the morning summary too."}],
+          asst("Adding PRs to the script.", [c10]), S_DS, {"prompt": 9070, "cached": 8990, "completion": 64, "ms": 1700},
           TOOLS_HM, ["e33", "e34", "e35"])
-pC = call(k, T(17, 11, 0, 40), bS7, pC, [tres(c10, "ok")], asst("Dodane: od jutra podsumowanie obejmie też PR-y."), S_DS,
+pC = call(k, T(17, 11, 0, 40), bS7, pC, [tres(c10, "ok")], asst("Done: from tomorrow the summary includes PRs too."), S_DS,
           {"prompt": 9190, "cached": 9070, "completion": 15, "ms": 900}, TOOLS_HM, ["e36", "e37"])
-note("n10", k, T(17, 11, 0, 42), bS7, None, "msg", {"to": M, "re": nmsg, "via": "channel", "text": "Dodane: od jutra podsumowanie obejmie też PR-y."})
+note("n10", k, T(17, 11, 0, 42), bS7, None, "msg", {"to": M, "re": nmsg, "via": "channel", "text": "Done: from tomorrow the summary includes PRs too."})
 
-k = step("core", "Agent znów zasypia: budzik na jutro z crontaba, zamrożenie, węzeł H3 z trzema rozmowami. Droga agenta to "
-                 "H0 → H1 → H2 → H3, a etykieta hermes-1 szła za nim krok w krok.")
+k = step("core", "The agent falls asleep again: alarm for tomorrow from the crontab, freeze, node H3 with three "
+                 "conversations. The agent's path is H0 → H1 → H2 → H3, and label hermes-1 followed it step by step.")
 t = T(17, 11, 11, 0)
 H3 = node("H3", k, t, [H2], "play", bS7, DS, H_HM, [pC, pB, pA], world(snap["H3"], RAM, REC_HM))
 label("L8", k, plus(t, 1), bS7, "hermes-1", H3)
 note("n11", k, plus(t, 2), "core", H3, "wake", {"at": WAKE2, "source": "crontab", "line": "0 7 * * * ~/digest.sh",
                                                 "tz": "Europe/Warsaw"})
 stop("S7·stop", k, plus(t, 3), S7, "sleep", H3, {"calls": 2, "idle_s": 600, "usd": {"model": 0.0012, "sandbox": 0.0312},
-                                                 "stdout": blob("b12", k, "log gateway S7", "kanał 1337: 1 wiadomość\nkanał 1337: wysłano odpowiedź\n")})
+                                                 "stdout": blob("b12", k, "gateway log S7", "channel 1337: 1 message\nchannel 1337: reply sent\n")})
 
 POS = {"N0": [0, 0], "N1": [1, 0], "N2": [2, -1], "N3": [2, 0], "N1m": [2, 1], "N4": [3, 1],
        "H0": [0, 3], "H1": [1, 3], "H2": [2, 3], "H3": [3, 3]}
-LANES = [{"row": -1, "title": "Claude Code w pudełku · zadanie w bashu"}, {"row": 3, "title": "Hermes · demon z budzikiem i dzwonkiem"}]
+LANES = [{"row": -1, "title": "Claude Code in a box · bash task"}, {"row": 3, "title": "Hermes · daemon with alarm and doorbell"}]
 
 data = {"recs": recs, "steps": steps, "pos": POS, "lanes": LANES}
 blob_js = json.dumps(data, ensure_ascii=False, separators=(",", ":")).replace("</", "<\\/")
 tpl = open(sys.argv[1], encoding="utf-8").read()
 assert "__DATA__" in tpl
 open(sys.argv[2], "w", encoding="utf-8").write(tpl.replace("__DATA__", blob_js))
-print(f"rekordy: {len(recs)}, kroki: {len(steps)}, dane: {len(blob_js) / 1024:.1f} KB")
+print(f"records: {len(recs)}, steps: {len(steps)}, data: {len(blob_js) / 1024:.1f} KB")
 for typ in ["node", "entry", "note", "label", "session", "blob"]:
     print(typ, sum(1 for r in recs if r["type"] == typ))

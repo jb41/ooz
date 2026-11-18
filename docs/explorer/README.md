@@ -1,13 +1,13 @@
-# Magazyn forków agentów: źródła wizualizacji
+# Agent fork store: visualization sources
 
-Wizualizacja: https://claude.ai/artifact/WRHqWLAw9vaeXmcdbfb3hn (wersja 5, 17.11.2026: nazwy binarek ooz, oozd, ooz-proxy, ooz-world-*, ooz-bridge).
+Visualization: https://claude.ai/artifact/WRHqWLAw9vaeXmcdbfb3hn (version 6, 2026-11-18: English).
 
-- `gen.py` generuje przykładowy magazyn (część A: Claude Code w pudełku, fork ×3, sędzia; część B: Hermes z budzikiem
-  i dzwonkiem) i wstawia dane do szablonu.
-- `template.html` to strona: graf, inspektor rekordów, historia, pliki na dysku, kanały, budzik, bloby.
+- `gen.py` generates an example store (part A: Claude Code in a box, fork ×3, judge; part B: Hermes with an alarm
+  and a doorbell) and fills the template with that data.
+- `template.html` is the page: graph, record inspector, history, files on disk, channels, alarm, blobs.
 
 ```sh
-python3 -I gen.py template.html magazyn-forkow.html
+python3 -I gen.py template.html explorer.html
 ```
 
-Wynik to samodzielny plik HTML (fonty z Google Fonts, reszta w środku). ID, hashe, treści i kwoty są wymyślone.
+The output is a self-contained HTML file (fonts from Google Fonts, everything else inline). IDs, hashes, contents and amounts are made up.
