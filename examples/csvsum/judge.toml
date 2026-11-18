@@ -1,4 +1,5 @@
 # Hidden tests, run in a fresh copy of the agent's world after it stopped. Prints {"score": passed/total, ...}.
+# reference.py is not part of the judge: it is a correct solution used by check-tests.sh to prove the tests can pass.
 name = "csvsum-hidden"
 files = ["hidden.bats", "score.sh"]
 run = "sh /judge/score.sh"
