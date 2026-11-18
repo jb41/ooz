@@ -92,16 +92,17 @@ On the Mac, `.env` is read by `oozd` (and passed to world plugins) and by `ooz-p
 
 A `[files]` table maps a path **inside the machine** to content. In TOML you usually write
 `"/path/in/machine" = { path = "file-next-to-this-toml" }`; the CLI reads that file (relative to the TOML file) and
-replaces the entry with its content (`{text = …}`, or `{b64 = …}` for binary). Optional `mode = "755"`. The machine
-gets a copy; whatever was at that path before is overwritten.
+uploads its content to the store as a blob, and the record keeps only `{"blob": "blob:sha256:…"}` (the same file is
+stored once, however many nodes use it). Optional `mode = "755"`. The machine gets a copy; whatever was at that path
+before is overwritten.
 
 - `[recipe.files]`: written once at `create`, before the setup steps; part of every snapshot after that. Use it for
   the task, data, scripts that never change.
-- Spec files are read once, by the CLI, at `ooz create` (and `ooz fork --harness` / `--model`). Their content is
-  copied into the node record, so editing `ping.py` later changes nothing for existing nodes: `ooz run` on them uses
-  the copy. To use the edited file, make a new node: `ooz fork <node> --harness harness.toml`.
+- Spec files are read once, by the CLI, at `ooz create` (and `ooz fork --harness` / `--model`). The node points at
+  the blob of that moment's content, so editing `ping.py` later changes nothing for existing nodes: `ooz run` on them
+  uses the old blob. To use the edited file, make a new node: `ooz fork <node> --harness harness.toml`.
 - harness `[files]`: written at the start of every session, with placeholders filled. Use it for configs that need
-  the proxy URL or the token (`mini-ooz.yaml`). They are also part of the node record, so keep them small.
+  the proxy URL or the token (`mini-ooz.yaml`).
 
 ## Recipe (`recipe.toml`)
 

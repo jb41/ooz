@@ -270,6 +270,60 @@ fn enc(s: &str) -> String {
 
 // ---------- spec files ----------
 
+/// Upload the contents of every `files` entry (`{text}` or `{b64}`) as a blob and keep only the reference, so a node
+/// record carries `{"blob": "blob:sha256:…"}` and the same file is stored once however many nodes use it.
+async fn blobify(c: &Client, v: &mut Value) -> Result<()> {
+    fn collect(v: &Value, path: String, out: &mut Vec<String>) {
+        if let Value::Object(o) = v {
+            for (k, child) in o {
+                let esc = k.replace('~', "~0").replace('/', "~1");
+                if k == "files"
+                    && let Value::Object(files) = child
+                {
+                    for (fk, f) in files {
+                        if f.get("text").is_some() || f.get("b64").is_some() {
+                            out.push(format!(
+                                "{path}/{esc}/{}",
+                                fk.replace('~', "~0").replace('/', "~1")
+                            ));
+                        }
+                    }
+                } else {
+                    collect(child, format!("{path}/{esc}"), out);
+                }
+            }
+        }
+    }
+    let mut ptrs = Vec::new();
+    collect(v, String::new(), &mut ptrs);
+    for ptr in ptrs {
+        let Some(f) = v.pointer_mut(&ptr) else {
+            continue;
+        };
+        let bytes = match (
+            f.get("text").and_then(Value::as_str),
+            f.get("b64").and_then(Value::as_str),
+        ) {
+            (Some(t), _) => t.as_bytes().to_vec(),
+            (None, Some(b)) => base64::engine::general_purpose::STANDARD.decode(b)?,
+            _ => continue,
+        };
+        let r = c
+            .send(c.http.put(format!("{}/v1/blobs", c.url)).body(bytes))
+            .await?;
+        let sha = r["sha256"]
+            .as_str()
+            .ok_or_else(|| anyhow!("blob upload gave no sha256"))?;
+        let mut out = Map::new();
+        out.insert("blob".into(), Value::String(format!("blob:sha256:{sha}")));
+        if let Some(m) = f.get("mode") {
+            out.insert("mode".into(), m.clone());
+        }
+        *f = Value::Object(out);
+    }
+    Ok(())
+}
+
 fn toml_file(path: &Path) -> Result<Value> {
     let text = std::fs::read_to_string(path).with_context(|| format!("read {}", path.display()))?;
     let v: toml::Value =
@@ -455,9 +509,12 @@ async fn run() -> Result<()> {
             if world.get("backend").is_none() {
                 bail!("recipe needs backend (or --backend)");
             }
+            let mut harness = toml_file(&harness)?;
+            blobify(&c, &mut world).await?;
+            blobify(&c, &mut harness).await?;
             let body = json!({
                 "world": world,
-                "harness": toml_file(&harness)?,
+                "harness": harness,
                 "model": model_route(&model, models.as_deref())?,
                 "label": label,
                 "why": why,
@@ -495,7 +552,9 @@ async fn run() -> Result<()> {
                 o.insert("model".into(), model_route(&m, models.as_deref())?);
             }
             if let Some(h) = harness {
-                o.insert("harness".into(), toml_file(&h)?);
+                let mut h = toml_file(&h)?;
+                blobify(&c, &mut h).await?;
+                o.insert("harness".into(), h);
             }
             if !o.is_empty() {
                 b.insert("overrides".into(), Value::Object(o));
@@ -538,7 +597,7 @@ async fn run() -> Result<()> {
                     .unwrap_or("")
                     .as_bytes(),
             );
-            let judge = json!({
+            let mut judge = json!({
                 "name": spec.get("name").and_then(Value::as_str).unwrap_or("judge"),
                 "source": with.display().to_string(),
                 "version": hex::encode(&hasher.finalize()[..6]),
@@ -546,6 +605,7 @@ async fn run() -> Result<()> {
                 "files": files,
                 "timeout_s": spec.get("timeout_s").cloned().unwrap_or(json!(600)),
             });
+            blobify(&c, &mut judge).await?;
             let mut handles = Vec::new();
             for n in nodes {
                 let id = c.resolve(&n).await?;
@@ -713,7 +773,9 @@ async fn run() -> Result<()> {
         Cmd::Blob { sha } => {
             let sha = sha.strip_prefix("blob:sha256:").unwrap_or(&sha).to_string();
             if sha.len() != 64 || !sha.chars().all(|c| c.is_ascii_hexdigit()) {
-                bail!("not a blob reference: {sha:?} (want 64 hex characters or blob:sha256:<hex>; \"null\" usually means the field is missing in the record you read)");
+                bail!(
+                    "not a blob reference: {sha:?} (want 64 hex characters or blob:sha256:<hex>; \"null\" usually means the field is missing in the record you read)"
+                );
             }
             let resp = c
                 .http

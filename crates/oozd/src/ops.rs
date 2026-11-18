@@ -125,7 +125,7 @@ async fn prepare_world(
     }
     // Files first (setup may use them), then setup steps, then the harness install.
     for (path, v) in &files {
-        let (bytes, mode) = file_bytes(v)?;
+        let (bytes, mode) = file_bytes(app, v)?;
         pool.write(live, path, &bytes, mode.as_deref()).await?;
         log.push_str(&format!("$ write {path} ({} bytes)\n", bytes.len()));
     }
@@ -180,19 +180,30 @@ async fn prepare_world(
     Ok(log)
 }
 
-/// A file value: plain text, or `{"b64": "...", "mode": "755"}`, or `{"text": "...", "mode": "755"}`.
-fn file_bytes(v: &Value) -> ApiResult<(Vec<u8>, Option<String>)> {
+/// A file value: `{"blob": "blob:sha256:<hex>", "mode": "755"}` (what the CLI sends), or inline
+/// `{"text": ...}` / `{"b64": ...}` / a plain string.
+fn file_bytes(app: &App, v: &Value) -> ApiResult<(Vec<u8>, Option<String>)> {
     match v {
         Value::String(s) => Ok((s.as_bytes().to_vec(), None)),
         Value::Object(o) => {
             let mode = o.get("mode").and_then(Value::as_str).map(String::from);
+            if let Some(b) = o.get("blob").and_then(Value::as_str) {
+                let sha = b.strip_prefix("blob:sha256:").unwrap_or(b);
+                let bytes = app
+                    .store
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .blob_get(sha)
+                    .map_err(|_| ApiError::invalid(format!("file refers to a missing blob {b}")))?;
+                return Ok((bytes, mode));
+            }
             if let Some(t) = o.get("text").and_then(Value::as_str) {
                 return Ok((t.as_bytes().to_vec(), mode));
             }
             let b = o
                 .get("b64")
                 .and_then(Value::as_str)
-                .ok_or_else(|| ApiError::invalid("file needs text or b64"))?;
+                .ok_or_else(|| ApiError::invalid("file needs blob, text or b64"))?;
             let bytes = base64::engine::general_purpose::STANDARD
                 .decode(b)
                 .map_err(|e| ApiError::invalid(e.to_string()))?;
@@ -461,7 +472,7 @@ async fn launch(
     .await?;
     if let Some(files) = node.harness.extra.get("files").and_then(Value::as_object) {
         for (path, v) in files {
-            let (bytes, mode) = file_bytes(v)?;
+            let (bytes, mode) = file_bytes(app, v)?;
             let text = render(&String::from_utf8_lossy(&bytes), &vars);
             pool.write(sandbox, path, text.as_bytes(), mode.as_deref())
                 .await?;
@@ -776,7 +787,7 @@ pub async fn judge(app: &Arc<App>, node_id: &str, req: JudgeReq) -> ApiResult<No
             if name.contains('/') || name.starts_with('.') {
                 return Err(ApiError::invalid(format!("bad judge file name {name}")));
             }
-            let (bytes, mode) = file_bytes(v)?;
+            let (bytes, mode) = file_bytes(app, v)?;
             pool.write(&live, &format!("/judge/{name}"), &bytes, mode.as_deref())
                 .await?;
         }
