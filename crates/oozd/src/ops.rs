@@ -39,7 +39,14 @@ pub struct CreateReq {
 pub async fn create(app: &Arc<App>, req: CreateReq) -> ApiResult<Node> {
     let pool = app.pool(&req.world.backend)?;
     let t0 = Instant::now();
-    let live = pool.create(&req.world.recipe).await?;
+    tracing::info!(
+        "create: new {} machine from recipe, harness {}, model {}",
+        req.world.backend,
+        req.harness.source,
+        req.model.name
+    );
+    let meta = json!({"purpose": "create", "name": "create"});
+    let live = pool.create(&req.world.recipe, &meta).await?;
     let res = prepare_world(app, &pool, &live, &req).await;
     let frozen = match res {
         Ok(log) => match pool.freeze(&live, &["disk"]).await {
@@ -71,6 +78,11 @@ pub async fn create(app: &Arc<App>, req: CreateReq) -> ApiResult<Node> {
         ),
     };
     app.append(Record::Node(Box::new(node.clone())))?;
+    tracing::info!(
+        "create: node {} written ({:.0}s); nothing runs until `ooz run`",
+        node.id,
+        t0.elapsed().as_secs_f64()
+    );
     if let Some(l) = req.label {
         move_label(app, &l, Some(&node.id), &app.user.clone())?;
     }
@@ -258,6 +270,15 @@ pub async fn fork(app: &Arc<App>, node_id: &str, req: ForkReq) -> ApiResult<Valu
         }
         f.data.insert("changed".into(), json!(changed));
         app.append(Record::Node(Box::new(f.clone())))?;
+        tracing::info!(
+            "fork: node {} written (copy of {} with new {}; same snapshot, nothing ran)",
+            f.id,
+            parent.id,
+            f.data
+                .get("changed")
+                .map(|v| v.to_string())
+                .unwrap_or_default()
+        );
         fork_node = Some(f.id.clone());
         base = f;
     }
@@ -310,13 +331,21 @@ async fn start_session(app: &Arc<App>, node: Node, opts: SessionOpts) -> ApiResu
         .clone()
         .ok_or_else(|| ApiError::invalid("node has no world"))?;
     let pool = app.pool(&world.backend)?;
-    let lives = pool.restore(&world.snapshot, 1).await?;
+    let sid = new_id();
+    let sl = short_id(&sid);
+    tracing::info!(
+        "session {sl}: restoring a machine from node {} (snapshot {})",
+        node.id,
+        world.snapshot
+    );
+    let meta =
+        json!({"purpose": "session", "name": format!("s-{sl}"), "session": sid, "node": node.id});
+    let lives = pool.restore(&world.snapshot, 1, &meta).await?;
     let sandbox = lives
         .into_iter()
         .next()
         .ok_or_else(|| ApiError::internal("restore returned no machine"))?;
     let token = new_secret("ooz_s_");
-    let sid = new_id();
     let start = Session::Start {
         id: sid.clone(),
         by: opts.by.clone(),
@@ -361,9 +390,19 @@ async fn start_session(app: &Arc<App>, node: Node, opts: SessionOpts) -> ApiResu
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .insert(token.clone(), sid.clone());
+    tracing::info!(
+        "session {sl}: started (id {sid}); session token {} issued, budget ${}, wall {}s",
+        fingerprint(&token),
+        opts.limits.usd,
+        opts.limits.wall_s
+    );
 
     match launch(app, &pool, &node, &world, &sandbox, &sid, &token, &opts).await {
         Ok(proc) => {
+            tracing::info!(
+                "session {sl}: harness running in machine {}; model calls go through ooz-proxy",
+                crate::plugin::short(&sandbox)
+            );
             set_status(app, &sid, "running");
             let app2 = app.clone();
             let sid2 = sid.clone();
@@ -371,6 +410,7 @@ async fn start_session(app: &Arc<App>, node: Node, opts: SessionOpts) -> ApiResu
         }
         Err(e) => {
             let msg = e.message.clone();
+            tracing::warn!("session {sl}: harness did not start: {msg}");
             finish(
                 app,
                 &pool,
@@ -407,6 +447,10 @@ async fn launch(
     vars.insert("session.id", sid.to_string());
     vars.insert("node.id", node.id.clone());
     vars.insert("model.name", node.model.name.clone());
+    tracing::info!(
+        "session {}: machine reaches oozd at {oozd_url}, the model at {proxy_url}",
+        short_id(sid)
+    );
     let session_json = json!({"oozd_url": oozd_url, "token": token, "session": sid, "node": node.id, "agent": opts.advance});
     pool.write(
         sandbox,
@@ -453,6 +497,11 @@ async fn launch(
             opts.stdin.as_deref(),
         )
         .await?)
+}
+
+/// Last 6 characters of a ULID: the random part, enough to tell sessions apart in logs and container names.
+pub fn short_id(id: &str) -> String {
+    id.chars().skip(id.len().saturating_sub(6)).collect()
 }
 
 fn set_status(app: &App, sid: &str, status: &str) {
@@ -563,6 +612,12 @@ async fn finish(
     }) else {
         return;
     };
+    let sl = short_id(sid);
+    tracing::info!(
+        "session {sl}: harness ended ({reason:?}, exit {}) after {}s, {calls} model calls, ${spent:.4}; token revoked, freezing the disk",
+        exit.map(|e| e.to_string()).unwrap_or_else(|| "-".into()),
+        started.elapsed().as_secs()
+    );
     // The model route closes first, so nothing lands after the freeze.
     app.tokens
         .lock()
@@ -612,7 +667,15 @@ async fn finish(
                 data: Data::new(),
             };
             match app.append(Record::Node(Box::new(node.clone()))) {
-                Ok(_) => node_id = Some(node.id.clone()),
+                Ok(_) => {
+                    tracing::info!(
+                        "session {sl}: node {} written (play, parent {}, {} conversation(s) in history)",
+                        node.id,
+                        from.id,
+                        node.history.len()
+                    );
+                    node_id = Some(node.id.clone())
+                }
                 Err(e) => {
                     error = Some(format!(
                         "{}; node: {}",
@@ -643,6 +706,14 @@ async fn finish(
     };
     if let Err(e) = app.append(Record::Session(stop)) {
         tracing::error!(session = sid, "cannot write stop: {}", e.message);
+    } else {
+        tracing::info!(
+            "session {sl}: stopped ({reason:?}){}",
+            error
+                .as_deref()
+                .map(|e| format!(", error: {e}"))
+                .unwrap_or_default()
+        );
     }
     app.live
         .lock()
@@ -688,8 +759,14 @@ pub async fn judge(app: &Arc<App>, node_id: &str, req: JudgeReq) -> ApiResult<No
     let pool = app.pool(&world.backend)?;
     let spec = req.judge;
     let t0 = Instant::now();
+    tracing::info!(
+        "judge {}: fresh copy of node {} for the verdict",
+        spec.name,
+        node.id
+    );
+    let meta = json!({"purpose": "judge", "name": format!("judge-{}", short_id(&node.id)), "node": node.id});
     let live = pool
-        .restore(&world.snapshot, 1)
+        .restore(&world.snapshot, 1, &meta)
         .await?
         .into_iter()
         .next()
@@ -752,5 +829,15 @@ pub async fn judge(app: &Arc<App>, node_id: &str, req: JudgeReq) -> ApiResult<No
         data,
     };
     app.append(Record::Note(note.clone()))?;
+    tracing::info!(
+        "judge {}: verdict on {}: score {} ({:.0}s)",
+        note.by,
+        node.id,
+        note.data
+            .get("score")
+            .map(|v| v.to_string())
+            .unwrap_or_default(),
+        t0.elapsed().as_secs_f64()
+    );
     Ok(note)
 }

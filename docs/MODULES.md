@@ -1,38 +1,38 @@
-# ooz: moduły i binarki
+# ooz: modules and binaries
 
-Ustalone 17.11.2026. Jedno repo Rusta (Cargo workspace) ze wspólnymi bibliotekami: typy rekordów, klient API rdzenia,
-protokół wtyczek. Każdy moduł to osobna binarka z jednym zadaniem. Moduły mogą stać na jednej maszynie albo osobno i
-rozmawiają ze sobą tylko przez swoje API. Mapa: https://claude.ai/artifact/KWB9sbgXDLcvTF9i3mwXZc
+Decided 2026-11-17. One Rust repo (Cargo workspace) with shared libraries: record types, the core API client, the
+plugin protocol. Each module is a separate binary with one job. Modules can run on one host or on separate hosts, and
+they talk to each other only through their APIs. Map: https://claude.ai/artifact/KWB9sbgXDLcvTF9i3mwXZc
 
-| moduł | binarka | gdzie działa | kto ją uruchamia | z kim rozmawia | co trzyma |
+| module | binary | where it runs | who starts it | who it talks to | what it holds |
 |---|---|---|---|---|---|
-| CLI | `ooz` | Twój Mac albo dowolny komputer z kluczem projektu | Ty, skrypt, agent-orkiestrator | `oozd` | klucz projektu |
-| rdzeń | `oozd` | Mac w kamieniu 1, później serwer | Ty (albo launchd, systemd) | `ooz`, `ooz-proxy`, `ooz-bridge`, `ooz-world-*` | magazyn, planista, tokeny sesji, klucz dostawcy sandboxów (podaje wtyczce) |
-| pośrednik | `ooz-proxy` | obok `oozd` albo osobno | Ty | harnessy (przychodzą z ruchem do modelu), `oozd`, modele | prawdziwe klucze do modeli |
-| wtyczka świata | `ooz-world-e2b`, `ooz-world-docker`, … | obok `oozd` | `oozd`, jako swój proces potomny | `oozd` (JSON-RPC po stdio), API dostawcy | klucz dostawcy sandboxów |
-| most | `ooz-bridge` | w każdej maszynie u dostawcy | harness (`ooz-bridge mcp`), shell agenta (`ooz-bridge msg …`), w kamieniu 2 rdzeń (`ooz-bridge relay`) | `oozd` (HTTPS przez tunel) | token sesji z `/run/ooz/session.json` |
+| CLI | `ooz` | your Mac or any computer with the project key | you, a script, an orchestrator agent | `oozd` | project key |
+| core | `oozd` | the Mac in milestone 1, later a server | you (or launchd, systemd) | `ooz`, `ooz-proxy`, `ooz-bridge`, `ooz-world-*` | store, scheduler, session tokens, sandbox provider key (passes it to the plugin) |
+| proxy | `ooz-proxy` | next to `oozd` or separately | you | harnesses (they come with model traffic), `oozd`, models | real model keys |
+| world plugin | `ooz-world-e2b`, `ooz-world-docker`, … | next to `oozd` | `oozd`, as its child process | `oozd` (JSON-RPC over stdio), provider API | sandbox provider key |
+| bridge | `ooz-bridge` | in every machine at the provider | the harness (`ooz-bridge mcp`), the agent's shell (`ooz-bridge msg …`), in milestone 2 the core (`ooz-bridge relay`) | `oozd` (HTTPS through the tunnel) | session token from `/run/ooz/session.json` |
 
-Paczka Pythona `ooz` (PyO3): klient API `oozd` dla reguł i skryptów.
+Python package `ooz` (PyO3): an `oozd` API client for rules and scripts.
 
-## Zasady
+## Rules
 
-- `ooz` to klient, `oozd` to demon z całym stanem, jak `docker` i `dockerd` albo `ssh` i `sshd`. CLI zawsze rozmawia
-  z `oozd`, na Macu lokalnie.
-- `ooz-bridge` pokazuje tylko narzędzia agenta (`--help` nie zna `fork`, `label`, `judge`). Nie zawiera magazynu,
-  kodu dostawców ani operacji orkiestratora. Budujemy go jako mały statyczny plik na Linuksa (musl), bo wgrywamy go
-  do każdego nowego świata.
-- Wtyczka świata to sterownik jednego dostawcy, jak provider w Terraformie. `oozd` nie zna żadnego dostawcy.
-- `ooz-proxy` leży na gorącej ścieżce (każdy token odpowiedzi płynie przez niego), więc jest mały i głupi; da się go
-  napisać w innym języku i postawić blisko modelu.
+- `ooz` is the client, `oozd` is the daemon with all the state, like `docker` and `dockerd` or `ssh` and `sshd`. The CLI
+  always talks to `oozd`, locally on the Mac.
+- `ooz-bridge` shows only the agent's tools (`--help` does not know `fork`, `label`, `judge`). It has no store, no
+  provider code and no orchestrator operations. We build it as a small static Linux binary (musl), because we upload it
+  into every new world.
+- A world plugin is a driver for one provider, like a Terraform provider. `oozd` knows no provider.
+- `ooz-proxy` sits on the hot path (every response token flows through it), so it is small and dumb; it can be
+  rewritten in another language and run close to the model.
 
-## Dwie drogi z maszyny do nas
+## Two paths from the machine to us
 
-Harness ma dwa gniazda, które już ma; wpinamy się w oba bez zmieniania go.
+The harness already has two extension points; we plug into both without changing it.
 
-| droga | gniazdo w harnessie | protokół | dokąd |
+| path | extension point in the harness | protocol | where to |
 |---|---|---|---|
-| ruch do modelu | adres modelu (`OPENAI_BASE_URL`, `ANTHROPIC_BASE_URL`, `model.base_url` u Hermesa) wskazuje na `ooz-proxy` | API modelu (OpenAI Chat, streaming) | do modelu; `oozd` dostaje kopię i sprawdza token |
-| działania agenta | narzędzia: MCP (`ooz-bridge mcp`) albo shell (`ooz-bridge msg …`) | API `oozd` | wprost do `oozd` |
+| model traffic | the model address (`OPENAI_BASE_URL`, `ANTHROPIC_BASE_URL`, `model.base_url` in Hermes) points to `ooz-proxy` | model API (OpenAI Chat, streaming) | to the model; `oozd` gets a copy and checks the token |
+| agent actions | tools: MCP (`ooz-bridge mcp`) or shell (`ooz-bridge msg …`) | `oozd` API | straight to `oozd` |
 
-Obie drogi używają tego samego tokenu sesji. W kamieniu 2 ruch do modelu z demonów forkowanych z RAM-em idzie przez
-`ooz-bridge relay` na localhost, który dokleja kopii jej nowy token.
+Both paths use the same session token. In milestone 2, model traffic from daemons forked with RAM goes through
+`ooz-bridge relay` on localhost, which attaches each copy's new token.

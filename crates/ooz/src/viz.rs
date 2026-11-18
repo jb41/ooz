@@ -60,7 +60,7 @@ fn describe(c: &Ctx, kind: &str, rec: &Value) -> String {
     match kind {
         "node" => match s(rec, "/op") {
             "create" => format!(
-                "{} buduje świat z przepisu ({}: {}) i instaluje harness {}; zamrożony dysk to węzeł {}.",
+                "{} builds a world from the recipe ({}: {}) and installs harness {}; the frozen disk is node {}.",
                 s(rec, "/by"),
                 s(rec, "/world/backend"),
                 rec.pointer("/world/recipe/image")
@@ -71,7 +71,7 @@ fn describe(c: &Ctx, kind: &str, rec: &Value) -> String {
                 c.a(s(rec, "/id"))
             ),
             "fork" => format!(
-                "Fork {} z podmianą ({}): model {}. Nowy węzeł {} bez grania.",
+                "Fork of {} with {} swapped (model {}): new node {}, nothing ran.",
                 c.a(s(rec, "/parents/0")),
                 rec.pointer("/data/changed")
                     .map(|v| v.to_string())
@@ -80,13 +80,13 @@ fn describe(c: &Ctx, kind: &str, rec: &Value) -> String {
                 c.a(s(rec, "/id"))
             ),
             _ => format!(
-                "Sesja {} zapisuje węzeł {}: zrzut dysku po wyjściu harnessu.",
+                "Session {} writes node {}: the disk snapshot taken after the harness exited.",
                 c.by(s(rec, "/by")),
                 c.a(s(rec, "/id"))
             ),
         },
         "session" if s(rec, "/kind") == "start" => format!(
-            "Start sesji {} z węzła {}: maszyna {} odtworzona ze zrzutu, harness uruchomiony z tokenem sesji.",
+            "Session {} starts from node {}: machine {} restored from the snapshot, harness started with a session token.",
             c.a(s(rec, "/id")),
             c.a(s(rec, "/from")),
             short(s(rec, "/sandbox"), 14)
@@ -94,7 +94,7 @@ fn describe(c: &Ctx, kind: &str, rec: &Value) -> String {
         "session" => {
             let d = &rec["data"];
             let mut t = format!(
-                "Koniec sesji {}: {} (kod {}, {} wywołań modelu, ${}).",
+                "Session {} ends: {} (exit {}, {} model calls, ${}).",
                 c.a(s(rec, "/session")),
                 s(rec, "/reason"),
                 d["exit_code"],
@@ -104,13 +104,13 @@ fn describe(c: &Ctx, kind: &str, rec: &Value) -> String {
                     .unwrap_or_default()
             );
             if let Some(e) = d.get("error").and_then(Value::as_str) {
-                t.push_str(&format!(" Błąd: {}.", short(e, 120)));
+                t.push_str(&format!(" Error: {}.", short(e, 120)));
             }
             t
         }
         "note" => match s(rec, "/kind") {
             "verdict" => format!(
-                "Sędzia {} ocenia {}: {}.",
+                "Judge {} scores {}: {}.",
                 s(rec, "/data/judge/name"),
                 c.a(s(rec, "/node")),
                 rec.pointer("/data/score")
@@ -118,15 +118,15 @@ fn describe(c: &Ctx, kind: &str, rec: &Value) -> String {
                     .unwrap_or_default()
             ),
             "msg" => format!(
-                "{} pisze do {}: „{}”.",
+                "{} writes to {}: \"{}\".",
                 c.by(s(rec, "/by")),
                 s(rec, "/data/to"),
                 short(s(rec, "/data/text"), 160)
             ),
-            k => format!("{} dopisuje notatkę {k}.", c.by(s(rec, "/by"))),
+            k => format!("{} adds a {k} note.", c.by(s(rec, "/by"))),
         },
         "label" => format!(
-            "{} przesuwa etykietę {} na {}.",
+            "{} moves label {} to {}.",
             c.by(s(rec, "/by")),
             s(rec, "/label"),
             c.a(s(rec, "/node"))
@@ -212,13 +212,13 @@ pub async fn write(c: &Client, out: &Path) -> Result<PathBuf> {
             entry_count += 1;
             let st = steps.last_mut().expect("step");
             st["text"] = json!(format!(
-                "{} rozmawia z modelem przez ooz-proxy: {} {} w magazynie.",
+                "{} talks to the model through ooz-proxy: {} {} in the store.",
                 ctx.by(&by),
                 entry_count,
                 if entry_count == 1 {
-                    "nowy wpis"
+                    "new entry"
                 } else {
-                    "nowe wpisy"
+                    "new entries"
                 }
             ));
         } else if joins {
@@ -265,7 +265,7 @@ pub async fn write(c: &Client, out: &Path) -> Result<PathBuf> {
                 };
                 let mut p: String = t.chars().take(PREVIEW).collect();
                 if t.len() > p.len() {
-                    p.push_str(&format!("\n… ({} B więcej)", t.len() - p.len()));
+                    p.push_str(&format!("\n… ({} more bytes)", t.len() - p.len()));
                 }
                 (Some(p), typ)
             }
@@ -325,12 +325,12 @@ pub async fn write(c: &Client, out: &Path) -> Result<PathBuf> {
     }
 
     let counts_txt: Vec<String> = [
-        ("node", "węzłów"),
-        ("entry", "wpisów"),
-        ("session", "rekordów sesji"),
-        ("note", "notatek"),
-        ("label", "ruchów etykiet"),
-        ("blob", "blobów"),
+        ("node", "nodes"),
+        ("entry", "entries"),
+        ("session", "session records"),
+        ("note", "notes"),
+        ("label", "label moves"),
+        ("blob", "blobs"),
     ]
     .iter()
     .map(|(k, pl)| format!("{} {pl}", recs.iter().filter(|r| r["type"] == *k).count()))
@@ -342,8 +342,8 @@ pub async fn write(c: &Client, out: &Path) -> Result<PathBuf> {
         "recs": recs, "steps": steps, "pos": pos_alias, "lanes": [], "hues": hues,
         "maxCol": max_col, "maxRow": max_row,
         "meta": {
-            "summary": format!("{}. Kroki ułożone z kolejności rekordów; klikaj węzły, wpisy i dowolne ID.", counts_txt.join(", ")),
-            "footer": format!("Wygenerowane przez ooz viz z {} ({}). Treść blobów obcięta do {} znaków.", store, c.url, PREVIEW),
+            "summary": format!("{}. Steps follow the record order; click nodes, entries and any ID.", counts_txt.join(", ")),
+            "footer": format!("Generated by ooz viz from {} ({}). Blob previews are cut at {} characters.", store, c.url, PREVIEW),
         },
     });
     let html = TEMPLATE.replace(
@@ -367,13 +367,13 @@ fn blob_title(c: &Ctx, r: &Value, h: &str) -> String {
     let alias = r["alias"].as_str().unwrap_or("");
     match r["type"].as_str().unwrap_or("") {
         "session" => format!(
-            "{} sesji {}",
-            field(&rec["data"]).unwrap_or_else(|| "plik".into()),
+            "{} of session {}",
+            field(&rec["data"]).unwrap_or_else(|| "file".into()),
             c.a(s(rec, "/session"))
         ),
-        "node" => format!("log przygotowania świata {alias}"),
-        "entry" => "definicje narzędzi z zapytania".to_string(),
-        "note" => format!("wynik sędziego ({alias})"),
+        "node" => format!("world setup log of {alias}"),
+        "entry" => "tool definitions from the request".to_string(),
+        "note" => format!("judge output ({alias})"),
         _ => alias.to_string(),
     }
 }

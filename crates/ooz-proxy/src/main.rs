@@ -102,7 +102,42 @@ impl Proxy {
         Ok(v)
     }
 
-    async fn report(&self, token: String, request: Value, response: Value, meta: Value) {
+    async fn report(
+        &self,
+        session: String,
+        token: String,
+        request: Value,
+        response: Value,
+        meta: Value,
+    ) {
+        let u = &response["usage"];
+        let tools = response
+            .pointer("/message/tool_calls")
+            .and_then(Value::as_array)
+            .map(Vec::len)
+            .unwrap_or(0);
+        tracing::info!(
+            "session {}: {} via {} | {} msgs in, {} tok in ({} cached), {} tok out, {} tool call(s), finish {} | ${} | ttft {} ms, total {} ms",
+            session
+                .chars()
+                .skip(session.len().saturating_sub(6))
+                .collect::<String>(),
+            response["model"].as_str().unwrap_or("?"),
+            response["provider"].as_str().unwrap_or("?"),
+            request["messages"].as_array().map(Vec::len).unwrap_or(0),
+            u["prompt_tokens"],
+            u.pointer("/prompt_tokens_details/cached_tokens")
+                .cloned()
+                .unwrap_or(json!(0)),
+            u["completion_tokens"],
+            tools,
+            response["finish_reason"].as_str().unwrap_or("?"),
+            u.get("cost")
+                .map(|c| c.to_string())
+                .unwrap_or_else(|| "?".into()),
+            meta["ttft_ms"],
+            meta["latency_ms"],
+        );
         let body = json!({"token": token, "request": request, "response": response, "meta": meta});
         match self
             .http
@@ -221,6 +256,7 @@ async fn chat(State(p): S, h: HeaderMap, body: Bytes) -> Response {
         tracing::warn!(session = %info["session"], "upstream {status}: {}", text.chars().take(300).collect::<String>());
         return (status, [(header::CONTENT_TYPE, "application/json")], text).into_response();
     }
+    let session = info["session"].as_str().unwrap_or("").to_string();
     if !stream {
         let bytes = match resp.bytes().await {
             Ok(b) => b,
@@ -234,7 +270,7 @@ async fn chat(State(p): S, h: HeaderMap, body: Bytes) -> Response {
             });
             let meta = json!({"latency_ms": t0.elapsed().as_millis() as u64, "stream": false});
             let p2 = p.clone();
-            tokio::spawn(async move { p2.report(tok, req, response, meta).await });
+            tokio::spawn(async move { p2.report(session, tok, req, response, meta).await });
         }
         return (status, [(header::CONTENT_TYPE, "application/json")], bytes).into_response();
     }
@@ -244,7 +280,7 @@ async fn chat(State(p): S, h: HeaderMap, body: Bytes) -> Response {
         acc: Acc::default(),
         t0,
         ttft: None,
-        fin: Some((p.clone(), tok, req)),
+        fin: Some((p.clone(), session, tok, req)),
     };
     let out = futures_util::stream::unfold(state, |mut st| async move {
         match st.up.next().await {
@@ -288,15 +324,15 @@ struct StreamState {
     acc: Acc,
     t0: Instant,
     ttft: Option<u64>,
-    fin: Option<(Arc<Proxy>, String, Value)>,
+    fin: Option<(Arc<Proxy>, String, String, Value)>,
 }
 
 impl StreamState {
     fn finish(&mut self, broken: Option<String>) {
-        if let Some((p, tok, req)) = self.fin.take() {
+        if let Some((p, session, tok, req)) = self.fin.take() {
             let response = self.acc.response();
             let meta = json!({"latency_ms": self.t0.elapsed().as_millis() as u64, "ttft_ms": self.ttft, "stream": true, "broken": broken});
-            tokio::spawn(async move { p.report(tok, req, response, meta).await });
+            tokio::spawn(async move { p.report(session, tok, req, response, meta).await });
         }
     }
 }

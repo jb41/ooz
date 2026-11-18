@@ -1,0 +1,8 @@
+# Smallest world with Python, for checking a model route end to end.
+backend = "docker"
+
+[recipe]
+image = "python:3.12-slim-bookworm"   # docker
+template = "base"                     # e2b
+workdir = "/work"
+setup = ["mkdir -p /work"]

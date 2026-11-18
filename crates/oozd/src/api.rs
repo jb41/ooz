@@ -538,6 +538,14 @@ async fn record_call(State(app): S, h: HeaderMap, b: Bytes) -> ApiResult<Json<Va
         ids.push(e.id.clone());
         app.append(Record::Entry(e))?;
     }
+    tracing::info!(
+        "session {}: model call #{} recorded: {} new entries (of {} messages sent), ${:.4} so far",
+        crate::ops::short_id(&sid),
+        l.calls,
+        ids.len(),
+        messages.len() + 1,
+        l.spent_usd
+    );
     Ok(Json(
         json!({"session": sid, "entries": ids, "spent_usd": l.spent_usd}),
     ))
@@ -695,5 +703,11 @@ async fn bridge_post(State(app): S, h: HeaderMap, b: Bytes) -> ApiResult<Json<Va
         ),
     };
     app.append(Record::Note(n.clone()))?;
+    tracing::info!(
+        "session {}: bridge post to {} ({} B)",
+        crate::ops::short_id(&sid),
+        req.to,
+        req.text.len()
+    );
     Ok(Json(note_view(&n)))
 }

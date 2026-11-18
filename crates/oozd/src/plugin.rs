@@ -104,6 +104,7 @@ impl Proc {
 }
 
 pub struct Pool {
+    backend: String,
     cmd: Vec<String>,
     env: HashMap<String, String>,
     idle: Mutex<Vec<Proc>>,
@@ -111,8 +112,9 @@ pub struct Pool {
 }
 
 impl Pool {
-    pub fn new(cmd: Vec<String>, env: HashMap<String, String>) -> Pool {
+    pub fn new(backend: &str, cmd: Vec<String>, env: HashMap<String, String>) -> Pool {
         Pool {
+            backend: backend.to_string(),
             cmd,
             env,
             idle: Mutex::new(Vec::new()),
@@ -124,9 +126,18 @@ impl Pool {
         let taken = self.idle.lock().unwrap_or_else(|e| e.into_inner()).pop();
         let mut proc = match taken {
             Some(p) => p,
-            None => Proc::spawn(&self.cmd, &self.env)?,
+            None => {
+                tracing::info!(
+                    "world {}: starting plugin process: {}",
+                    self.backend,
+                    self.cmd.join(" ")
+                );
+                Proc::spawn(&self.cmd, &self.env)?
+            }
         };
+        let t0 = std::time::Instant::now();
         let res = proc.call(method, &params).await;
+        log_call(&self.backend, method, &params, &res, t0.elapsed());
         if !matches!(res, Err(PluginError::Io(_))) {
             self.idle
                 .lock()
@@ -145,8 +156,11 @@ impl Pool {
 
     // ---------- typed helpers ----------
 
-    pub async fn create(&self, recipe: &Value) -> Result<String, PluginError> {
-        let r = self.call("create", json!({"recipe": recipe})).await?;
+    /// `meta` names and tags the machine at the provider (Docker container name and labels, E2B metadata).
+    pub async fn create(&self, recipe: &Value, meta: &Value) -> Result<String, PluginError> {
+        let r = self
+            .call("create", json!({"recipe": recipe, "meta": meta}))
+            .await?;
         str_field(&r, "live")
     }
 
@@ -261,9 +275,17 @@ impl Pool {
         Ok((str_field(&r, "snapshot")?, holds))
     }
 
-    pub async fn restore(&self, snapshot: &str, n: usize) -> Result<Vec<String>, PluginError> {
+    pub async fn restore(
+        &self,
+        snapshot: &str,
+        n: usize,
+        meta: &Value,
+    ) -> Result<Vec<String>, PluginError> {
         let r = self
-            .call("restore", json!({"snapshot": snapshot, "n": n}))
+            .call(
+                "restore",
+                json!({"snapshot": snapshot, "n": n, "meta": meta}),
+            )
             .await?;
         Ok(r.get("lives")
             .and_then(Value::as_array)
@@ -279,6 +301,100 @@ impl Pool {
         self.call("destroy", json!({"live": live}))
             .await
             .map(|_| ())
+    }
+}
+
+/// One log line per plugin call (status polls only at debug level), so the oozd log shows what happens at the provider.
+fn log_call(
+    backend: &str,
+    method: &str,
+    params: &Value,
+    res: &Result<Value, PluginError>,
+    took: std::time::Duration,
+) {
+    let live = params
+        .get("live")
+        .and_then(Value::as_str)
+        .map(short)
+        .unwrap_or_default();
+    let what = match (method, res) {
+        (_, Err(e)) => format!("FAILED: {e}"),
+        ("create", Ok(r)) => format!(
+            "machine {} up",
+            r.get("live")
+                .and_then(Value::as_str)
+                .map(short)
+                .unwrap_or_default()
+        ),
+        ("restore", Ok(r)) => format!(
+            "{} → machines {}",
+            params.get("snapshot").and_then(Value::as_str).unwrap_or(""),
+            r.get("lives")
+                .and_then(Value::as_array)
+                .map(|a| a
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(short)
+                    .collect::<Vec<_>>()
+                    .join(" "))
+                .unwrap_or_default()
+        ),
+        ("exec", Ok(r)) => format!(
+            "{live}: `{}` → exit {}",
+            clip(params.get("cmd").and_then(Value::as_str).unwrap_or(""), 90),
+            r.get("exit").map(|v| v.to_string()).unwrap_or_default()
+        ),
+        ("spawn", Ok(r)) => format!(
+            "{live}: `{}` started as proc {}",
+            clip(params.get("cmd").and_then(Value::as_str).unwrap_or(""), 90),
+            r.get("proc").and_then(Value::as_str).unwrap_or("")
+        ),
+        ("files_write", Ok(_)) => format!(
+            "{live}: wrote {} ({} B)",
+            params.get("path").and_then(Value::as_str).unwrap_or(""),
+            params
+                .get("content_b64")
+                .and_then(Value::as_str)
+                .map(|b| b.len() * 3 / 4)
+                .unwrap_or(0)
+        ),
+        ("freeze", Ok(r)) => format!(
+            "{live}: disk frozen → snapshot {}",
+            r.get("snapshot").and_then(Value::as_str).unwrap_or("")
+        ),
+        ("destroy", Ok(_)) => format!("{live}: machine destroyed"),
+        (m, Ok(_)) => format!("{m} {live}"),
+    };
+    let quiet = matches!(method, "proc_status" | "proc_output" | "caps") && res.is_ok();
+    if quiet {
+        tracing::debug!(
+            "world {backend}: {method} {what} ({:.1}s)",
+            took.as_secs_f64()
+        );
+    } else {
+        tracing::info!(
+            "world {backend}: {method:<11} {what} ({:.1}s)",
+            took.as_secs_f64()
+        );
+    }
+}
+
+/// Last 8 characters of a provider ID (enough to tell machines apart in logs and `docker ps`).
+pub fn short(id: &str) -> String {
+    let n = id.chars().count();
+    if n <= 12 {
+        id.to_string()
+    } else {
+        id.chars().skip(n - 8).collect()
+    }
+}
+
+fn clip(s: &str, n: usize) -> String {
+    let one = s.replace('\n', " ");
+    if one.chars().count() > n {
+        format!("{}…", one.chars().take(n).collect::<String>())
+    } else {
+        one
     }
 }
 

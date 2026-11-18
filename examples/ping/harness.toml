@@ -1,0 +1,14 @@
+# A two-call "harness": asks the model to use a bash tool, feeds back a fake result, prints the answer.
+# Every call goes through ooz-proxy with the session token, so it leaves entries like a real harness does.
+kind = "script"
+where = "inside"
+api = "openai-chat"
+source = "inline"
+run = "python3 /opt/ooz/ping.py"
+
+[env]
+OPENAI_BASE_URL = "{proxy.url}"
+OPENAI_API_KEY = "{session.token}"
+
+[files]
+"/opt/ooz/ping.py" = { path = "ping.py" }

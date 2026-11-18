@@ -40,10 +40,14 @@ def container(live):
         raise RpcError(NOT_FOUND, f"no such machine: {live}")
 
 
-def run_machine(image, env=None):
+def run_machine(image, env=None, meta=None):
+    """`meta` from oozd: `name` becomes the container name (ooz-<name>-<rand>), other keys labels ooz.<key>."""
+    meta = meta or {}
+    labels = {LABEL: "machine"} | {f"ooz.{k}": str(v) for k, v in meta.items() if k != "name" and v is not None}
+    name = f"ooz-{meta['name']}-{uuid.uuid4().hex[:4]}" if meta.get("name") else None
     try:
-        c = client.containers.run(image, command=["sleep", "infinity"], entrypoint=[], detach=True,
-                                  environment=env or {}, labels={LABEL: "machine"},
+        c = client.containers.run(image, command=["sleep", "infinity"], entrypoint=[], detach=True, name=name,
+                                  environment=env or {}, labels=labels,
                                   extra_hosts={"host.docker.internal": "host-gateway"})
     except ImageNotFound:
         raise RpcError(NOT_FOUND, f"no such image or snapshot: {image}")
@@ -67,7 +71,7 @@ def create(p):
     image = recipe.get("image")
     if not image:
         raise RpcError(-32602, "recipe.image is required for docker")
-    return {"live": run_machine(image, p.get("env"))}
+    return {"live": run_machine(image, p.get("env"), p.get("meta"))}
 
 
 def exec_(p):
@@ -157,7 +161,7 @@ def freeze(p):
 
 def restore(p):
     n = int(p.get("n", 1))
-    return {"lives": [run_machine(p["snapshot"]) for _ in range(n)]}
+    return {"lives": [run_machine(p["snapshot"], None, p.get("meta")) for _ in range(n)]}
 
 
 def destroy(p):

@@ -141,7 +141,7 @@ impl App {
                 ]
             }
         };
-        let p = Arc::new(Pool::new(cmd, self.cfg.dotenv.clone()));
+        let p = Arc::new(Pool::new(backend, cmd, self.cfg.dotenv.clone()));
         pools.insert(backend.to_string(), p.clone());
         Ok(p)
     }

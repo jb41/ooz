@@ -61,6 +61,11 @@ def sh(sbx, cmd, env=None, workdir=None, timeout=60):
         return 124, "", f"timeout: {e}"
 
 
+def meta_of(p):
+    """oozd's `meta` (purpose, session, node, name) as E2B sandbox metadata, visible in the E2B dashboard."""
+    return {f"ooz_{k}": str(v) for k, v in (p.get("meta") or {}).items() if v is not None} or None
+
+
 def caps(_):
     return {"backend": "e2b", "disk_snapshot": True, "ram_snapshot": True, "fork_max": 20,
             "screen": False, "gpu": False, "os": ["linux"], "arch": "x86_64"}
@@ -69,7 +74,7 @@ def caps(_):
 def create(p):
     recipe = p.get("recipe") or {}
     template = recipe.get("template") or "base"
-    sbx = Sandbox.create(template, timeout=LIFETIME_S, envs=p.get("env") or None)
+    sbx = Sandbox.create(template, timeout=LIFETIME_S, envs=p.get("env") or None, metadata=meta_of(p))
     _sandboxes[sbx.sandbox_id] = sbx
     return {"live": sbx.sandbox_id}
 
@@ -159,7 +164,7 @@ def restore(p):
     n = int(p.get("n", 1))
 
     def one(_):
-        s = Sandbox.create(p["snapshot"], timeout=LIFETIME_S)
+        s = Sandbox.create(p["snapshot"], timeout=LIFETIME_S, metadata=meta_of(p))
         _sandboxes[s.sandbox_id] = s
         return s.sandbox_id
 

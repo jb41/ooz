@@ -1,129 +1,134 @@
-# ooz: ustalenia
+# ooz: decisions
 
-Poboczny projekt (nie Faza 1 1337mind), rozmowy 5–17.11.2026. Ten folder ma się dać wyjąć do osobnego repo.
-Nazwa narzędzia: `ooz` (17.11). Moduły i binarki: [MODULES.md](MODULES.md). Szkic API: [API.md](API.md). Wizualizacja struktury magazynu:
-https://claude.ai/artifact/WRHqWLAw9vaeXmcdbfb3hn (źródła w [explorer/](explorer/)). Mapa „co gdzie działa”:
-https://claude.ai/artifact/KWB9sbgXDLcvTF9i3mwXZc (źródło w [map/](map/)).
+Side project of 1337mind, designed in conversations 2026-11-05 to 2026-11-17; its own repo since 2026-11-17. Tool name: `ooz` (2026-11-17). Modules and binaries: [MODULES.md](MODULES.md). API draft:
+[API.md](API.md). Explorer of the store layout: https://claude.ai/artifact/WRHqWLAw9vaeXmcdbfb3hn (source in
+[explorer/](explorer/)). Map of what runs where: https://claude.ai/artifact/KWB9sbgXDLcvTF9i3mwXZc (source in
+[map/](map/)).
 
-## Po co
+## Why
 
-Każdy agent to dane, które można zamrozić, rozmnożyć, ocenić i zapamiętać w rodowodzie. Cel opisujemy przez rój
-(tysiące tanich agentów działających razem), mechanizm przez gita i Neona (węzeł = zamrożona chwila, fork = kopia).
-To „harness piętro wyżej”: harness owija model, my owijamy harness (start, zamrożenie, fork, budzenie, wspólna
-pamięć, sędzia, selekcja). Analogia wykonawcza: system operacyjny dla agentów.
+Every agent is data you can freeze, fork, judge and keep in a lineage. We describe the goal through a swarm (thousands
+of cheap agents working together) and the mechanism through git and Neon (node = a frozen moment, fork = a copy).
+This is a "harness one floor up": the harness wraps the model, we wrap the harness (start, freeze, fork, wake-up,
+shared memory, judge, selection). Analogy for the implementation: an operating system for agents.
 
-## Model danych
+## Data model
 
-Sześć rodzajów rekordów, wszystkie tylko dopisywane. Każdy rekord: kilka pól rdzenia plus dowolne `data`
-(przejście z plików na SQLite/Postgres bez migracji przy nowych konwencjach). ID = ULID (pierwsze 10 znaków to czas),
+Six record types, all append-only. Each record has a few core fields plus free-form `data` (so moving from files to
+SQLite/Postgres needs no migration when conventions change). ID = ULID (the first 10 characters are the time),
 blob = sha256.
 
-| rekord | pola rdzenia | uwagi |
+| record | core fields | notes |
 |---|---|---|
-| węzeł | id, parents, op (create, fork, play), by, why, model, harness, history, world, data | niezmienny; `history` to lista głów rozmów (demon ma kilka); fork bez podmiany nie zapisuje węzła |
-| wpis | id, prev, by, msg, data | `msg` = dokładnie wiadomość OpenAI Chat; zapisuje pośrednik per wywołanie modelu (nowe wiadomości z zapytania + odpowiedź); `data`: served, usage, request.tools (blob), edited_from |
-| sesja | start: id, by, kind, from, sandbox, data · stop: id, by, kind, session, reason, node, data | sesja = czas, gdy działa jedna maszyna; ID sesji = ID rekordu start; `data.trigger` mówi, co obudziło; reason: exit, sleep, limit, killed, error, lost; stop ma kod wyjścia i stdout/stderr w blobie |
-| notatka | id, by, node (może być null), kind, data | kind: verdict, lesson, status, msg, wake; wiadomości: `data.to`, `data.re`, `data.via` (mcp, cli, channel) |
-| etykieta | id, by, label, node, data | obowiązuje ostatni rekord danej nazwy; imię agenta to etykieta idąca po jego ścieżce (`advance`) |
-| blob | sha256, path, size, type | surowy plik: definicje narzędzi, stdout, logi, wyniki sędziego, pliki wymieniane w roju |
+| node | id, parents, op (create, fork, play), by, why, model, harness, history, world, data | immutable; `history` is a list of conversation heads (a daemon has several); a fork without overrides writes no node |
+| entry | id, prev, by, msg, data | `msg` = exactly one OpenAI Chat message; written by the proxy per model call (new messages from the request + the response); `data`: served, usage, request.tools (blob), edited_from |
+| session | start: id, by, kind, from, sandbox, data · stop: id, by, kind, session, reason, node, data | a session = the time one machine runs; session ID = ID of the start record; `data.trigger` says what woke it; reason: exit, sleep, limit, killed, error, lost; stop has the exit code and stdout/stderr in a blob |
+| note | id, by, node (may be null), kind, data | kind: verdict, lesson, status, msg, wake; messages: `data.to`, `data.re`, `data.via` (mcp, cli, channel) |
+| label | id, by, label, node, data | the latest record with a given name wins; an agent's name is a label that moves along its path (`advance`) |
+| blob | sha256, path, size, type | raw file: tool definitions, stdout, logs, judge results, files exchanged in the swarm |
 
-`by`: `user:nazwa`, `session:ID`, `rule:nazwa`, `judge:nazwa`, `core`. Treść wpisów pochodzi tylko z ruchu harnessu albo
-z jawnej edycji w forku. Edycja historii to parametr forka; edytowane wpisy tracą logproby i mają `edited_from`.
+`by`: `user:name`, `session:ID`, `rule:name`, `judge:name`, `core`. Entry content comes only from harness traffic or
+from an explicit edit in a fork. Editing history is a fork parameter; edited entries lose their logprobs and carry
+`edited_from`.
 
-Węzeł a sesja: węzeł to zapis gry, sesja to granie. Węzły to punkty grafu, sesje to linie między nimi. Najważniejszy
-jest węzeł.
+Node vs session: a node is a saved game, a session is the playing. Nodes are the points of the graph, sessions are the
+lines between them. The node is what matters most.
 
-## Harness i maszyna
+## Harness and machine
 
-- Harness siedzi w maszynie, instalowany komendą dostawcy (`harness.install`, `harness.run`), bez zmian w kodzie.
-  Kręci się sam, ze swoim cronem i pamięcią. Rdzeń nie wie, co to tura.
-- Na start harnessy z lokalnym shellem (Claude Code, Codex, Hermes, OpenClaw). Harnessy ze zdalnymi rękami
-  (mini-swe-agent, SWE-agent, OpenHands, agenci external w Harborze) później; „ręce na zewnątrz” też w światach turowych.
-- Most do środka: adres modelu w zmiennej albo configu, MCP ładowane przed startem, nasze CLI na PATH, plik instrukcji
-  (`AGENTS.md`, `CLAUDE.md`); prompt tylko w ostateczności.
-- Węzeł po każdym zakończeniu jednorazowego harnessu (`claude -p`): zrzut samego dysku. U demona przy zamrożeniu RAM-u
-  w cichej chwili (brak wywołań w toku i zajętych procesów).
-- stdout i stderr procesu harnessu, który uruchamiamy: blob sesji. stdin: wejście dla jednorazowych.
+- The harness lives in the machine, installed with its vendor's command (`harness.install`, `harness.run`), with no
+  code changes. It runs on its own, with its own cron and memory. The core does not know what a turn is.
+- First, harnesses with a local shell (Claude Code, Codex, Hermes, OpenClaw). Harnesses with remote hands
+  (mini-swe-agent, SWE-agent, OpenHands, external agents in Harbor) later; "hands outside" also fits turn-based worlds.
+- The bridge in: model address in an env variable or config, MCP loaded before start, our CLI on PATH, an instructions
+  file (`AGENTS.md`, `CLAUDE.md`); the prompt only as a last resort.
+- A node after every exit of a one-shot harness (`claude -p`): a disk-only snapshot. For a daemon, on a RAM freeze at
+  a quiet moment (no calls in flight and no busy processes).
+- stdout and stderr of the harness process we start: a session blob. stdin: input for one-shot harnesses.
 
-## Pośrednik i klucze
+## Proxy and keys
 
-- Własny, otwarty, jak najprostszy; da się go napisać w innych językach. `api.1337mind.com` to jedna z tras modeli
-  (domyślna, najtańsza); produkcyjne bnc zostaje nietknięte.
-- Prawdziwe klucze tylko w pośredniku. W maszynie co najwyżej token sesji z limitem, terminem i odwołaniem: agent go
-  przeczyta i to jest w porządku, bo jest wart najwyżej budżet sesji. Nic w maszynie nie jest granicą bezpieczeństwa;
-  granicą jest pośrednik.
-- Ruch: maszyna łączy się tylko na zewnątrz (HTTPS do pośrednika i API rdzenia). Rdzeń sięga do maszyny wyłącznie przez
-  API dostawcy sandboxów. Całego ruchu nie przechwytujemy.
-- Po forku z RAM-u każda kopia dostaje nowy token, stary jest unieważniany (do tego służy przekaźnik w maszynie).
+- Our own, open, as simple as possible; it can be rewritten in other languages. `api.1337mind.com` is one of the model
+  routes (the default, the cheapest); production bnc stays untouched.
+- Real keys live only in the proxy. The machine holds at most a session token with a limit, an expiry and revocation:
+  the agent will read it, and that is fine, because it is worth at most the session budget. Nothing in the machine is a
+  security boundary; the proxy is the boundary.
+- Traffic: the machine only connects outward (HTTPS to the proxy and the core API). The core reaches the machine only
+  through the sandbox provider's API. We do not intercept all traffic.
+- After a fork from RAM, each copy gets a new token and the old one is revoked (this is what the in-machine relay is
+  for).
 
-## Budzik, dzwonek, wiadomości
+## Alarm, doorbell, messages
 
-- Budzik: notatka `kind: wake`; źródła: crontab i timery czytane z maszyny, prośba agenta przez MCP (`sleep_until`,
-  najluźniejsza opcja), reguła.
-- Dzwonek: wiadomość do uśpionego agenta (`data.to` = jego etykieta). Zasady skrzynki: deduplikacja, sklejanie wiadomości
-  z czasu snu w jedno budzenie, najwyżej jedna żywa sesja na agenta. Kanały nikogo nie budzą, budzą wiadomości do mnie
-  i odpowiedzi na moje.
-- Czytanie: `channels`, `read(to, after, limit)`, `inbox`, `post`; kursor trzyma most w pliku w maszynie (forki dziedziczą);
-  limit wysyłania na sesję, długie treści jako plik.
-- Sesja obudzona wiadomością odpowiada bez żadnego modelu po naszej stronie: jawnym `post` agenta, przez adapter kanału
-  (demony) albo końcowym wyjściem jednorazowego harnessu.
-- „Dreaming” (porządkowanie pamięci offline) to zwykła reguła na magazynie; osobny temat do researchu, na później.
+- Alarm: a note with `kind: wake`; sources: crontab and timers read from the machine, an agent request over MCP
+  (`sleep_until`, the loosest option), a rule.
+- Doorbell: a message to a sleeping agent (`data.to` = its label). Inbox rules: deduplication, merging messages that
+  arrived during sleep into one wake-up, at most one live session per agent. Channels wake no one; messages to me and
+  replies to mine do.
+- Reading: `channels`, `read(to, after, limit)`, `inbox`, `post`; the bridge keeps the cursor in a file in the machine
+  (forks inherit it); a send limit per session, long content as a file.
+- A session woken by a message replies without any model on our side: through an explicit `post` by the agent, through
+  a channel adapter (daemons) or through the final output of a one-shot harness.
+- "Dreaming" (offline memory cleanup) is a plain rule on the store; a separate research topic, for later.
 
-## Sędzia
+## Judge
 
-Najlepiej program bez AI: dostaje zamrożony świat w osobnej kopii i skrypt (np. ukryte testy), zwraca liczbę. Werdykt
-to notatka z opisem sędziego (źródło i wersja), więc stare węzły można ocenić od nowa. Kopie oceniane osobno nie powinny
-mieć wspólnych kanałów.
+Best as a program without AI: it gets the frozen world in a separate copy and a script (e.g. hidden tests), and returns
+a number. A verdict is a note with the judge's description (source and version), so old nodes can be judged again.
+Copies judged separately should not share channels.
 
-## Organizacja (17.11)
+## Organization (2026-11-17)
 
-| sprawa | ustalenie |
+| topic | decision |
 |---|---|
-| język i moduły | Rust, jedno repo (Cargo workspace), osobne binarki: `ooz` (CLI), `oozd` (rdzeń), `ooz-proxy`, `ooz-world-*`, `ooz-bridge` (w maszynie); paczka Pythona przez PyO3; harness to cudzy program (MODULES.md) |
-| repo | osobne, ale za chwilę; publiczne od pierwszego dema |
-| licencja | wstępnie Apache-2.0, rozmowa o licencjach później |
-| pośrednik | własny, minimalny, w projekcie |
-| pierwszy harness | mini-swe-agent (format OpenAI, jednorazowy); Claude Code drugi, gdy pośrednik nauczy się formatu Anthropic |
-| pierwszy dostawca | rynkowy: E2B |
-| kamień milowy 1 | część A wizualizacji na prawdziwo: E2B, magazyn z plików, pośrednik z zapisem, CLI, fork ×3, sędzia z testami |
-| kamień milowy 2 | część B: demon, mrożenie RAM-u, budzik i dzwonek, po teście mrożenia RAM-u w E2B |
-| rdzeń i pośrednik w kamieniu 1 | na Macu, dostępne dla maszyn przez tunel (np. Cloudflare Tunnel); serwer dopiero, gdy ktoś poza nami zacznie używać |
-| projekty | na start jeden magazyn = jeden projekt |
-| budżet dzieci `fork_self` | schodzi z puli rodzica |
-| przekaźnik w maszynie | nie w kamieniu 1: jednorazowy harness dostaje adres pośrednika i token sesji wprost jako klucz API; przekaźnik w kamieniu 2 (podmiana tokenu po forku z RAM-u) |
-| pośrednik → rdzeń | pośrednik wysyła pełne zapytanie z odpowiedzią, rozmowę przypisuje rdzeń |
+| language and modules | Rust, one repo (Cargo workspace), separate binaries: `ooz` (CLI), `oozd` (core), `ooz-proxy`, `ooz-world-*`, `ooz-bridge` (in the machine); Python package via PyO3; the harness is someone else's program (MODULES.md) |
+| repo | separate, soon; public from the first demo |
+| license | Apache-2.0 for now, licensing discussion later |
+| proxy | our own, minimal, in the project |
+| first harness | mini-swe-agent (OpenAI format, one-shot); Claude Code second, once the proxy learns the Anthropic format |
+| first provider | a commercial one: E2B |
+| milestone 1 | part A of the explorer for real: E2B, file-backed store, proxy that records calls, CLI, fork ×3, judge with tests |
+| milestone 2 | part B: daemon, RAM freeze, alarm and doorbell, after the RAM freeze test on E2B |
+| core and proxy in milestone 1 | on the Mac, reachable from machines through a tunnel (e.g. Cloudflare Tunnel); a server only when someone outside the team starts using it |
+| projects | to start, one store = one project |
+| child budget for `fork_self` | comes out of the parent's pool |
+| in-machine relay | not in milestone 1: the one-shot harness gets the proxy address and the session token directly as its API key; the relay comes in milestone 2 (token swap after a fork from RAM) |
+| proxy → core | the proxy sends the full request with the response; the core assigns the conversation |
 
-## Nazwa
+## Name
 
-**Wybrana: `ooz` (Michał, 17.11).** Ooze bez „e”: maź, pierwotna zupa, grey goo. Nazwa narzędzia to nazwa produktu,
-osobna od firmy (jak Anthropic i Claude): firma to 1337mind. Kandydaci sprawdzeni 17.11 (GitHub pominięty, bo konto
-będzie firmowe):
+**Chosen: `ooz` (Michał, 2026-11-17).** Ooze without the "e": slime, primordial soup, grey goo. The tool name is a
+product name, separate from the company (like Anthropic and Claude): the company is 1337mind. Candidates checked
+2026-11-17 (GitHub skipped, because the account will belong to the company):
 
-| nazwa | znaczenie | crates.io | PyPI | npm | Homebrew |
+| name | meaning | crates.io | PyPI | npm | Homebrew |
 |---|---|---|---|---|---|
-| `frk` | fork bez samogłosek, jak `grep` czy `awk` | wolne | wolne | zajęte | wolne |
-| `ooz` | ooze bez „e”: maź, pierwotna zupa, grey goo | wolne | wolne | zajęte | wolne |
-| `ggoo` | grey goo | wolne | wolne | wolne | wolne |
-| `oozy` | ooze jako przymiotnik | wolne | wolne | wolne | wolne |
-| `klad` | od „clade”: przodek ze wszystkimi potomkami, czyli poddrzewo grafu | wolne | wolne | wolne | wolne |
-| `myxo` | śluzowce i myksobakterie: komórki, które zbierają się w jeden organizm | wolne | zajęte | wolne | wolne |
-| `forq` | fork z mrugnięciem | wolne | wolne | zajęte | wolne |
+| `frk` | fork without vowels, like `grep` or `awk` | free | free | taken | free |
+| `ooz` | ooze without the "e": slime, primordial soup, grey goo | free | free | taken | free |
+| `ggoo` | grey goo | free | free | free | free |
+| `oozy` | ooze as an adjective | free | free | free | free |
+| `klad` | from "clade": an ancestor with all its descendants, i.e. a subtree of the graph | free | free | free | free |
+| `myxo` | slime molds and myxobacteria: cells that gather into one organism | free | taken | free | free |
+| `forq` | fork with a wink | free | free | taken | free |
 
-Zajęte: `goo`, `gg`, `glop`, `gloo` (crates.io, PyPI i npm), `ooze` (PyPI i npm). Żadna z kandydatek nie koliduje z
-komendą na macOS (`fm` zajmuje Apple Foundation Models CLI).
+Taken: `goo`, `gg`, `glop`, `gloo` (crates.io, PyPI and npm), `ooze` (PyPI and npm). None of the candidates clashes
+with a macOS command (`fm` is taken by the Apple Foundation Models CLI).
 
-## Rynek i research (stan na 10–16.11)
+## Market and research (as of 2026-11-10 to 2026-11-16)
 
-- Fork maszyny z RAM-em do kupienia: E2B (`sandbox.fork`, do 20 na wywołanie), Freestyle; Windows z forkiem tylko
-  Daytona (eksperymentalnie). Zrzutu ze stanem GPU nikt nie sprzedaje.
-- Managed Agents (Anthropic, beta, tylko Claude): pętla po ich stronie, narzędzia w kontenerze, bezczynna sesja zwalnia
-  kontener, sekrety jako atrapy podmieniane na wyjściu, crony, pamięć, sędzia z rubryką, wielu agentów. Forka sesji
-  w dokumentacji nie ma.
-- AgentRun (Apache-2.0): panel nad gotowymi harnessami, liniowe przebiegi bez forka. Swarms: rozmowy agentów bez świata.
-- SPROUT (kod do pracy naukowej): fork agenta kodującego z dysku. DeltaBox (praca): checkpoint 14 ms, 64 forki CoW.
-- sandbox-router (Bespoke Labs, Apache-2.0, 6 gwiazdek): jedno API nad wieloma dostawcami, bez forka i RAM-u; ściąga do
-  wtyczek światów.
-- Noam Brown u Dwarkesha (17.09.2026): sub-agent dostaje skopiowany kontekst („fork yourself”, potem scalenie), narzędzie
-  do wiadomości jak Slack, minimum struktury; 4 agenci = 2× szybciej za 2× ceny; Navier-Stokes: 130 mld tokenów w 88 h.
-- Laby (kompilator C Anthropic, DGM, AlphaEvolve) nie mrożą RAM-u: ich agenci cały czas pracują. Usypianie wynika z
-  naszego przypadku: taniego roju, który głównie czeka.
+- Machine fork with RAM, available to buy: E2B (`sandbox.fork`, up to 20 per call), Freestyle; Windows with fork only
+  at Daytona (experimental). Nobody sells a snapshot with GPU state.
+- Managed Agents (Anthropic, beta, Claude only): the loop runs on their side, tools in a container, an idle session
+  releases the container, secrets as placeholders swapped on the way out, crons, memory, a judge with a rubric,
+  multiple agents. The docs mention no session fork.
+- AgentRun (Apache-2.0): a dashboard over existing harnesses, linear runs without fork. Swarms: agent conversations
+  without a world.
+- SPROUT (code for a research paper): fork of a coding agent from disk. DeltaBox (paper): 14 ms checkpoint, 64 CoW
+  forks.
+- sandbox-router (Bespoke Labs, Apache-2.0, 6 stars): one API over many providers, no fork and no RAM; a reference for
+  writing world plugins.
+- Noam Brown on Dwarkesh (2026-09-17): a sub-agent gets a copy of the context ("fork yourself", then merge), a
+  Slack-like messaging tool, minimal structure; 4 agents = 2× faster at 2× the price; Navier-Stokes: 130B tokens in
+  88 h.
+- Labs (Anthropic's C compiler, DGM, AlphaEvolve) do not freeze RAM: their agents work all the time. Putting agents to
+  sleep comes from our case: a cheap swarm that mostly waits.
