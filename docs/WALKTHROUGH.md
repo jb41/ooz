@@ -50,11 +50,14 @@ Start T1 first: it creates `.ooz/` with the project key (`keys/project.key`, use
 
 ```sh
 ooz --pretty create --recipe ~/code/ooz/examples/ping/recipe.toml --harness ~/code/ooz/examples/ping/harness.toml --model ds --label ping
-ooz --pretty run ping
+ooz --pretty run ping --label ping
 ooz blob $(ooz show ping | jq -r .made_by.stop.data.stdout)
 ```
 
 The ping "harness" is a 60-line Python script that makes two calls: the model should call a `bash` tool, then answer.
+`--label ping` moves the label to the node the session writes; without it `ping` stays on the `create` node, which
+no session made (so it has no `made_by`). How `{proxy.url}` and `{session.token}` in `harness.toml` get their values,
+and what `[files]` does: [SPECS.md](SPECS.md).
 
 - T1: `create` brings up a container, uploads the bridge, freezes it (`docker commit`), destroys it. `run` restores the
   snapshot into a new container `ooz-s-…`, writes `/run/ooz/session.json`, starts the script, then freezes and writes
@@ -148,7 +151,7 @@ with N1's conversation and the conversation branches after it. `ooz --pretty his
 ## Step 4: judge
 
 ```sh
-NODES=$(ooz leaves | jq -r '.[].id' | tr '\n' ' ')
+NODES=$(ooz leaves --under $N1 | jq -r '.[].id' | tr '\n' ' ')    # the three fork results, not the ping nodes
 ooz judge $N1 $NODES --with ~/code/ooz/examples/csvsum/judge.toml | jq -r '.[] | "\(.node) \(.data.score) \(.data.result)"'
 ```
 
@@ -158,7 +161,7 @@ ooz judge $N1 $NODES --with ~/code/ooz/examples/csvsum/judge.toml | jq -r '.[] |
 - T1: `verdict on <node>: score …`. T3: `verdict` notes pinned to the nodes.
 
 ```sh
-ooz blob $(ooz judge … | jq -r '.[0].data.output')    # bats output of a judge run
+ooz blob $(ooz log --kind note | jq -r '[.[] | select(.rec.kind == "verdict")][-1].rec.data.output')   # bats output of the last judge run
 ```
 
 ## Step 5: label, read, look

@@ -712,6 +712,9 @@ async fn run() -> Result<()> {
         }
         Cmd::Blob { sha } => {
             let sha = sha.strip_prefix("blob:sha256:").unwrap_or(&sha).to_string();
+            if sha.len() != 64 || !sha.chars().all(|c| c.is_ascii_hexdigit()) {
+                bail!("not a blob reference: {sha:?} (want 64 hex characters or blob:sha256:<hex>; \"null\" usually means the field is missing in the record you read)");
+            }
             let resp = c
                 .http
                 .get(format!("{}/v1/blobs/{sha}", c.url))

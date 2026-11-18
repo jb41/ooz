@@ -9,6 +9,7 @@ Status: milestone 1 works on local Docker ([docs/M1.md](docs/M1.md)). E2B is wri
 | document | what it covers |
 |---|---|
 | [docs/WALKTHROUGH.md](docs/WALKTHROUGH.md) | run milestone 1 by hand and watch where each thing happens |
+| [docs/SPECS.md](docs/SPECS.md) | recipe, harness, model route and judge files; placeholders like `{proxy.url}`; what runs at create and at each session |
 | [docs/DECISIONS.md](docs/DECISIONS.md) | every design decision and why |
 | [docs/MODULES.md](docs/MODULES.md) | modules and binaries: `ooz`, `oozd`, `ooz-proxy`, `ooz-world-*`, `ooz-bridge` |
 | [docs/API.md](docs/API.md) | API draft of the five interfaces and the scheduler |
