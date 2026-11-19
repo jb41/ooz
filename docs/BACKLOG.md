@@ -2,6 +2,29 @@
 
 Agreed work that waits for its moment. Newest first.
 
+## Help topics and docs tests (agreed 2026-11-19)
+
+The decision is in DECISIONS.md ("Documentation lives in the binary"). Work:
+- `ooz help` (commands + topics) and `ooz help <topic>`; topic texts as Markdown files in the `ooz` crate, embedded.
+- `ooz help backends` covers the plugin protocol (12 methods with parameters) and points at the working example the
+  binary writes to `.ooz/plugins/ooz-world-docker.py`; `ooz help providers` shows `[providers.X]` for real services.
+- Hints in errors: unknown provider, unknown backend, no harness, no judge, missing key, proxy down.
+- Tests: every `ooz …` example in the topics parses with the CLI definition; every TOML example parses as ooz.toml /
+  recipe / harness / judge (`deny_unknown_fields` catches renamed keys); every ooz.toml key appears in
+  `ooz help ooz.toml`. Later: generate the website from the same files.
+
+## Add backends and keys without a restart (agreed 2026-11-19)
+
+Today a new `[backends.X]` needs `ooz up` restarted (the daemon builds its plugin list at start), and so does a new
+key in `.env` (the proxy reads `.env` at start). A new `[providers.X]` with a key already loaded needs nothing.
+Plan: the daemon re-reads `ooz.toml` when it meets an unknown backend; the proxy re-reads `.env` when a route's
+`key_env` is missing. Possible: both are lookups on a miss, no shared state to rebuild.
+
+## Budget in `ooz ps` and `ooz show <session>` (proposed 2026-11-19)
+
+The data is there (`spent_usd`, `calls`, `start.data.limits`); text output does not show it. Proposed `ooz ps`:
+`SESSION  STATUS  FROM  SPENT / BUDGET  CALLS  TIME / TIMEOUT  MACHINE`.
+
 ## Fork self (agreed possible 2026-11-19)
 
 An agent forks its own current moment: `ooz-bridge fork -n 3 --task "…"`. The bridge sends it to the daemon with the

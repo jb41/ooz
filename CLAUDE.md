@@ -1,0 +1,16 @@
+# ooz: rules for agents working on this repo
+
+- Everything in this repo is English: code, comments, docs, CLI output, pages. (Chat with Michał is Polish.)
+- The CLI is the product's interface for people and agents. Copy names, flags and layouts from big, proven tools
+  (docker, docker compose, git, gh, cargo); say which tool a choice comes from. One `ooz --help` read by an average
+  model must make the system clear.
+- Docs live in the binary as help topics (`ooz help <topic>`, see docs/DECISIONS.md "Documentation lives in the
+  binary"). A change to a command, flag, `ooz.toml` key or variable updates the help topic, docs/SPECS.md and
+  docs/WALKTHROUGH.md in the same commit. Errors about something missing end with `→ ooz help <topic>`.
+- Config vs runtime: addresses, ports, providers, backends live in `ooz.toml`; per-session values are `OOZ_*`
+  variables set by the daemon (reserved, never set by users).
+- Where things are: docs/SPECS.md (every key and variable), docs/WALKTHROUGH.md (manual run), docs/DECISIONS.md,
+  docs/BACKLOG.md (agreed work waiting), docs/M1.md (milestone status).
+- Check before committing: `cargo fmt && cargo clippy --all-targets && cargo test`; for plugin changes
+  `python3 plugins/conformance.py …` (README); end to end: `demo/m1.sh docker` (costs cents of model calls).
+- Secrets only in `.env` next to `ooz.toml` (never printed, logged or committed).

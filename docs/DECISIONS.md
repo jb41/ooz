@@ -156,3 +156,13 @@ with a macOS command (`fm` is taken by the Apple Foundation Models CLI).
   88 h.
 - Labs (Anthropic's C compiler, DGM, AlphaEvolve) do not freeze RAM: their agents work all the time. Putting agents to
   sleep comes from our case: a cheap swarm that mostly waits.
+
+## Documentation lives in the binary (Michał, 2026-11-19)
+
+- Help topics in the binary, like `gh help <topic>` and `git help <guide>`: `ooz help providers`, `ooz help backends`,
+  `ooz help harnesses`, `ooz help judges`, `ooz help variables`, `ooz help ooz.toml`. They work offline, so an agent
+  without internet can add a model provider or a sandbox provider from them alone.
+- Every "not found / not configured" error ends with the topic to read, e.g. `→ ooz help providers`.
+- The same source generates the website docs: one text, two outputs, no drift.
+- The docs are rich (examples for every case) and change with the code in the same commit; tests keep the examples
+  true (see BACKLOG.md).

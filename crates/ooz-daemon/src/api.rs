@@ -575,9 +575,22 @@ async fn bridge_whoami(State(app): S, h: HeaderMap) -> ApiResult<Json<Value>> {
     let sid = app.session_of(&h)?;
     let live = app.live.lock().unwrap_or_else(|e| e.into_inner());
     let l = live.get(&sid).ok_or_else(ApiError::unauthorized)?;
-    Ok(Json(
-        json!({"session": sid, "node": l.node, "agent": l.agent, "spent_usd": l.spent_usd, "limit_usd": l.limits.budget}),
-    ))
+    let elapsed = l.started.elapsed().as_secs();
+    let round = |x: f64| (x * 1e6).round() / 1e6;
+    Ok(Json(json!({
+        "session": sid,
+        "node": l.node,
+        "agent": l.agent,
+        "model": l.model.name,
+        "budget_usd": l.limits.budget,
+        "spent_usd": round(l.spent_usd),
+        "left_usd": round((l.limits.budget - l.spent_usd).max(0.0)),
+        "calls": l.calls,
+        "calls_limit": l.limits.calls,
+        "elapsed_s": elapsed,
+        "timeout_s": l.limits.timeout_s,
+        "left_s": l.limits.timeout_s.saturating_sub(elapsed),
+    })))
 }
 
 async fn bridge_channels(State(app): S, h: HeaderMap) -> ApiResult<Json<Value>> {
