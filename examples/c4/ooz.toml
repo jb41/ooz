@@ -1,0 +1,31 @@
+# Connect Four bot race. Copy this directory, link .env (OPENROUTER_API_KEY), `ooz up`, then ./evolve.sh.
+# Own ports, so it can run next to another ooz project.
+
+[defaults]
+backend = "docker"
+model = "openrouter/openai/gpt-oss-120b"
+harness = "mini-swe-agent"
+recipe = "c4"
+judge = "c4"
+
+[limits]
+budget = 0.25
+timeout = "15m"
+
+[daemon]
+listen = "127.0.0.1:7787"
+
+[proxy]
+listen = "127.0.0.1:7788"
+
+[recipes.c4]
+image = "python:3.12-slim-bookworm"
+workdir = "/work/c4"
+files = { "/work/TASK.md" = "TASK.md", "/work/c4/README.md" = "kit/README.md", "/work/c4/game.py" = "kit/game.py", "/work/c4/referee.py" = "kit/referee.py", "/work/c4/bot.py" = "kit/bot.py", "/work/c4/bots/random_bot.py" = "kit/bots/random_bot.py", "/work/c4/bots/greedy_bot.py" = "kit/bots/greedy_bot.py" }
+
+# 36 games against greedy, minimax depth 2 and depth 4 (weights 0.2 / 0.3 / 0.5). Calibration: random 0.02,
+# greedy 0.13, minimax-2 0.50, minimax-4 0.65 (check-judge.sh).
+[judges.c4]
+files = ["judge/judge.py", "kit/game.py"]
+command = "python3 /judge/judge.py /work/c4/bot.py"
+timeout = "15m"
