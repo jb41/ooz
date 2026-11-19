@@ -472,7 +472,7 @@ mod tests {
             url: "https://openrouter.ai/api/v1".into(),
             name: "deepseek/deepseek-v4.1-flash".into(),
             key_env: "OPENROUTER_API_KEY".into(),
-            sampling: Data::new(),
+            params: Data::new(),
         }
     }
 

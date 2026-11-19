@@ -18,6 +18,13 @@ listen = "127.0.0.1:7787"
 [proxy]
 listen = "127.0.0.1:7788"
 
+# OpenRouter pinned to providers whose tool calls work for gpt-oss (by default OpenRouter picks the cheapest, which
+# sent broken tool calls in the trial). Use as --model or-pinned/openai/gpt-oss-20b.
+[providers.or-pinned]
+url = "https://openrouter.ai/api/v1"
+key_env = "OPENROUTER_API_KEY"
+params = { provider = { order = ["deepinfra", "groq"], allow_fallbacks = false } }
+
 [recipes.c4]
 image = "python:3.12-slim-bookworm"
 workdir = "/work/c4"

@@ -129,6 +129,9 @@ pub struct ProviderCfg {
     pub key_env: String,
     #[serde(default = "d_api")]
     pub api: String,
+    /// Extra request fields, e.g. OpenRouter routing: `params = { provider = { order = ["deepinfra"] } }`.
+    #[serde(default)]
+    pub params: toml::Table,
 }
 
 /// A local file to copy into the machine: `"path"` or `{ path = "…", mode = "755" }`.
@@ -296,6 +299,7 @@ pub fn builtin_provider(name: &str) -> Option<ProviderCfg> {
         url: url.into(),
         key_env: key.into(),
         api: d_api(),
+        params: toml::Table::new(),
     })
 }
 
@@ -386,9 +390,10 @@ impl Project {
                  add [providers.{provider}] with url and key_env to {FILE}"
             )
         })?;
-        Ok(
-            serde_json::json!({"provider": provider, "api": p.api, "url": p.url, "name": name, "key_env": p.key_env}),
-        )
+        Ok(serde_json::json!({
+            "provider": provider, "api": p.api, "url": p.url, "name": name, "key_env": p.key_env,
+            "params": serde_json::to_value(&p.params)?,
+        }))
     }
 
     /// The world for `create`: a named or file recipe, the default recipe, or (when world flags are given without

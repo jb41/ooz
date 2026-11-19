@@ -85,8 +85,9 @@ pub struct ModelRoute {
     pub name: String,
     #[serde(default)]
     pub key_env: String,
-    #[serde(default, skip_serializing_if = "Map::is_empty")]
-    pub sampling: Data,
+    /// Extra fields put into every request when the harness did not set them (provider routing, sampling…).
+    #[serde(default, alias = "sampling", skip_serializing_if = "Map::is_empty")]
+    pub params: Data,
 }
 
 fn default_api() -> String {

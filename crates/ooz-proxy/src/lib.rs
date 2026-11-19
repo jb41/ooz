@@ -201,7 +201,7 @@ async fn chat(State(p): S, h: HeaderMap, body: Bytes) -> Response {
     req["model"] = route["name"].clone();
     if let (Some(o), Some(s)) = (
         req.as_object_mut(),
-        route.get("sampling").and_then(Value::as_object),
+        route.get("params").and_then(Value::as_object),
     ) {
         for (k, v) in s {
             o.entry(k.clone()).or_insert(v.clone());

@@ -5,7 +5,7 @@
 #   ./evolve.sh           (inside a copy of examples/c4 with `ooz up` running)
 # At most 4x2 + 3x2 + 3x2 = 20 sessions x $0.25 budget = $5.
 set -eu
-MODELS="${MODELS:-openrouter/openai/gpt-oss-20b openrouter/openai/gpt-oss-120b openrouter/meta-llama/llama-3.3-70b-instruct openrouter/mistralai/mistral-small-3.2-24b-instruct}"
+MODELS="${MODELS:-or-pinned/openai/gpt-oss-20b openrouter/openai/gpt-oss-120b openrouter/meta-llama/llama-3.3-70b-instruct openrouter/mistralai/mistral-small-3.2-24b-instruct}"
 PER_MODEL=${PER_MODEL:-2}
 TOP=${TOP:-3}
 PER_TOP=${PER_TOP:-2}
