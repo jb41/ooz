@@ -1,0 +1,35 @@
+# Example project: the csvsum task. Copy this directory, put OPENROUTER_API_KEY in .env next to this file, `ooz up`.
+# Walkthrough: docs/WALKTHROUGH.md. Every key is explained in docs/SPECS.md.
+
+[defaults]
+backend = "docker"
+model = "openrouter/deepseek/deepseek-v4.1-flash-1017"
+harness = "mini-swe-agent"   # built in
+recipe = "csvsum"
+judge = "hidden"
+
+[limits]
+budget = 0.30
+timeout = "15m"
+
+# The machine: Debian with bats and gawk, the public task repo in /work/csvsum, the task in /work/TASK.md
+# (the built-in mini-swe-agent harness reads it when `ooz run` gets no --task).
+[recipes.csvsum]
+image = "python:3.12-slim-bookworm"
+workdir = "/work/csvsum"
+setup = [
+  "apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends bats gawk git ca-certificates >/dev/null",
+  "git clone -q https://github.com/jb41/csvsum /work/csvsum",
+]
+files = { "/work/TASK.md" = "TASK.md" }
+
+# Two model calls and nothing else, to check the model route: `ooz create --image python:3.12-slim-bookworm --harness ping`.
+[harnesses.ping]
+command = "python3 /opt/ooz/ping.py"
+files = { "/opt/ooz/ping.py" = "ping.py" }
+
+# Hidden tests the agent never sees, run in a fresh copy of each node's machine.
+[judges.hidden]
+files = ["judge/hidden.bats", "judge/score.sh"]
+command = "sh /judge/score.sh"
+timeout = "5m"

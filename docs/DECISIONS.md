@@ -1,6 +1,6 @@
 # ooz: decisions
 
-Side project of 1337mind, designed in conversations 2026-11-05 to 2026-11-17; its own repo since 2026-11-17. Tool name: `ooz` (2026-11-17). Modules and binaries: [MODULES.md](MODULES.md). API draft:
+Side project of 1337mind, designed in conversations 2026-11-05 to 2026-11-17; its own repo since 2026-11-17. Tool name: `ooz` (2026-11-17). One binary `ooz` = CLI + daemon + proxy (2026-11-19). Modules and binaries: [MODULES.md](MODULES.md). API draft:
 [API.md](API.md). Explorer of the store layout: https://claude.ai/artifact/WRHqWLAw9vaeXmcdbfb3hn (source in
 [explorer/](explorer/)). Map of what runs where: https://claude.ai/artifact/KWB9sbgXDLcvTF9i3mwXZc (source in
 [map/](map/)).
@@ -20,15 +20,15 @@ blob = sha256.
 
 | record | core fields | notes |
 |---|---|---|
-| node | id, parents, op (create, fork, play), by, why, model, harness, history, world, data | immutable; `history` is a list of conversation heads (a daemon has several); a fork without overrides writes no node |
+| node | id, parents, op (create, fork, play), by, why, model, harness, history, world, data | immutable; `history` is a list of conversation heads (a daemon harness has several); a fork without overrides writes no node |
 | entry | id, prev, by, msg, data | `msg` = exactly one OpenAI Chat message; written by the proxy per model call (new messages from the request + the response); `data`: served, usage, request.tools (blob), edited_from |
 | session | start: id, by, kind, from, sandbox, data · stop: id, by, kind, session, reason, node, data | a session = the time one machine runs; session ID = ID of the start record; `data.trigger` says what woke it; reason: exit, sleep, limit, killed, error, lost; stop has the exit code and stdout/stderr in a blob |
 | note | id, by, node (may be null), kind, data | kind: verdict, lesson, status, msg, wake; messages: `data.to`, `data.re`, `data.via` (mcp, cli, channel) |
 | label | id, by, label, node, data | the latest record with a given name wins; an agent's name is a label that moves along its path (`advance`) |
 | blob | sha256, path, size, type | raw file: tool definitions, stdout, logs, judge results, files exchanged in the swarm |
 
-`by`: `user:name`, `session:ID`, `rule:name`, `judge:name`, `core`. Entry content comes only from harness traffic or
-from an explicit edit in a fork. Editing history is a fork parameter; edited entries lose their logprobs and carry
+`by`: `user:name`, `session:ID`, `rule:name`, `judge:name`, `daemon` (was `core` until 2026-11-19). Entry content
+comes only from harness traffic or from an explicit edit in a fork. Editing history is a fork parameter; edited entries lose their logprobs and carry
 `edited_from`.
 
 Node vs session: a node is a saved game, a session is the playing. Nodes are the points of the graph, sessions are the
@@ -36,14 +36,16 @@ lines between them. The node is what matters most.
 
 ## Harness and machine
 
-- The harness lives in the machine, installed with its vendor's command (`harness.install`, `harness.run`), with no
-  code changes. It runs on its own, with its own cron and memory. The core does not know what a turn is.
+- The harness lives in the machine, installed with its vendor's command (`harness.install`, `harness.command`; the
+  field was `run` until 2026-11-19), with no code changes. It runs on its own, with its own cron and memory. The
+  daemon does not know what a turn is.
 - First, harnesses with a local shell (Claude Code, Codex, Hermes, OpenClaw). Harnesses with remote hands
   (mini-swe-agent, SWE-agent, OpenHands, external agents in Harbor) later; "hands outside" also fits turn-based worlds.
-- The bridge in: model address in an env variable or config, MCP loaded before start, our CLI on PATH, an instructions
-  file (`AGENTS.md`, `CLAUDE.md`); the prompt only as a last resort.
-- A node after every exit of a one-shot harness (`claude -p`): a disk-only snapshot. For a daemon, on a RAM freeze at
-  a quiet moment (no calls in flight and no busy processes).
+- The bridge in: model address in an env variable or config (the daemon sets `OPENAI_BASE_URL` and `OPENAI_API_KEY`
+  for every harness), MCP loaded before start, our CLI on PATH, an instructions file (`AGENTS.md`, `CLAUDE.md`); the
+  prompt only as a last resort.
+- A node after every exit of a one-shot harness (`claude -p`): a disk-only snapshot. For a daemon harness
+  (long-running agent), on a RAM freeze at a quiet moment (no calls in flight and no busy processes).
 - stdout and stderr of the harness process we start: a session blob. stdin: input for one-shot harnesses.
 
 ## Proxy and keys
@@ -53,8 +55,8 @@ lines between them. The node is what matters most.
 - Real keys live only in the proxy. The machine holds at most a session token with a limit, an expiry and revocation:
   the agent will read it, and that is fine, because it is worth at most the session budget. Nothing in the machine is a
   security boundary; the proxy is the boundary.
-- Traffic: the machine only connects outward (HTTPS to the proxy and the core API). The core reaches the machine only
-  through the sandbox provider's API. We do not intercept all traffic.
+- Traffic: the machine only connects outward (HTTPS to the proxy and the daemon API). The daemon reaches the machine
+  only through the sandbox provider's API. We do not intercept all traffic.
 - After a fork from RAM, each copy gets a new token and the old one is revoked (this is what the in-machine relay is
   for).
 
@@ -68,7 +70,7 @@ lines between them. The node is what matters most.
 - Reading: `channels`, `read(to, after, limit)`, `inbox`, `post`; the bridge keeps the cursor in a file in the machine
   (forks inherit it); a send limit per session, long content as a file.
 - A session woken by a message replies without any model on our side: through an explicit `post` by the agent, through
-  a channel adapter (daemons) or through the final output of a one-shot harness.
+  a channel adapter (daemon harnesses) or through the final output of a one-shot harness.
 - "Dreaming" (offline memory cleanup) is a plain rule on the store; a separate research topic, for later.
 
 ## Judge
@@ -81,19 +83,41 @@ Copies judged separately should not share channels.
 
 | topic | decision |
 |---|---|
-| language and modules | Rust, one repo (Cargo workspace), separate binaries: `ooz` (CLI), `oozd` (core), `ooz-proxy`, `ooz-world-*`, `ooz-bridge` (in the machine); Python package via PyO3; the harness is someone else's program (MODULES.md) |
+| language and modules | Rust, one repo (Cargo workspace); decided 2026-11-17: separate binaries `ooz` (CLI), `oozd` (core), `ooz-proxy`, `ooz-world-*`, `ooz-bridge`; replaced 2026-11-19 by one binary `ooz` (CLI + daemon + proxy), with `ooz-bridge` (in the machine) and `ooz-world-*` still separate (see below); Python package via PyO3; the harness is someone else's program (MODULES.md) |
 | repo | separate, soon; public from the first demo |
 | license | Apache-2.0 for now, licensing discussion later |
 | proxy | our own, minimal, in the project |
 | first harness | mini-swe-agent (OpenAI format, one-shot); Claude Code second, once the proxy learns the Anthropic format |
 | first provider | a commercial one: E2B |
 | milestone 1 | part A of the explorer for real: E2B, file-backed store, proxy that records calls, CLI, fork ×3, judge with tests |
-| milestone 2 | part B: daemon, RAM freeze, alarm and doorbell, after the RAM freeze test on E2B |
-| core and proxy in milestone 1 | on the Mac, reachable from machines through a tunnel (e.g. Cloudflare Tunnel); a server only when someone outside the team starts using it |
+| milestone 2 | part B: daemon harnesses, RAM freeze, alarm and doorbell, after the RAM freeze test on E2B |
+| daemon and proxy in milestone 1 | on the Mac, reachable from machines through a tunnel (e.g. Cloudflare Tunnel); a server only when someone outside the team starts using it |
 | projects | to start, one store = one project |
 | child budget for `fork_self` | comes out of the parent's pool |
-| in-machine relay | not in milestone 1: the one-shot harness gets the proxy address and the session token directly as its API key; the relay comes in milestone 2 (token swap after a fork from RAM) |
-| proxy → core | the proxy sends the full request with the response; the core assigns the conversation |
+| in-machine relay | not in milestone 1: the one-shot harness gets the proxy address and the session token directly as its API key (`OPENAI_BASE_URL`, `OPENAI_API_KEY`); the relay comes in milestone 2 (token swap after a fork from RAM) |
+| proxy → daemon | the proxy sends the full request with the response; the daemon assigns the conversation |
+
+## One binary, project file, models, variables (Michał, 2026-11-18/19)
+
+| topic | decision |
+|---|---|
+| binaries | one binary `ooz` = CLI + daemon + proxy; the separate binaries `oozd` and `ooz-proxy` no longer exist. `ooz up` starts the daemon and the proxy in one process (`ooz up daemon` / `ooz up proxy` for one of them, `-d` for the background, `ooz down`, `ooz logs [-f]`, `ooz status`), modeled on docker compose. `ooz-bridge` stays a separate small static binary inside machines (agent tools only). The world plugins `ooz-world-docker` / `ooz-world-e2b` stay separate Python programs; their scripts are embedded in `ooz` and written to `.ooz/plugins/` at `ooz up` |
+| names | "the daemon" (formerly "core" / `oozd`; code crate `ooz-daemon`, a library) and "the proxy" (formerly `ooz-proxy`; code crate `ooz-proxy`, a library). Record author `by: "daemon"` (was `by: "core"`) |
+| separate hosts | still possible: `ooz up daemon` on one host, `ooz up proxy` on another; the proxy has `[proxy] daemon_url` in `ooz.toml` and the proxy key |
+| proxy health | the daemon checks the proxy's `/health` before starting sessions and refuses with a clear error if the proxy is down |
+| project file | `ooz.toml`, found by walking up from the current directory (like `Cargo.toml`), written by `ooz init`. `.ooz/` next to it is the generated store (keys, logs, plugins, `tunnel.json`); `.env` next to it holds secrets |
+| `ooz.toml` sections | `[defaults]` (backend, model, harness, recipe, judge), `[limits]` (budget in USD, timeout like `"30m"`), `[daemon]` (listen, public_url), `[proxy]` (listen, public_url, daemon_url), `[providers.NAME]` (url, key_env, api), `[backends.NAME]` (free table passed to the world plugin as `recipe.config`, e.g. E2B template, cpu, memory_mb), `[recipes.NAME]`, `[harnesses.NAME]`, `[judges.NAME]`. Spec files (recipe, harness, judge `.toml`) still work via `--recipe`, `--harness`, `--with FILE` |
+| models | `--model provider/name`; the first segment is always the provider. Built in: openrouter, openai, anthropic, together (known URL and key variable); others via `[providers.NAME]`. Examples: `openrouter/deepseek/deepseek-v4.1-flash-1017`, `local/local-qwen`. A node stores the resolved route: provider, api, url, name, key_env. `models.toml` and model aliases are gone |
+| recipe | `image` (a container image, the same for every backend; E2B builds a template from it once, or uses `[backends.e2b] template`), `workdir` (default `/work`), `setup`, `env`, `files`. No provider-specific keys such as `template` in the recipe. Default image `python:3.12-slim-bookworm` |
+| harness | `install`, `command` (was `run`), `env`, `files`, `workdir`, plus informational `source`, `version`, `api`. `kind` and `where` are removed. Built-in harness `mini-swe-agent` (a preset inside the binary) |
+| judge | `command` (was `run`), `timeout` |
+| variables in the machine | set by the daemon at each session start: `OOZ_PROXY_URL` (the proxy as seen from the machine, ends in `/v1`), `OOZ_URL` (the daemon as seen from the machine), `OOZ_MODEL_NAME`, `OOZ_SESSION_TOKEN`, `OOZ_SESSION_ID`, `OOZ_NODE_ID`, `OOZ_TASK` (from `ooz run --task`). Names starting with `OOZ_` are reserved: the harness env and `-e` cannot set them. Every harness gets `OPENAI_BASE_URL` = `OOZ_PROXY_URL` and `OPENAI_API_KEY` = `OOZ_SESSION_TOKEN` and may override them in its env |
+| filling | in harness files and harness env values, `${OOZ_…}` (and `${OPENAI_BASE_URL}`, `${OPENAI_API_KEY}`) is filled per session; any other `${…}` is left alone. The old placeholders `{proxy.url}`, `{session.token}`, `{oozd.url}`, `{session.id}`, `{node.id}`, `{model.name}` and the variables `OOZ_TOKEN`, `OOZ_SESSION`, `OOZ_NODE` no longer exist |
+| `/run/ooz/session.json` | keys `daemon_url`, `session_token`, `session_id`, `node_id`, `agent` |
+| plugin protocol | `create` params: `recipe` (image, workdir, setup, env, files, config), `env?`, `meta?`; `restore`: `snapshot`, `n`, `meta?`. `meta` = `{purpose, session, node, name}` names machines: Docker container `ooz-<name>-<4 hex>` with labels `ooz.<key>`, E2B metadata `ooz_<key>` (PLUGIN_PROTOCOL.md) |
+| CLI | text output by default, `--json` for JSON, `-q` for IDs only, `-C DIR`. Commands: init, up, down, logs, status, create, run, fork, stop, wait, judge, label (no args lists; `-d` deletes), note, ls (tips; `--all`, `--under`), show, lineage, history, ps (`-a`), log (`-f` follows; replaces `tail`), cat (replaces `blob`), viz, post. Session flags: `--task`, `--task-file`, `-e K=V`, `--budget`, `--timeout`, `-d` (detach), `--label`. `fork`: `-n`, `--model`, `--harness`, `--why`. `create`: `--recipe`, `--image`, `--setup`, `--file LOCAL:PATH`, `--workdir`, `--backend`, `--harness`, `--install`, `--command`, `--model`, `--label`, `--why` |
+| bridge CLI | `ooz-bridge post / read / inbox / channels / whoami` |
+| spec file contents | travel as blobs; records keep `{"blob": "blob:sha256:…"}` |
 
 ## Name
 

@@ -1,0 +1,545 @@
+//! `ooz up / down / logs / status`: the daemon and the proxy as services of one process, like `docker compose`.
+
+use crate::project::Project;
+use anyhow::{Context, Result, anyhow, bail};
+use std::collections::HashMap;
+use std::fmt;
+use std::io::{BufRead, Read, Seek, SeekFrom};
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::time::Duration;
+use tokio::io::AsyncBufReadExt;
+use tracing::{Event, Level, Subscriber};
+use tracing_subscriber::Layer;
+use tracing_subscriber::fmt::format::Writer;
+use tracing_subscriber::fmt::{FmtContext, FormatEvent, FormatFields};
+use tracing_subscriber::layer::SubscriberExt;
+use tracing_subscriber::registry::LookupSpan;
+use tracing_subscriber::util::SubscriberInitExt;
+
+const PLUGIN_DOCKER: &str = include_str!("../../../plugins/ooz-world-docker/ooz-world-docker.py");
+const PLUGIN_E2B: &str = include_str!("../../../plugins/ooz-world-e2b/ooz-world-e2b.py");
+pub const SERVICES: [&str; 2] = ["daemon", "proxy"];
+
+fn logs_dir(p: &Project) -> PathBuf {
+    p.store.join("logs")
+}
+fn pid_file(p: &Project) -> PathBuf {
+    p.store.join("up.pid")
+}
+
+/// `daemon | message` on the terminal, like `docker compose up`.
+struct ComposeFormat;
+impl<S, N> FormatEvent<S, N> for ComposeFormat
+where
+    S: Subscriber + for<'a> LookupSpan<'a>,
+    N: for<'a> FormatFields<'a> + 'static,
+{
+    fn format_event(
+        &self,
+        ctx: &FmtContext<'_, S, N>,
+        mut w: Writer<'_>,
+        event: &Event<'_>,
+    ) -> fmt::Result {
+        let t = event.metadata().target();
+        let svc = if t.starts_with("ooz_proxy") {
+            "proxy "
+        } else if t.starts_with("ooz_daemon") {
+            "daemon"
+        } else {
+            "ooz   "
+        };
+        write!(w, "{svc} | ")?;
+        let lvl = *event.metadata().level();
+        if lvl != Level::INFO {
+            write!(w, "{lvl} ")?;
+        }
+        ctx.field_format().format_fields(w.by_ref(), event)?;
+        writeln!(w)
+    }
+}
+
+fn init_logging(p: &Project, terminal: bool) -> Result<()> {
+    std::fs::create_dir_all(logs_dir(p))?;
+    let open = |name: &str| -> Result<std::fs::File> {
+        Ok(std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(logs_dir(p).join(format!("{name}.log")))?)
+    };
+    let filter = || {
+        tracing_subscriber::EnvFilter::try_from_default_env()
+            .unwrap_or_else(|_| "ooz=info,ooz_daemon=info,ooz_proxy=info".into())
+    };
+    let daemon_file = tracing_subscriber::fmt::layer()
+        .with_ansi(false)
+        .with_target(false)
+        .with_writer(std::sync::Mutex::new(open("daemon")?))
+        .with_filter(tracing_subscriber::filter::filter_fn(|m| {
+            !m.target().starts_with("ooz_proxy")
+        }))
+        .with_filter(filter());
+    let proxy_file = tracing_subscriber::fmt::layer()
+        .with_ansi(false)
+        .with_target(false)
+        .with_writer(std::sync::Mutex::new(open("proxy")?))
+        .with_filter(tracing_subscriber::filter::filter_fn(|m| {
+            m.target().starts_with("ooz_proxy")
+        }))
+        .with_filter(filter());
+    let term = terminal.then(|| {
+        tracing_subscriber::fmt::layer()
+            .event_format(ComposeFormat)
+            .with_filter(filter())
+    });
+    tracing_subscriber::registry()
+        .with(daemon_file)
+        .with(proxy_file)
+        .with(term)
+        .init();
+    Ok(())
+}
+
+/// World plugin command per backend: the plugins built into this binary (run with uv), or `[backends.X] command`.
+fn plugins(p: &Project) -> Result<HashMap<String, Vec<String>>> {
+    let dir = p.store.join("plugins");
+    std::fs::create_dir_all(&dir)?;
+    let mut out = HashMap::new();
+    for (name, src) in [("docker", PLUGIN_DOCKER), ("e2b", PLUGIN_E2B)] {
+        let path = dir.join(format!("ooz-world-{name}.py"));
+        std::fs::write(&path, src)?;
+        out.insert(
+            name.to_string(),
+            vec![
+                "uv".into(),
+                "run".into(),
+                "-q".into(),
+                "--script".into(),
+                path.to_string_lossy().into_owned(),
+            ],
+        );
+    }
+    for (name, table) in &p.cfg.backends {
+        if let Some(cmd) = table.get("command").and_then(|v| v.as_str()) {
+            out.insert(
+                name.clone(),
+                cmd.split_whitespace().map(String::from).collect(),
+            );
+        }
+    }
+    Ok(out)
+}
+
+fn bridge_dir() -> PathBuf {
+    std::env::var("OOZ_BRIDGE_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/bridge"))
+}
+
+/// A Cloudflare quick tunnel to a local port; returns the child (killed on drop) and its public URL.
+async fn open_tunnel(port: &str) -> Result<(tokio::process::Child, String)> {
+    let mut child = tokio::process::Command::new("cloudflared")
+        .args(["tunnel", "--no-autoupdate", "--url", &format!("http://127.0.0.1:{port}")])
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .context("cannot start cloudflared (remote machines need a public address: install cloudflared, or set public_url in ooz.toml)")?;
+    let mut lines = tokio::io::BufReader::new(child.stderr.take().expect("piped")).lines();
+    let url = tokio::time::timeout(Duration::from_secs(60), async {
+        while let Some(line) = lines.next_line().await? {
+            if let Some(i) = line.find("https://")
+                && let Some(u) = line[i..].split_whitespace().next()
+                && u.contains(".trycloudflare.com")
+            {
+                return Ok::<_, anyhow::Error>(u.trim_end_matches('|').to_string());
+            }
+        }
+        Err(anyhow!("cloudflared exited before giving a URL"))
+    })
+    .await
+    .map_err(|_| anyhow!("cloudflared gave no URL within 60 s"))??;
+    tokio::spawn(async move { while let Ok(Some(_)) = lines.next_line().await {} });
+    Ok((child, url))
+}
+
+fn port_of(listen: &str) -> String {
+    listen.rsplit(':').next().unwrap_or("").to_string()
+}
+
+pub async fn up(p: &Project, services: &[String], detach: bool, tunnel: bool) -> Result<()> {
+    for s in services {
+        if !SERVICES.contains(&s.as_str()) {
+            bail!("unknown service {s:?}: use daemon, proxy, or nothing for both");
+        }
+    }
+    let want = |s: &str| services.is_empty() || services.iter().any(|x| x == s);
+    std::fs::create_dir_all(&p.store)?;
+    if let Some(pid) = running_pid(p) {
+        bail!("ooz is already up in this project (pid {pid}); `ooz down` stops it");
+    }
+    if detach {
+        return spawn_detached(p, services, tunnel).await;
+    }
+    init_logging(p, std::env::var("OOZ_UP_CHILD").is_err())?;
+    std::fs::write(pid_file(p), std::process::id().to_string())?;
+    let (tx, rx) = tokio::sync::watch::channel(false);
+    let stop = |mut rx: tokio::sync::watch::Receiver<bool>| async move {
+        let _ = rx.changed().await;
+    };
+    let mut tasks = Vec::new();
+    // Remote worlds need public addresses; a quick tunnel stands in when ooz.toml does not give them.
+    let remote = p.backend(None) != "docker";
+    let mut tunnels = Vec::new();
+    if (tunnel || remote)
+        && want("daemon")
+        && (p.cfg.daemon.public_url.is_none() || p.cfg.proxy.public_url.is_none())
+    {
+        let (c1, u1) = open_tunnel(&port_of(&p.cfg.daemon.listen)).await?;
+        let (c2, u2) = open_tunnel(&port_of(&p.cfg.proxy.listen)).await?;
+        std::fs::write(
+            p.store.join("tunnel.json"),
+            serde_json::json!({"daemon": u1, "proxy": format!("{u2}/v1")}).to_string(),
+        )?;
+        tracing::info!("tunnel: machines reach the daemon at {u1} and the proxy at {u2}/v1");
+        tunnels.push(c1);
+        tunnels.push(c2);
+    }
+    if want("daemon") {
+        let cfg = ooz_daemon::DaemonConfig {
+            store: p.store.clone(),
+            listen: p.cfg.daemon.listen.clone(),
+            proxy_port: port_of(&p.cfg.proxy.listen).parse().unwrap_or(7778),
+            proxy_health_url: match &p.cfg.proxy.public_url {
+                Some(u) if !want("proxy") => {
+                    format!("{}/health", u.trim_end_matches('/').trim_end_matches("/v1"))
+                }
+                _ => format!("{}/health", p.proxy_url()),
+            },
+            public_url: p.cfg.daemon.public_url.clone(),
+            proxy_public_url: p.cfg.proxy.public_url.clone(),
+            plugins: plugins(p)?,
+            plugin_env: p.env.clone(),
+            bridge_dir: bridge_dir(),
+            user: format!(
+                "user:{}",
+                std::env::var("USER").unwrap_or_else(|_| "local".into())
+            ),
+        };
+        let rx = rx.clone();
+        tasks.push(tokio::spawn(async move {
+            ooz_daemon::serve(cfg, stop(rx)).await
+        }));
+    }
+    if want("proxy") {
+        // A proxy next to the daemon waits for the daemon to create the proxy key on first start.
+        let mut key = ooz_types::local::read_key(&p.store, "proxy");
+        for _ in 0..50 {
+            if key.is_some() || !want("daemon") {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            key = ooz_types::local::read_key(&p.store, "proxy");
+        }
+        let key = std::env::var("OOZ_PROXY_KEY").ok().or(key).ok_or_else(|| {
+            anyhow!("no proxy key: start the daemon first in this project, or set OOZ_PROXY_KEY to the daemon's .ooz/keys/proxy.key")
+        })?;
+        let cfg = ooz_proxy::ProxyConfig {
+            listen: p.cfg.proxy.listen.clone(),
+            daemon_url: p
+                .cfg
+                .proxy
+                .daemon_url
+                .clone()
+                .unwrap_or_else(|| p.daemon_url()),
+            key,
+            env: p.env.clone(),
+        };
+        let rx = rx.clone();
+        tasks.push(tokio::spawn(async move {
+            ooz_proxy::serve(cfg, stop(rx)).await
+        }));
+    }
+    let signal = async {
+        let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+            .expect("signal handler");
+        tokio::select! {
+            _ = tokio::signal::ctrl_c() => {},
+            _ = term.recv() => {},
+        }
+    };
+    let mut first_error = None;
+    tokio::select! {
+        _ = signal => tracing::info!("stopping"),
+        r = futures_util::future::select_all(tasks.iter_mut()) => {
+            if let (Ok(Err(e)), _, _) = r { first_error = Some(e); }
+        }
+    }
+    let _ = tx.send(true);
+    for t in tasks {
+        let _ = tokio::time::timeout(Duration::from_secs(5), t).await;
+    }
+    drop(tunnels);
+    let _ = std::fs::remove_file(p.store.join("tunnel.json"));
+    let _ = std::fs::remove_file(pid_file(p));
+    match first_error {
+        Some(e) => Err(e),
+        None => Ok(()),
+    }
+}
+
+async fn spawn_detached(p: &Project, services: &[String], tunnel: bool) -> Result<()> {
+    use std::os::unix::process::CommandExt;
+    std::fs::create_dir_all(logs_dir(p))?;
+    let out = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(logs_dir(p).join("up.out"))?;
+    let mut cmd = std::process::Command::new(std::env::current_exe()?);
+    cmd.arg("-C").arg(&p.root).arg("up").args(services);
+    if tunnel {
+        cmd.arg("--tunnel");
+    }
+    cmd.env("OOZ_UP_CHILD", "1")
+        .stdin(Stdio::null())
+        .stdout(out.try_clone()?)
+        .stderr(out);
+    unsafe {
+        cmd.pre_exec(|| {
+            libc::setsid();
+            Ok(())
+        });
+    }
+    let child = cmd.spawn()?;
+    let http = reqwest::Client::builder()
+        .timeout(Duration::from_millis(500))
+        .build()?;
+    for _ in 0..100 {
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let daemon_ok = http
+            .get(format!("{}/v1/health", p.daemon_url()))
+            .send()
+            .await
+            .is_ok_and(|r| r.status().is_success());
+        let proxy_ok = http
+            .get(format!("{}/health", p.proxy_url()))
+            .send()
+            .await
+            .is_ok_and(|r| r.status().is_success());
+        let want = |s: &str| services.is_empty() || services.iter().any(|x| x == s);
+        if (!want("daemon") || daemon_ok) && (!want("proxy") || proxy_ok) {
+            println!(
+                "ooz is up in the background (pid {}): `ooz logs -f` to watch, `ooz down` to stop",
+                child.id()
+            );
+            return Ok(());
+        }
+    }
+    bail!(
+        "ooz did not come up within 20 s; see {}",
+        logs_dir(p).join("up.out").display()
+    )
+}
+
+fn running_pid(p: &Project) -> Option<i32> {
+    let pid: i32 = std::fs::read_to_string(pid_file(p))
+        .ok()?
+        .trim()
+        .parse()
+        .ok()?;
+    let alive = unsafe { libc::kill(pid, 0) } == 0;
+    if alive {
+        Some(pid)
+    } else {
+        let _ = std::fs::remove_file(pid_file(p));
+        None
+    }
+}
+
+pub async fn down(p: &Project) -> Result<()> {
+    let Some(pid) = running_pid(p) else {
+        println!("ooz is not running in this project");
+        return Ok(());
+    };
+    unsafe {
+        libc::kill(pid, libc::SIGTERM);
+    }
+    for _ in 0..100 {
+        if unsafe { libc::kill(pid, 0) } != 0 {
+            println!("stopped (pid {pid})");
+            return Ok(());
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    bail!("pid {pid} did not stop within 10 s")
+}
+
+fn last_lines(path: &Path, n: usize) -> Vec<String> {
+    let Ok(f) = std::fs::File::open(path) else {
+        return vec![];
+    };
+    let lines: Vec<String> = std::io::BufReader::new(f)
+        .lines()
+        .map_while(Result::ok)
+        .collect();
+    lines[lines.len().saturating_sub(n)..].to_vec()
+}
+
+pub async fn logs(p: &Project, service: Option<&str>, follow: bool, n: usize) -> Result<()> {
+    let names: Vec<&str> = match service {
+        None => SERVICES.to_vec(),
+        Some(s) if SERVICES.contains(&s) => vec![s],
+        Some(s) => bail!("unknown service {s:?}: use daemon or proxy"),
+    };
+    let label = |s: &str| {
+        if names.len() > 1 {
+            format!("{s:<6} | ")
+        } else {
+            String::new()
+        }
+    };
+    // Lines start with an RFC 3339 time, so sorting merges the two files in time order.
+    let mut all: Vec<String> = Vec::new();
+    for s in &names {
+        for l in last_lines(&logs_dir(p).join(format!("{s}.log")), n) {
+            all.push(format!("{l}\u{0}{s}"));
+        }
+    }
+    all.sort();
+    for l in all.iter().skip(all.len().saturating_sub(n)) {
+        let (line, s) = l.split_once('\u{0}').unwrap_or((l, ""));
+        println!("{}{line}", label(s));
+    }
+    if !follow {
+        return Ok(());
+    }
+    let mut pos: Vec<u64> = names
+        .iter()
+        .map(|s| {
+            std::fs::metadata(logs_dir(p).join(format!("{s}.log")))
+                .map(|m| m.len())
+                .unwrap_or(0)
+        })
+        .collect();
+    loop {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        for (i, s) in names.iter().enumerate() {
+            let path = logs_dir(p).join(format!("{s}.log"));
+            let Ok(mut f) = std::fs::File::open(&path) else {
+                continue;
+            };
+            let len = f.metadata().map(|m| m.len()).unwrap_or(0);
+            if len < pos[i] {
+                pos[i] = 0;
+            }
+            if len > pos[i] {
+                f.seek(SeekFrom::Start(pos[i]))?;
+                let mut buf = String::new();
+                f.read_to_string(&mut buf)?;
+                pos[i] = len;
+                for line in buf.lines() {
+                    println!("{}{line}", label(s));
+                }
+            }
+        }
+    }
+}
+
+pub async fn status(p: &Project, json: bool) -> Result<()> {
+    let http = reqwest::Client::builder()
+        .timeout(Duration::from_millis(800))
+        .build()?;
+    // A daemon on our port may belong to another project: compare its store with ours.
+    let health: Option<serde_json::Value> = match http
+        .get(format!("{}/v1/health", p.daemon_url()))
+        .send()
+        .await
+    {
+        Ok(r) if r.status().is_success() => r.json().await.ok(),
+        _ => None,
+    };
+    let other = health
+        .as_ref()
+        .and_then(|h| h["store"].as_str().map(PathBuf::from))
+        .filter(|s| s.canonicalize().ok() != p.store.canonicalize().ok());
+    let daemon_ok = health.is_some() && other.is_none();
+    let proxy_ok = other.is_none()
+        && http
+            .get(format!("{}/health", p.proxy_url()))
+            .send()
+            .await
+            .is_ok_and(|r| r.status().is_success());
+    let tunnel: serde_json::Value = std::fs::read_to_string(p.store.join("tunnel.json"))
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or(serde_json::Value::Null);
+    let count = |f: &str| {
+        std::fs::read_to_string(p.store.join(f))
+            .map(|t| t.lines().count())
+            .unwrap_or(0)
+    };
+    let mut live = 0;
+    if daemon_ok && let Ok(key) = p.project_key() {
+        let r = http
+            .get(format!("{}/v1/sessions?live=1", p.daemon_url()))
+            .bearer_auth(key)
+            .send()
+            .await;
+        if let Ok(r) = r
+            && let Ok(v) = r.json::<serde_json::Value>().await
+        {
+            live = v.as_array().map(Vec::len).unwrap_or(0);
+        }
+    }
+    let v = serde_json::json!({
+        "project": p.root, "pid": running_pid(p),
+        "daemon": {"url": p.daemon_url(), "up": daemon_ok},
+        "proxy": {"url": p.proxy_url(), "up": proxy_ok},
+        "tunnel": tunnel,
+        "store": {"path": p.store, "nodes": count("nodes.jsonl"), "entries": count("entries.jsonl"), "notes": count("notes.jsonl")},
+        "sessions_running": live,
+        "defaults": {"backend": p.backend(None), "model": p.cfg.defaults.model, "harness": p.cfg.defaults.harness, "recipe": p.cfg.defaults.recipe, "judge": p.cfg.defaults.judge},
+    });
+    if json {
+        println!("{}", serde_json::to_string_pretty(&v)?);
+        return Ok(());
+    }
+    let up = |b: bool| if b { "up  " } else { "down" };
+    println!("project   {}", p.root.display());
+    match &other {
+        Some(o) => println!(
+            "daemon    port taken: {} belongs to another project ({})",
+            p.daemon_url(),
+            o.display()
+        ),
+        None => println!("daemon    {}  {}", up(daemon_ok), p.daemon_url()),
+    }
+    println!("proxy     {}  {}", up(proxy_ok), p.proxy_url());
+    if let (Some(d), Some(x)) = (tunnel["daemon"].as_str(), tunnel["proxy"].as_str()) {
+        println!("tunnel    daemon {d}  proxy {x}");
+    }
+    println!(
+        "store     {}  ({} nodes, {} entries, {} notes)",
+        p.store.display(),
+        count("nodes.jsonl"),
+        count("entries.jsonl"),
+        count("notes.jsonl")
+    );
+    println!("sessions  {live} running");
+    println!(
+        "defaults  backend {}  model {}  harness {}  recipe {}  judge {}",
+        p.backend(None),
+        p.cfg.defaults.model.as_deref().unwrap_or("-"),
+        p.cfg
+            .defaults
+            .harness
+            .as_deref()
+            .unwrap_or(crate::project::DEFAULT_HARNESS),
+        p.cfg.defaults.recipe.as_deref().unwrap_or("-"),
+        p.cfg.defaults.judge.as_deref().unwrap_or("-")
+    );
+    if !daemon_ok {
+        println!("\nstart it with `ooz up` (or `ooz up -d` in the background)");
+    }
+    Ok(())
+}

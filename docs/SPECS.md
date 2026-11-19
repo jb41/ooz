@@ -1,167 +1,152 @@
-# Spec files: recipe, harness, model routes, judge
+# ooz.toml, spec files, variables
 
-Four TOML files describe what `ooz create`, `run`, `fork` and `judge` do. The CLI reads them on your machine, turns
-them into JSON and sends them to `oozd`; from then on their content lives in the records (a node carries its recipe,
-harness and model route), so a node can be restored, forked or judged without the original files.
+One project = one directory with `ooz.toml`. Next to it:
+
+| path | who writes it | what it is |
+|---|---|---|
+| `ooz.toml` | you (`ooz init` writes a commented one) | defaults, limits, addresses, model providers, recipes, harnesses, judges |
+| `.env` | you | secrets: `OPENROUTER_API_KEY`, `E2B_API_KEY`, … Read by `ooz up`, never sent to a machine |
+| `.ooz/` | ooz | the store (records, blobs), keys, logs, plugin scripts, tunnel URLs. Do not edit |
+
+Every `ooz` command finds the project by walking up from the current directory (or `-C DIR`), like git and cargo.
 
 ## When what happens
 
-| moment | what `oozd` does in the machine | from which file |
+| moment | what the daemon does in the machine | comes from |
 |---|---|---|
-| `ooz create` (once) | start a machine from `image` / `template`, write `[recipe.files]`, run `setup` steps, run `harness.install`, upload `ooz-bridge`, freeze the disk | recipe, harness |
-| every session (`run`, `fork`) | restore the snapshot, write `/run/ooz/session.json`, write `[files]` of the harness **with placeholders filled**, start `harness.run` with `harness.env` | harness, model route |
-| `ooz judge` | restore the snapshot into a fresh machine, copy the judge files to `/judge/`, run `judge.run`, read the score | judge |
+| `ooz create` (once) | start a machine from `image`, create `workdir`, copy `files`, run `setup`, run `harness.install`, upload `ooz-bridge`, freeze the disk into a node | recipe, harness |
+| every session (`run`, `fork`) | restore the node's disk into a new machine, set the variables below, copy the harness `files` (with `${OOZ_…}` filled), run `harness.command` in `workdir` | harness, the node's model, `ooz run` flags |
+| `ooz judge` | restore the node's disk into a fresh machine, copy the judge files to `/judge/`, run `judge.command` in `workdir` | judge |
 
-Everything runs as root. Setup steps run from `/`; the harness and the judge run in `recipe.workdir`.
+Everything runs as root. Spec files are read by the CLI at `create` (and `fork --model/--harness`); their content
+goes into the node (files as blobs), so a node never changes when you edit a file later. To use an edited harness
+on an existing node: `ooz fork <node> --harness NAME`.
 
-## Who talks to whom, with what
+## ooz.toml
 
-Seven connections. Each one has an address and a credential; this table is where every URL, key and token in the
-system belongs.
-
-| # | from → to | address | credential | why |
-|---|---|---|---|---|
-| 1 | `ooz` (CLI, Mac) → `oozd` | `.ooz/oozd.addr` (written by `oozd`), or `OOZ_URL` / `--url` | project key, `.ooz/keys/project.key` | you drive the system |
-| 2 | `ooz-proxy` → `oozd` | `.ooz/oozd.addr`, or `OOZ_URL` | proxy key, `.ooz/keys/proxy.key` | ask what a session token may do; report each finished model call |
-| 3 | `ooz-proxy` → model provider | model route `url` (`models.toml`) | the variable named in the route's `key_env` (`OPENROUTER_API_KEY` in `.env`) | the only place the real key is used |
-| 4 | `oozd` → world plugin | stdin/stdout of a child process | – (the plugin gets `.env` as its environment) | start, freeze, restore machines |
-| 5 | world plugin → provider API | Docker socket; E2B's own API | Docker: none; E2B: `E2B_API_KEY` from `.env` | the provider does the machine work; only the plugin talks to it |
-| 6 | harness (in the machine) → `ooz-proxy` | `{proxy.url}` | `{session.token}` as the API key | model calls, recorded as entries |
-| 7 | `ooz-bridge` (in the machine) → `oozd` | `{oozd.url}`, given as `OOZ_URL` | `{session.token}`, given as `OOZ_TOKEN` | messages between agents |
-
-The machine knows only connections 6 and 7, and only one secret: the session token. The provider's API address and
-key (5) and the model provider's key (3) never reach it.
-
-`oozd` and `ooz-proxy` each have one listening port on the Mac, but a machine reaches them by different addresses
-depending on where it runs. That is what `{proxy.url}` and `{oozd.url}` resolve:
-
-| the machine runs in | `{proxy.url}` (ooz-proxy as seen from the machine) | `{oozd.url}` (oozd as seen from the machine) |
-|---|---|---|
-| local Docker | `http://host.docker.internal:7778/v1` (Docker's name for the Mac) | `http://host.docker.internal:7777` |
-| E2B, Daytona, any remote world | a public URL that forwards to the Mac: `OOZ_PROXY_PUBLIC_URL` in `.env`, else the tunnel URL in `.ooz/tunnel.json` (`https://<random>.trycloudflare.com/v1` from `scripts/tunnel.sh`) | `OOZ_PUBLIC_URL`, else the tunnel URL |
-
-So `{proxy.url}` is always our `ooz-proxy`, never the sandbox provider's API. Ports come from flags: `oozd --listen`,
-`oozd --proxy-port` (must match `ooz-proxy --listen`; `oozd` does not discover the proxy).
-
-## Placeholders
-
-`oozd` fills placeholders in exactly three places, at the start of each session (`launch` in
-`crates/oozd/src/ops.rs`): `harness.run`, the values of `harness.env`, and the contents of the harness `[files]`.
-Nothing else is filled: not `[recipe.files]`, not `setup`, not `harness.install` (they run at `create`, before any
-session exists).
-
-| placeholder | carries | example values | typical use |
-|---|---|---|---|
-| `{proxy.url}` | base URL of ooz-proxy's OpenAI-compatible API, as reached from inside the machine; ends in `/v1` | `http://host.docker.internal:7778/v1` (Docker), `https://wins-permanent-publishers-regional.trycloudflare.com/v1` (E2B via quick tunnel) | `base_url` / `api_base` in a harness config, `OPENAI_BASE_URL` |
-| `{session.token}` | this session's token, the API key for the proxy and the bridge; dead after the stop | `ooz_s_` + 48 hex characters | `api_key` in a config, `OPENAI_API_KEY` |
-| `{oozd.url}` | base URL of oozd as reached from inside the machine (no `/v1`) | `http://host.docker.internal:7777`, `https://aviation-nuts-retirement-unix.trycloudflare.com` | rarely: processes already get it as `OOZ_URL` |
-| `{session.id}` | ULID of the session's start record | `01M7PK1WC3NYVQ2G72598MFM8M` | file names or log tags per session (`-o /var/lib/ooz/traj-{session.id}.json`) |
-| `{node.id}` | ULID of the node the session started from | `01M7PK1WBCBD5JCSY0B6GWWDS6` | the same, per starting point |
-| `{model.name}` | the model route's `name`, what the proxy sends upstream | `deepseek/deepseek-v4.1-flash-1017`, `qwen/qwen3.8-27b` | configs that insist on a model name; cosmetic, the proxy sets the model anyway |
-
-In the csvsum example: `mini-ooz.yaml` uses `{proxy.url}` (`model_kwargs.api_base`) and `{model.name}`
-(`model_name`); `mini.toml` uses `{session.token}` (`OPENAI_API_KEY`).
-
-`mini-ooz.yaml` is a harness `[files]` entry, so it is filled; `mini` reads it because `harness.run` passes
-`-c /opt/ooz/mini-ooz.yaml`. Placeholders are plain text substitution: a harness file that contains the literal text
-`{session.id}` gets it replaced.
-
-Every harness process also gets these variables, whatever the harness file says:
-
-| variable | value | read by |
-|---|---|---|
-| `OOZ_URL` | `{oozd.url}` | `ooz-bridge` |
-| `OOZ_TOKEN` | `{session.token}` | `ooz-bridge` |
-| `OOZ_SESSION`, `OOZ_NODE` | session ID, start node | scripts, for logs |
-| `OOZ_TASK` | `ooz run --task "…"` | the `run` command, if it uses it (csvsum: `${OOZ_TASK:-$(cat /work/AGENT_PROMPT.md)}`) |
-| any `K` | `ooz run --env K=V` | anything |
-
-`/run/ooz/session.json` holds the same session data (oozd URL, token, session, node) for processes that did not
-inherit the environment; `ooz-bridge` falls back to it.
-
-On the Mac, `.env` is read by `oozd` (and passed to world plugins) and by `ooz-proxy`:
-
-| variable in `.env` | read by | for |
-|---|---|---|
-| `OPENROUTER_API_KEY` (any name used as `key_env`) | `ooz-proxy` | connection 3 |
-| `E2B_API_KEY` | world plugin `ooz-world-e2b` (via `oozd`) | connection 5 |
-| `OOZ_PUBLIC_URL`, `OOZ_PROXY_PUBLIC_URL` | `oozd` | `{oozd.url}`, `{proxy.url}` for remote worlds, when you have fixed public addresses instead of a quick tunnel |
-| `OOZ_WORLD_<BACKEND>` | `oozd` | run a world plugin with another command |
-
-## Files
-
-A `[files]` table maps a path **inside the machine** to content. In TOML you usually write
-`"/path/in/machine" = { path = "file-next-to-this-toml" }`; the CLI reads that file (relative to the TOML file) and
-uploads its content to the store as a blob, and the record keeps only `{"blob": "blob:sha256:…"}` (the same file is
-stored once, however many nodes use it). Optional `mode = "755"`. The machine gets a copy; whatever was at that path
-before is overwritten.
-
-- `[recipe.files]`: written once at `create`, before the setup steps; part of every snapshot after that. Use it for
-  the task, data, scripts that never change.
-- Spec files are read once, by the CLI, at `ooz create` (and `ooz fork --harness` / `--model`). The node points at
-  the blob of that moment's content, so editing `ping.py` later changes nothing for existing nodes: `ooz run` on them
-  uses the old blob. To use the edited file, make a new node: `ooz fork <node> --harness harness.toml`.
-- harness `[files]`: written at the start of every session, with placeholders filled. Use it for configs that need
-  the proxy URL or the token (`mini-ooz.yaml`).
-
-## Recipe (`recipe.toml`)
+Every key is optional; the values shown are the defaults.
 
 ```toml
-backend = "docker"                    # world plugin: docker, e2b (ooz create --backend overrides it)
+env_file = ".env"                     # secrets file, relative to ooz.toml
 
-[recipe]                              # passed to the plugin's create; oozd reads setup, files, workdir, env
-image = "python:3.12-slim-bookworm"   # docker image
-template = "base"                     # E2B template
-workdir = "/work/csvsum"              # where the harness and the judge run
-setup = ["apt-get install -y bats", "git clone https://github.com/jb41/csvsum /work/csvsum"]   # 30 min per step
-env = { DEBIAN_FRONTEND = "noninteractive" }   # environment of setup steps
+[defaults]                            # used when a command does not say
+backend = "docker"                    # where machines run: docker, e2b
+model = "…"                           # provider/name; no default: set it or pass --model
+harness = "mini-swe-agent"            # built in, or a [harnesses.NAME]
+recipe = "…"                          # a [recipes.NAME]; without it, create uses only the defaults below
+judge = "…"                           # a [judges.NAME]
 
-[recipe.files]
-"/work/AGENT_PROMPT.md" = { path = "AGENT_PROMPT.md" }
-```
+[limits]                              # per session; ooz run --budget / --timeout override
+budget = 0.50                         # USD of model calls
+timeout = "30m"                       # 90s, 30m, 1h
 
-## Harness (`harness.toml`)
+[daemon]
+listen = "127.0.0.1:7777"
+# public_url = "https://…"            # how remote machines reach the daemon; without it `ooz up` opens a tunnel
 
-```toml
-kind = "package"          # informational in milestone 1: package, script, daemon…
-where = "inside"          # the harness runs inside the machine
-api = "openai-chat"       # the format it speaks to the model
-source = "pypi:mini-swe-agent"
-version = "2.4.6"
-install = "pip install mini-swe-agent==2.4.6"   # run once, last step of create
-run = "mini -y --exit-immediately -c mini.yaml -c /opt/ooz/mini-ooz.yaml -t \"${OOZ_TASK:-$(cat /work/AGENT_PROMPT.md)}\""
-workdir = "/work"         # optional, else recipe.workdir
+[proxy]
+listen = "127.0.0.1:7778"
+# public_url = "https://…/v1"         # how remote machines reach the proxy; without it, a tunnel
+# daemon_url = "https://…"            # when the proxy runs on another host than the daemon
 
-[env]                     # values may use placeholders
-OPENAI_API_KEY = "{session.token}"
-
-[files]                   # written every session, placeholders filled
-"/opt/ooz/mini-ooz.yaml" = { path = "mini-ooz.yaml" }
-```
-
-The session ends when the `run` process exits (or at a limit). Its stdout and stderr go to blobs in the stop record.
-
-## Model routes (`models.toml`)
-
-```toml
-[ds]                                  # the alias used in --model ds
+[providers.NAME]                      # an OpenAI-compatible endpoint, then --model NAME/<model>
+url = "http://127.0.0.1:8080/v1"
+key_env = "LOCAL_LLM_KEY"             # variable in .env with its key ("" = no key)
 api = "openai-chat"
-url = "https://openrouter.ai/api/v1"  # where ooz-proxy sends calls
-name = "deepseek/deepseek-v4.1-flash-1017"   # ooz-proxy puts this into every request, whatever the harness sent
-key_env = "OPENROUTER_API_KEY"        # variable read by ooz-proxy (from its .env); never sent to a machine
-sampling = { temperature = 0.7 }      # optional defaults, used when the request does not set them
+
+[backends.NAME]                       # free table, passed to that backend's world plugin as it is
+# command = "uv run --script my-plugin.py"   # run another plugin for this backend
+# e2b: template = "…" (a ready template instead of building one from image), cpu = 2, memory_mb = 4096, timeout_s = 3600
+
+[recipes.NAME]                        # the machine, like a Dockerfile
+image = "python:3.12-slim-bookworm"   # container image; E2B builds a template from it on first use
+workdir = "/work"                     # created before anything else; the harness and the judge run here
+setup = []                            # commands run once while building, as root, from /
+env = {}                              # environment of the setup commands
+files = {}                            # "/path/in/machine" = "local file" (relative to ooz.toml), or { path = "…", mode = "755" }
+
+[harnesses.NAME]                      # the agent program
+install = ""                          # once, the last step of create
+command = "…"                         # required: what each session runs (sh -c)
+# workdir = "…"                       # default: the recipe's workdir
+env = {}                              # extra variables; OOZ_* are reserved; may override OPENAI_BASE_URL / OPENAI_API_KEY
+files = {}                            # copied at every session; ${OOZ_…} inside is filled
+source = ""                           # informational: where it comes from
+version = ""                          # informational
+api = "openai-chat"                   # the format it speaks to the proxy
+
+[judges.NAME]                         # scores a node, no AI
+files = []                            # local files, copied to /judge/<file name>
+command = "…"                         # required; the last stdout line with a JSON object holding "score" is the verdict
+timeout = "10m"
 ```
 
-The CLI looks for `models.toml` in the current directory, then `examples/models.toml`; `--models FILE` picks another.
+The same recipe, harness and judge tables can live in their own files: `--recipe path.toml`, `--harness path.toml`,
+`--with path.toml` (paths inside are relative to that file). A value that ends in `.toml` or contains `/` is a file;
+otherwise it is a name. `ooz create` with world flags (`--image`, `--setup`, `--file`, `--workdir`) and no
+`--recipe` uses only the flags, not `defaults.recipe`; with `--recipe` the flags change that recipe (image and
+workdir replace, setup and files add).
 
-## Judge (`judge.toml`)
+### Built in
 
-```toml
-name = "csvsum-hidden"             # the verdict note is written by judge:<name>
-files = ["hidden.bats", "score.sh"]   # relative to this file; copied to /judge/<name> in the fresh machine
-run = "sh /judge/score.sh"         # runs in recipe.workdir
-timeout_s = 300
-```
+| what | name | details |
+|---|---|---|
+| providers | `openrouter`, `openai`, `anthropic`, `together` | URL and key variable known (`OPENROUTER_API_KEY`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `TOGETHER_API_KEY`); `[providers.X]` overrides or adds |
+| harness | `mini-swe-agent` | mini-swe-agent 2.4.6, one-shot; task from `--task`, else `/work/TASK.md`; trajectory in `/var/lib/ooz/trajectory-$OOZ_SESSION_ID.json` |
+| backends | `docker`, `e2b` | world plugins embedded in `ooz`, run with `uv`; `[backends.X] command` adds or replaces one |
 
-The last line of stdout that parses as a JSON object with a `score` key is the result. The verdict records the judge
-name, the TOML path as `source` and a hash of the files and `run` as `version`.
+### Models
+
+`--model provider/name`: the first segment is the provider, the rest is the model's name at that provider.
+
+| model | `--model` |
+|---|---|
+| DeepSeek via OpenRouter | `openrouter/deepseek/deepseek-v4.1-flash-1017` |
+| Qwen on a local llama.cpp | `local/local-qwen` with `[providers.local]` |
+| GLM via Together | `together/<name in Together's catalog>` |
+| Sonnet from Anthropic | `anthropic/claude-sonnet-5-5` (through Anthropic's OpenAI-compatible endpoint until the proxy speaks Anthropic, see BACKLOG.md) |
+
+The node stores the resolved route (provider, URL, model name, name of the key variable), never the key.
+
+## Variables in the machine
+
+The daemon sets these for every harness process, at the start of each session.
+
+| variable | value | you influence it by |
+|---|---|---|
+| `OOZ_PROXY_URL` | the proxy as seen from the machine, ends in `/v1` | `[proxy]` listen / public_url, or the tunnel |
+| `OOZ_URL` | the daemon as seen from the machine | `[daemon]` listen / public_url, or the tunnel |
+| `OOZ_MODEL_NAME` | the node's model name | `--model` at create, `fork --model` |
+| `OOZ_TASK` | instructions for this session | `ooz run --task` / `--task-file` |
+| `OOZ_SESSION_TOKEN` | this session's token, dead after the stop | nothing: made by the daemon |
+| `OOZ_SESSION_ID` | ULID of the session | nothing |
+| `OOZ_NODE_ID` | the node the session started from | nothing |
+| `OPENAI_BASE_URL`, `OPENAI_API_KEY` | defaults: `OOZ_PROXY_URL` and `OOZ_SESSION_TOKEN` | harness `env` may override them |
+| anything else | from `harness.env` and `ooz run -e K=V` | |
+
+`OOZ_*` names are reserved: the harness env and `-e` cannot set them. In harness `files` and `env` values,
+`${OOZ_…}`, `${OPENAI_BASE_URL}` and `${OPENAI_API_KEY}` are filled; any other `${…}` stays as it is (so shell
+scripts keep `${HOME}`). In `command`, the shell expands `$OOZ_…` itself. `/run/ooz/session.json` holds
+`daemon_url`, `session_token`, `session_id`, `node_id` for processes that did not inherit the environment.
+
+How the values reach the machine depends on where it runs:
+
+| machine runs in | `OOZ_PROXY_URL` | `OOZ_URL` |
+|---|---|---|
+| local Docker | `http://host.docker.internal:7778/v1` (Docker's name for the host) | `http://host.docker.internal:7777` |
+| E2B, any remote world | `[proxy] public_url`, else the quick tunnel `https://<random>.trycloudflare.com/v1` | `[daemon] public_url`, else the tunnel |
+
+## Who talks to whom
+
+| # | from → to | address | credential |
+|---|---|---|---|
+| 1 | `ooz` CLI → daemon | `[daemon] listen` (or `OOZ_URL`) | project key `.ooz/keys/project.key` (or `OOZ_KEY`) |
+| 2 | proxy → daemon | `[daemon] listen`, or `[proxy] daemon_url` | proxy key `.ooz/keys/proxy.key` (or `OOZ_PROXY_KEY`) |
+| 3 | proxy → model provider | the route's URL | the variable named in the route's `key_env`, from `.env` |
+| 4 | daemon → world plugin | stdin/stdout of a child process | – (the plugin gets `.env` in its environment) |
+| 5 | world plugin → provider API | Docker socket; E2B's API | Docker: none; E2B: `E2B_API_KEY` |
+| 6 | harness in the machine → proxy | `OOZ_PROXY_URL` (= `OPENAI_BASE_URL`) | `OOZ_SESSION_TOKEN` (= `OPENAI_API_KEY`) |
+| 7 | `ooz-bridge` in the machine → daemon | `OOZ_URL` | `OOZ_SESSION_TOKEN` |
+
+The machine only knows 6 and 7, and only one secret: its session token. Before starting a session the daemon checks
+the proxy's `/health` and refuses with a clear error when the proxy is down.

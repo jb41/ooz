@@ -1,5 +1,5 @@
 [package]
-name = "oozd"
+name = "ooz-daemon"
 version.workspace = true
 edition.workspace = true
 
@@ -9,7 +9,6 @@ ooz-store = { path = "../ooz-store" }
 anyhow.workspace = true
 axum = "0.8"
 base64 = "0.22"
-clap = { version = "4", features = ["derive"] }
 futures-util = "0.3"
 hex.workspace = true
 rand = "0.9"
@@ -19,4 +18,4 @@ sha2.workspace = true
 tokio = { version = "1", features = ["full"] }
 tokio-stream = { version = "0.1", features = ["sync"] }
 tracing = "0.1"
-tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }

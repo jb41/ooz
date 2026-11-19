@@ -1,220 +1,315 @@
-//! ooz: command line client of oozd. JSON on stdout by default (for agents and scripts), `--pretty` for people.
+//! ooz: one binary for the CLI, the daemon and the model proxy (`ooz up`).
 
 mod pretty;
+mod project;
+mod up;
 mod viz;
 
 use anyhow::{Context, Result, anyhow, bail};
-use base64::Engine;
 use clap::{Parser, Subcommand};
 use futures_util::StreamExt;
+use project::{FileSpec, Project};
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::Duration;
 
+const ABOUT: &str = "ooz: freeze, fork and judge coding agents running in sandbox machines.
+
+A node is a frozen machine: its disk, the agent's harness and model, and its conversation.
+A session is one run of the harness from a node; when it ends, the machine is frozen into a new node.";
+
+const FLOW: &str = "Typical flow (inside a directory with ooz.toml):
+  ooz up -d                              start the daemon and the proxy in the background
+  ooz create --label a                   build a machine from the defaults in ooz.toml
+  ooz run a --task \"Fix the tests\" --label a   run the agent; the label follows it to the new node
+  ooz fork a -n 3 -d -q                  three sessions from that node, in the background; prints their IDs
+  ooz wait <session>...                  wait for them; prints the new nodes
+  ooz judge $(ooz ls -q --under a)       score the new nodes
+  ooz history a                          what the agent and the model said
+
+Run 'ooz <command> --help' for the options of one command.";
+
 #[derive(Parser)]
-#[command(name = "ooz", about = "freeze, fork, judge and remember agents")]
+#[command(name = "ooz", version, about = ABOUT, long_about = None, disable_help_subcommand = true, after_help = FLOW)]
 struct Cli {
-    /// Human-readable output instead of JSON.
-    #[arg(long, global = true)]
-    pretty: bool,
-    /// oozd address (default: $OOZ_URL, else the address oozd wrote into the project store).
-    #[arg(long, global = true)]
-    url: Option<String>,
+    /// Run as if started in DIR
+    #[arg(
+        short = 'C',
+        global = true,
+        value_name = "DIR",
+        help_heading = "Global options"
+    )]
+    dir: Option<PathBuf>,
+    /// Print JSON instead of text
+    #[arg(long, global = true, help_heading = "Global options")]
+    json: bool,
+    /// Print only IDs
+    #[arg(short, long, global = true, help_heading = "Global options")]
+    quiet: bool,
     #[command(subcommand)]
     cmd: Cmd,
 }
 
 #[derive(Subcommand)]
 enum Cmd {
-    /// Build a world from a recipe, install the harness, freeze it: a `create` node.
-    Create {
+    /// Create ooz.toml and .ooz/ in this directory
+    Init {
+        /// Default backend written into ooz.toml
+        #[arg(long, default_value = "docker")]
+        backend: String,
+        /// Overwrite an existing ooz.toml
         #[arg(long)]
-        recipe: PathBuf,
-        #[arg(long)]
-        harness: PathBuf,
-        /// Model alias from models.toml, or a TOML file with one route.
-        #[arg(long)]
-        model: String,
-        #[arg(long)]
-        models: Option<PathBuf>,
-        /// Override the recipe's backend (docker, e2b).
-        #[arg(long)]
-        backend: Option<String>,
-        #[arg(long)]
-        label: Option<String>,
-        #[arg(long)]
-        why: Option<String>,
+        force: bool,
     },
-    /// Start one session from a node and wait for its node.
+    /// Start the daemon and the model proxy
+    Up {
+        /// Only these services (daemon, proxy); none = both
+        services: Vec<String>,
+        /// Run in the background (logs in .ooz/logs/)
+        #[arg(short, long)]
+        detach: bool,
+        /// Open public addresses for remote machines (on when the default backend is not docker)
+        #[arg(long)]
+        tunnel: bool,
+    },
+    /// Stop what `ooz up` started
+    Down,
+    /// Show daemon and proxy logs
+    Logs {
+        /// daemon or proxy; none = both
+        service: Option<String>,
+        /// Keep printing new lines
+        #[arg(short, long)]
+        follow: bool,
+        /// Lines to show
+        #[arg(short = 'n', default_value_t = 50)]
+        lines: usize,
+    },
+    /// Show services, addresses and the store
+    Status,
+
+    /// Build a machine, install a harness, freeze it into a node
+    Create(CreateArgs),
+    /// Run the harness from a node; prints the new node when it ends
     Run {
+        /// Node ID or label
         node: String,
         #[command(flatten)]
         s: SessionArgs,
-        /// Move this agent label to the new node when the session ends.
+        /// Move this label to the new node when the session ends
         #[arg(long)]
         label: Option<String>,
     },
-    /// Start n sessions from a node, optionally with another model or harness (writes a `fork` node first).
+    /// Run several sessions from one node, optionally with another model or harness
     Fork {
+        /// Node ID or label
         node: String,
-        #[arg(short, default_value_t = 1)]
+        /// Number of sessions
+        #[arg(short = 'n', default_value_t = 1)]
         n: usize,
+        /// Run with another model (provider/name); writes a fork node first
         #[arg(long)]
         model: Option<String>,
+        /// Run with another harness (name or file); writes a fork node first
         #[arg(long)]
-        models: Option<PathBuf>,
-        #[arg(long)]
-        harness: Option<PathBuf>,
+        harness: Option<String>,
+        /// Why, stored on the fork node
         #[arg(long)]
         why: Option<String>,
         #[command(flatten)]
         s: SessionArgs,
     },
-    /// Run a judge (no AI) on each node in a fresh copy of its world; writes `verdict` notes.
+    /// Stop running sessions (they still freeze into nodes)
+    Stop {
+        #[arg(required = true)]
+        sessions: Vec<String>,
+    },
+    /// Wait for sessions to end and print their nodes
+    Wait {
+        #[arg(required = true)]
+        sessions: Vec<String>,
+    },
+    /// Score nodes with a test command run in fresh copies of their machines
     Judge {
+        #[arg(required = true)]
         nodes: Vec<String>,
-        #[arg(long = "with")]
-        with: PathBuf,
+        /// Judge: [judges.NAME] in ooz.toml or a TOML file [default: defaults.judge]
+        #[arg(long = "with", value_name = "NAME|FILE")]
+        with: Option<String>,
     },
-    /// Move a label to a node (`--rm` removes it).
+    /// Point a name at a node, or list names
     Label {
-        name: String,
+        name: Option<String>,
         node: Option<String>,
-        #[arg(long)]
-        rm: bool,
+        /// Delete the label
+        #[arg(short = 'd', long = "delete")]
+        delete: bool,
     },
-    Labels,
-    /// A record with what hangs on it (node: children, notes, labels, sessions). Takes IDs and labels.
-    Show {
-        id: String,
+    /// Pin a note to a node
+    Note {
+        node: String,
+        text: String,
+        /// lesson, status, …
+        #[arg(long, default_value = "lesson")]
+        kind: String,
     },
-    /// Records in order, filtered.
-    Log {
-        #[arg(long)]
-        kind: Option<String>,
-        #[arg(long)]
-        by: Option<String>,
-        #[arg(long)]
-        after: Option<String>,
-        #[arg(long)]
-        limit: Option<usize>,
-    },
-    Leaves {
+
+    /// List nodes (the tip of each lineage by default)
+    Ls {
+        /// All nodes, not only tips
+        #[arg(short, long)]
+        all: bool,
+        /// Only tips under this node
         #[arg(long)]
         under: Option<String>,
     },
-    Lineage {
-        node: String,
-    },
-    Children {
-        node: String,
-    },
-    /// A node's conversation (`--conv` picks one of several; `--openai` prints a plain messages list).
+    /// Show a node, session, entry or note and what is linked to it
+    Show { id: String },
+    /// Show the nodes from the first one to NODE
+    Lineage { node: String },
+    /// Show the conversation recorded for a node
     History {
         node: String,
+        /// Which conversation, when the node has several (0 = last active)
         #[arg(long, default_value_t = 0)]
         conv: usize,
+        /// Print a plain OpenAI messages list
         #[arg(long)]
         openai: bool,
     },
-    Sessions {
+    /// List sessions (running by default)
+    Ps {
+        /// All sessions
+        #[arg(short, long)]
+        all: bool,
+    },
+    /// List records in the order they were written
+    Log {
+        /// node, entry, session, note, label
         #[arg(long)]
-        live: bool,
-    },
-    /// Wait until sessions stop.
-    Wait {
-        sessions: Vec<String>,
-    },
-    Stop {
-        session: String,
-    },
-    /// Follow new records live.
-    Tail {
+        kind: Option<String>,
+        /// Author: user:NAME, session:ID, judge:NAME, daemon
+        #[arg(long)]
+        by: Option<String>,
+        /// Only records after this ID
         #[arg(long)]
         after: Option<String>,
+        /// Last N records
+        #[arg(short = 'n')]
+        limit: Option<usize>,
+        /// Keep printing new records
+        #[arg(short, long)]
+        follow: bool,
     },
-    /// Pin a note (kind + JSON data) to a node, or a loose note without --node.
-    Note {
-        #[arg(long)]
-        node: Option<String>,
-        #[arg(long)]
-        kind: String,
-        #[arg(long, default_value = "{}")]
-        data: String,
-    },
-    /// Post a message as the user (#channel, @agent, session:<id>).
-    Post {
-        to: String,
-        text: String,
-    },
-    /// Print a blob's bytes.
-    Blob {
-        sha: String,
-    },
-    /// Write the explorer page for the whole store and print its path.
+    /// Print a stored file
+    Cat { blob: String },
+    /// Write an HTML page that explores the store
     Viz {
         #[arg(short, long, default_value = "ooz-viz.html")]
-        out: PathBuf,
+        output: PathBuf,
+        /// Open it in the browser
         #[arg(long)]
         open: bool,
     },
+
+    /// Post a message to a #channel or an @agent
+    Post {
+        to: String,
+        text: String,
+        /// Reply to this message ID
+        #[arg(long)]
+        re: Option<String>,
+    },
+}
+
+#[derive(clap::Args)]
+struct CreateArgs {
+    /// Recipe: [recipes.NAME] in ooz.toml or a TOML file [default: defaults.recipe]
+    #[arg(long, value_name = "NAME|FILE", help_heading = "World")]
+    recipe: Option<String>,
+    /// Container image [default: python:3.12-slim-bookworm]
+    #[arg(long, help_heading = "World")]
+    image: Option<String>,
+    /// Run once while building, as root (repeatable)
+    #[arg(long, value_name = "CMD", help_heading = "World")]
+    setup: Vec<String>,
+    /// Copy a local file into the machine (repeatable)
+    #[arg(long, value_name = "LOCAL:PATH", help_heading = "World")]
+    file: Vec<String>,
+    /// Where the harness and the judge run [default: /work]
+    #[arg(long, help_heading = "World")]
+    workdir: Option<String>,
+    /// Where machines run: docker, e2b [default: defaults.backend]
+    #[arg(long, help_heading = "World")]
+    backend: Option<String>,
+    /// Harness: built-in (mini-swe-agent), [harnesses.NAME] or a TOML file [default: defaults.harness]
+    #[arg(long, value_name = "NAME|FILE", help_heading = "Harness")]
+    harness: Option<String>,
+    /// Install command, instead of --harness
+    #[arg(long, value_name = "CMD", help_heading = "Harness")]
+    install: Option<String>,
+    /// What each session runs, instead of --harness
+    #[arg(long, value_name = "CMD", help_heading = "Harness")]
+    command: Option<String>,
+    /// provider/name, e.g. openrouter/deepseek/deepseek-v4.1-flash-1017 [default: defaults.model]
+    #[arg(long, help_heading = "Model")]
+    model: Option<String>,
+    /// Name the new node
+    #[arg(long)]
+    label: Option<String>,
+    /// Why, stored on the node
+    #[arg(long)]
+    why: Option<String>,
 }
 
 #[derive(clap::Args, Clone)]
 struct SessionArgs {
-    /// Task text for the harness ($OOZ_TASK in the machine).
-    #[arg(long)]
+    /// Instructions for this session ($OOZ_TASK in the machine)
+    #[arg(long, conflicts_with = "task_file")]
     task: Option<String>,
-    /// Extra environment, K=V.
-    #[arg(long = "env")]
+    /// The same, from a file
+    #[arg(long, value_name = "FILE")]
+    task_file: Option<PathBuf>,
+    /// Extra environment for the harness (repeatable)
+    #[arg(short = 'e', long = "env", value_name = "K=V")]
     env: Vec<String>,
-    /// Model budget per session in USD.
+    /// Model budget in USD [default: limits.budget]
     #[arg(long)]
-    usd: Option<f64>,
-    /// Wall time limit per session in seconds.
+    budget: Option<f64>,
+    /// Wall time, e.g. 30m [default: limits.timeout]
     #[arg(long)]
-    wall: Option<u64>,
-    /// Return right after the sessions start.
-    #[arg(long)]
-    no_wait: bool,
+    timeout: Option<String>,
+    /// Print the session IDs and return at once
+    #[arg(short, long)]
+    detach: bool,
 }
 
-struct Client {
-    http: reqwest::Client,
-    url: String,
-    key: String,
+pub struct Client {
+    pub http: reqwest::Client,
+    pub url: String,
+    pub key: String,
 }
 
 impl Client {
-    fn new(url: Option<String>) -> Result<Client> {
-        let store = ooz_types::local::find_store();
-        let url = url
-            .or_else(|| std::env::var("OOZ_URL").ok())
-            .or_else(|| store.as_deref().and_then(ooz_types::local::read_addr))
-            .ok_or_else(|| {
-                anyhow!("no oozd address: start oozd in this project, or set OOZ_URL")
-            })?;
-        let key = std::env::var("OOZ_KEY")
-            .ok()
-            .or_else(|| store.as_deref().and_then(|s| ooz_types::local::read_key(s, "project")))
-            .ok_or_else(|| anyhow!("no project key: set OOZ_KEY or run inside the project (its .ooz/keys/project.key)"))?;
+    fn new(p: &Project) -> Result<Client> {
         let http = reqwest::Client::builder()
             .timeout(Duration::from_secs(3600))
             .build()?;
         Ok(Client {
             http,
-            url: url.trim_end_matches('/').to_string(),
-            key,
+            url: p.daemon_url(),
+            key: p.project_key()?,
         })
     }
 
-    async fn send(&self, req: reqwest::RequestBuilder) -> Result<Value> {
-        let resp = req
-            .bearer_auth(&self.key)
-            .send()
-            .await
-            .context("oozd unreachable")?;
+    pub async fn send(&self, req: reqwest::RequestBuilder) -> Result<Value> {
+        let resp = req.bearer_auth(&self.key).send().await.map_err(|_| {
+            anyhow!(
+                "the daemon is not running at {}; start it with `ooz up`",
+                self.url
+            )
+        })?;
         let status = resp.status();
         let text = resp.text().await?;
         let v: Value = serde_json::from_str(&text).unwrap_or(Value::String(text));
@@ -224,16 +319,11 @@ impl Client {
                 .and_then(Value::as_str)
                 .map(String::from)
                 .unwrap_or_else(|| v.to_string());
-            let code = v
-                .pointer("/error/code")
-                .and_then(Value::as_str)
-                .unwrap_or("error");
-            bail!("{code}: {msg}");
+            bail!("{msg}");
         }
         Ok(v)
     }
-
-    async fn get(&self, path: &str) -> Result<Value> {
+    pub async fn get(&self, path: &str) -> Result<Value> {
         self.send(self.http.get(format!("{}{path}", self.url)))
             .await
     }
@@ -245,8 +335,7 @@ impl Client {
         self.send(self.http.put(format!("{}{path}", self.url)).json(&body))
             .await
     }
-
-    /// A node ID from an ID or a label name.
+    /// A node ID from an ID or a label.
     async fn resolve(&self, id: &str) -> Result<String> {
         let v = self.get(&format!("/v1/show/{}", enc(id))).await?;
         v.pointer("/record/rec/id")
@@ -254,175 +343,84 @@ impl Client {
             .map(String::from)
             .ok_or_else(|| anyhow!("{id}: no such record"))
     }
+    /// Store bytes as a blob, return the `blob:sha256:…` reference.
+    async fn blob(&self, bytes: Vec<u8>) -> Result<String> {
+        let r = self
+            .send(self.http.put(format!("{}/v1/blobs", self.url)).body(bytes))
+            .await?;
+        Ok(format!(
+            "blob:sha256:{}",
+            r["sha256"]
+                .as_str()
+                .ok_or_else(|| anyhow!("blob upload gave no sha256"))?
+        ))
+    }
+    async fn files(&self, files: Vec<FileSpec>) -> Result<Value> {
+        let mut out = Map::new();
+        for f in files {
+            let mut v = Map::new();
+            v.insert("blob".into(), json!(self.blob(f.bytes).await?));
+            if let Some(m) = f.mode {
+                v.insert("mode".into(), json!(m));
+            }
+            out.insert(f.path, Value::Object(v));
+        }
+        Ok(Value::Object(out))
+    }
+    async fn harness(&self, h: project::HarnessSpec) -> Result<Value> {
+        let files = self.files(h.files).await?;
+        let mut v = json!({
+            "name": h.name, "source": h.source, "version": h.version, "api": h.api,
+            "install": h.install, "command": h.command, "env": h.env, "files": files,
+        });
+        if let Some(w) = h.workdir {
+            v["workdir"] = json!(w);
+        }
+        Ok(v)
+    }
 }
 
-fn enc(s: &str) -> String {
-    s.chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || "-_.~".contains(c) {
-                c.to_string()
+pub fn enc(s: &str) -> String {
+    s.bytes()
+        .map(|b| {
+            if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) {
+                (b as char).to_string()
             } else {
-                format!("%{:02X}", c as u32)
+                format!("%{b:02X}")
             }
         })
         .collect()
 }
 
-// ---------- spec files ----------
-
-/// Upload the contents of every `files` entry (`{text}` or `{b64}`) as a blob and keep only the reference, so a node
-/// record carries `{"blob": "blob:sha256:…"}` and the same file is stored once however many nodes use it.
-async fn blobify(c: &Client, v: &mut Value) -> Result<()> {
-    fn collect(v: &Value, path: String, out: &mut Vec<String>) {
-        if let Value::Object(o) = v {
-            for (k, child) in o {
-                let esc = k.replace('~', "~0").replace('/', "~1");
-                if k == "files"
-                    && let Value::Object(files) = child
-                {
-                    for (fk, f) in files {
-                        if f.get("text").is_some() || f.get("b64").is_some() {
-                            out.push(format!(
-                                "{path}/{esc}/{}",
-                                fk.replace('~', "~0").replace('/', "~1")
-                            ));
-                        }
-                    }
-                } else {
-                    collect(child, format!("{path}/{esc}"), out);
-                }
-            }
-        }
-    }
-    let mut ptrs = Vec::new();
-    collect(v, String::new(), &mut ptrs);
-    for ptr in ptrs {
-        let Some(f) = v.pointer_mut(&ptr) else {
-            continue;
-        };
-        let bytes = match (
-            f.get("text").and_then(Value::as_str),
-            f.get("b64").and_then(Value::as_str),
-        ) {
-            (Some(t), _) => t.as_bytes().to_vec(),
-            (None, Some(b)) => base64::engine::general_purpose::STANDARD.decode(b)?,
-            _ => continue,
-        };
-        let r = c
-            .send(c.http.put(format!("{}/v1/blobs", c.url)).body(bytes))
-            .await?;
-        let sha = r["sha256"]
-            .as_str()
-            .ok_or_else(|| anyhow!("blob upload gave no sha256"))?;
-        let mut out = Map::new();
-        out.insert("blob".into(), Value::String(format!("blob:sha256:{sha}")));
-        if let Some(m) = f.get("mode") {
-            out.insert("mode".into(), m.clone());
-        }
-        *f = Value::Object(out);
-    }
-    Ok(())
-}
-
-fn toml_file(path: &Path) -> Result<Value> {
-    let text = std::fs::read_to_string(path).with_context(|| format!("read {}", path.display()))?;
-    let v: toml::Value =
-        toml::from_str(&text).with_context(|| format!("parse {}", path.display()))?;
-    let mut v = serde_json::to_value(v)?;
-    let base = path.parent().unwrap_or(Path::new("."));
-    load_files(&mut v, base)?;
-    Ok(v)
-}
-
-/// Inside any `files` table, `{path = "x"}` becomes the file's content (`text`, or `b64` for binary).
-fn load_files(v: &mut Value, base: &Path) -> Result<()> {
-    if let Value::Object(o) = v {
-        for (k, child) in o.iter_mut() {
-            if k == "files"
-                && let Value::Object(files) = child
-            {
-                for f in files.values_mut() {
-                    if let Some(p) = f.get("path").and_then(Value::as_str) {
-                        let bytes =
-                            std::fs::read(base.join(p)).with_context(|| format!("read {p}"))?;
-                        let mode = f.get("mode").cloned();
-                        let mut out = Map::new();
-                        match String::from_utf8(bytes) {
-                            Ok(t) => out.insert("text".into(), Value::String(t)),
-                            Err(e) => out.insert(
-                                "b64".into(),
-                                Value::String(
-                                    base64::engine::general_purpose::STANDARD
-                                        .encode(e.into_bytes()),
-                                ),
-                            ),
-                        };
-                        if let Some(m) = mode {
-                            out.insert("mode".into(), m);
-                        }
-                        *f = Value::Object(out);
-                    }
-                }
-            } else {
-                load_files(child, base)?;
-            }
-        }
-    }
-    Ok(())
-}
-
-fn model_route(name: &str, models: Option<&Path>) -> Result<Value> {
-    if name.ends_with(".toml") {
-        return toml_file(Path::new(name));
-    }
-    let candidates: Vec<PathBuf> = match models {
-        Some(p) => vec![p.to_path_buf()],
-        None => vec![
-            PathBuf::from("models.toml"),
-            PathBuf::from("examples/models.toml"),
-        ],
-    };
-    for c in candidates {
-        if c.exists() {
-            let all = toml_file(&c)?;
-            return all
-                .get(name)
-                .cloned()
-                .ok_or_else(|| anyhow!("model {name} not in {}", c.display()));
-        }
-    }
-    bail!("no models.toml found (use --models)")
-}
-
-fn session_body(s: &SessionArgs) -> Result<Map<String, Value>> {
+fn session_body(p: &Project, s: &SessionArgs) -> Result<Map<String, Value>> {
     let mut env = Map::new();
     for kv in &s.env {
         let (k, v) = kv
             .split_once('=')
-            .ok_or_else(|| anyhow!("--env wants K=V"))?;
-        env.insert(k.into(), Value::String(v.into()));
+            .ok_or_else(|| anyhow!("-e wants K=V, got {kv:?}"))?;
+        if k.starts_with("OOZ_") {
+            bail!("{k}: OOZ_* variables are set by the daemon (use --task for OOZ_TASK)");
+        }
+        env.insert(k.into(), json!(v));
     }
-    if let Some(t) = &s.task {
-        env.insert("OOZ_TASK".into(), Value::String(t.clone()));
-    }
+    let task = match (&s.task, &s.task_file) {
+        (Some(t), _) => Some(t.clone()),
+        (None, Some(f)) => Some(
+            std::fs::read_to_string(f).with_context(|| format!("cannot read {}", f.display()))?,
+        ),
+        _ => None,
+    };
     let mut b = Map::new();
     b.insert("env".into(), Value::Object(env));
-    if s.usd.is_some() || s.wall.is_some() {
-        let mut l = Map::new();
-        if let Some(u) = s.usd {
-            l.insert("usd".into(), json!(u));
-        }
-        if let Some(w) = s.wall {
-            l.insert("wall_s".into(), json!(w));
-        }
-        b.insert("limits".into(), Value::Object(l));
-    }
+    b.insert("task".into(), json!(task));
+    b.insert("limits".into(), p.limits(s.budget, s.timeout.as_deref())?);
     Ok(b)
 }
 
-async fn wait_sessions(c: &Client, ids: &[String]) -> Result<Value> {
+/// Poll sessions until each has a stop record; progress on stderr.
+async fn wait_sessions(c: &Client, ids: &[String], quiet: bool) -> Result<Vec<Value>> {
     let mut done: Vec<Option<Value>> = vec![None; ids.len()];
-    let mut last_line = String::new();
+    let mut last = String::new();
     loop {
         let mut status = Vec::new();
         for (i, id) in ids.iter().enumerate() {
@@ -433,52 +431,75 @@ async fn wait_sessions(c: &Client, ids: &[String]) -> Result<Value> {
             if s.get("stop").is_some_and(|v| !v.is_null()) {
                 done[i] = Some(s);
             } else {
-                let calls = s.get("calls").and_then(Value::as_u64).unwrap_or(0);
-                let usd = s.get("spent_usd").and_then(Value::as_f64).unwrap_or(0.0);
                 status.push(format!(
-                    "{}…{} {} calls {calls} ${usd:.4}",
-                    &id[..4],
-                    &id[id.len() - 4..],
-                    s["status"].as_str().unwrap_or("?")
+                    "session {} {} · {} calls · ${:.4}",
+                    &id[id.len().saturating_sub(6)..],
+                    s["status"].as_str().unwrap_or("?"),
+                    s["calls"].as_u64().unwrap_or(0),
+                    s["spent_usd"].as_f64().unwrap_or(0.0)
                 ));
             }
         }
         if done.iter().all(Option::is_some) {
             break;
         }
-        let line = status.join(" | ");
-        if line != last_line {
+        let line = status.join("   ");
+        if line != last && !quiet {
             eprintln!("{line}");
-            last_line = line;
+            last = line;
         }
         tokio::time::sleep(Duration::from_secs(2)).await;
     }
-    Ok(Value::Array(
-        done.into_iter()
-            .flatten()
-            .map(|s| {
-                let stop = &s["stop"];
-                json!({
-                    "session": stop["session"], "reason": stop["reason"], "node": stop["node"],
-                    "exit_code": stop["data"]["exit_code"], "calls": stop["data"]["calls"], "usd": stop["data"]["usd"],
-                    "entries": s["entries"], "error": stop["data"].get("error"),
-                })
+    Ok(done
+        .into_iter()
+        .flatten()
+        .map(|s| {
+            let stop = &s["stop"];
+            json!({
+                "session": stop["session"], "node": stop["node"], "reason": stop["reason"],
+                "exit_code": stop["data"]["exit_code"], "calls": stop["data"]["calls"], "usd": stop["data"]["usd"]["model"],
+                "seconds": stop["data"]["wall_s"], "entries": s["entries"], "error": stop["data"].get("error"),
             })
-            .collect(),
-    ))
+        })
+        .collect())
 }
 
-fn print(v: &Value, pretty: bool, kind: &str) {
-    if pretty {
-        pretty::print(kind, v);
-    } else {
-        println!("{}", serde_json::to_string_pretty(v).unwrap_or_default());
+struct Out {
+    json: bool,
+    quiet: bool,
+}
+
+impl Out {
+    /// JSON with --json, IDs with -q, else the text form.
+    fn show(&self, v: &Value, ids: impl Fn(&Value) -> Vec<String>, text: impl Fn(&Value)) {
+        if self.json {
+            println!("{}", serde_json::to_string_pretty(v).unwrap_or_default());
+        } else if self.quiet {
+            for id in ids(v) {
+                println!("{id}");
+            }
+        } else {
+            text(v);
+        }
+    }
+}
+
+fn ids_of(v: &Value, key: &str) -> Vec<String> {
+    let get = |x: &Value| {
+        if key.is_empty() {
+            x.as_str().map(String::from)
+        } else {
+            x.pointer(key).and_then(Value::as_str).map(String::from)
+        }
+    };
+    match v {
+        Value::Array(a) => a.iter().filter_map(get).collect(),
+        x => get(x).into_iter().collect(),
     }
 }
 
 #[tokio::main]
 async fn main() {
-    // Behave like other Unix tools when piped into head: exit quietly instead of panicking.
     unsafe {
         libc::signal(libc::SIGPIPE, libc::SIG_DFL);
     }
@@ -490,288 +511,370 @@ async fn main() {
 
 async fn run() -> Result<()> {
     let cli = Cli::parse();
-    let p = cli.pretty;
-    let c = Client::new(cli.url.clone())?;
+    let dir = match &cli.dir {
+        Some(d) => d.clone(),
+        None => std::env::current_dir()?,
+    };
+    let out = Out {
+        json: cli.json,
+        quiet: cli.quiet,
+    };
+    if let Cmd::Init { backend, force } = &cli.cmd {
+        return init(&dir, backend, *force);
+    }
+    let p = Project::find(&dir)?;
     match cli.cmd {
-        Cmd::Create {
-            recipe,
-            harness,
-            model,
-            models,
-            backend,
-            label,
-            why,
-        } => {
-            let mut world = toml_file(&recipe)?;
-            if let Some(b) = backend {
-                world["backend"] = json!(b);
+        Cmd::Up {
+            services,
+            detach,
+            tunnel,
+        } => up::up(&p, &services, detach, tunnel).await,
+        Cmd::Down => up::down(&p).await,
+        Cmd::Logs {
+            service,
+            follow,
+            lines,
+        } => up::logs(&p, service.as_deref(), follow, lines).await,
+        Cmd::Status => up::status(&p, cli.json).await,
+        cmd => {
+            let c = Client::new(&p)?;
+            command(&p, &c, &out, cmd).await
+        }
+    }
+}
+
+fn init(dir: &std::path::Path, backend: &str, force: bool) -> Result<()> {
+    let path = dir.join(project::FILE);
+    if path.exists() && !force {
+        bail!("{} exists (use --force to overwrite)", path.display());
+    }
+    let text = project::INIT_TOML.replacen(
+        "backend = \"docker\"",
+        &format!("backend = \"{backend}\""),
+        1,
+    );
+    std::fs::write(&path, text)?;
+    std::fs::create_dir_all(dir.join(".ooz"))?;
+    let gi = dir.join(".gitignore");
+    if dir.join(".git").exists() || gi.exists() {
+        let cur = std::fs::read_to_string(&gi).unwrap_or_default();
+        let add: String = [".ooz/", ".env"]
+            .iter()
+            .filter(|l| !cur.lines().any(|x| x.trim() == **l))
+            .map(|l| format!("{l}\n"))
+            .collect();
+        if !add.is_empty() {
+            let sep = if cur.is_empty() || cur.ends_with('\n') {
+                ""
+            } else {
+                "\n"
+            };
+            std::fs::write(&gi, format!("{cur}{sep}{add}"))?;
+        }
+    }
+    println!("wrote {} and .ooz/", path.display());
+    println!("next: put OPENROUTER_API_KEY=… in .env, then `ooz up`");
+    Ok(())
+}
+
+async fn command(p: &Project, c: &Client, out: &Out, cmd: Cmd) -> Result<()> {
+    match cmd {
+        Cmd::Create(a) => {
+            let w = p.world(
+                a.backend.as_deref(),
+                a.recipe.as_deref(),
+                a.image.as_deref(),
+                &a.setup,
+                &a.file,
+                a.workdir.as_deref(),
+            )?;
+            let h = p.harness(
+                a.harness.as_deref(),
+                a.install.as_deref(),
+                a.command.as_deref(),
+                true,
+            )?;
+            let model = p.model_route(a.model.as_deref())?;
+            if !out.quiet && !out.json {
+                eprintln!(
+                    "creating: {} machine from {} (image {}), harness {}, model {}/{} …",
+                    w.backend,
+                    w.from,
+                    w.image,
+                    h.name,
+                    model["provider"].as_str().unwrap_or(""),
+                    model["name"].as_str().unwrap_or("")
+                );
             }
-            if world.get("backend").is_none() {
-                bail!("recipe needs backend (or --backend)");
-            }
-            let mut harness = toml_file(&harness)?;
-            blobify(&c, &mut world).await?;
-            blobify(&c, &mut harness).await?;
-            let body = json!({
-                "world": world,
-                "harness": harness,
-                "model": model_route(&model, models.as_deref())?,
-                "label": label,
-                "why": why,
-            });
-            eprintln!("creating (setup runs in the machine, can take a minute)…");
-            print(&c.post("/v1/nodes", body).await?, p, "node");
+            let files = c.files(w.files).await?;
+            let world = json!({"backend": w.backend, "recipe": {
+                "image": w.image, "workdir": w.workdir, "setup": w.setup, "env": w.env, "files": files, "config": w.config,
+            }});
+            let body = json!({"world": world, "harness": c.harness(h).await?, "model": model, "label": a.label, "why": a.why});
+            let node = c.post("/v1/nodes", body).await?;
+            out.show(&node, |v| ids_of(v, "/id"), pretty::node_print);
         }
         Cmd::Run { node, s, label } => {
             let id = c.resolve(&node).await?;
-            let mut b = session_body(&s)?;
+            let mut b = session_body(p, &s)?;
             b.insert("n".into(), json!(1));
-            if let Some(l) = label {
-                b.insert("advance".into(), json!(l));
-            }
-            let r = c
+            b.insert("advance".into(), json!(label));
+            let started = c
                 .post(&format!("/v1/nodes/{id}/fork"), Value::Object(b))
                 .await?;
-            finish_sessions(&c, r, s.no_wait, p).await?;
+            finish(c, out, started, s.detach).await?;
         }
         Cmd::Fork {
             node,
             n,
             model,
-            models,
             harness,
             why,
             s,
         } => {
             let id = c.resolve(&node).await?;
-            let mut b = session_body(&s)?;
+            let mut b = session_body(p, &s)?;
             b.insert("n".into(), json!(n));
             b.insert("why".into(), json!(why));
             let mut o = Map::new();
             if let Some(m) = model {
-                o.insert("model".into(), model_route(&m, models.as_deref())?);
+                o.insert("model".into(), p.model_route(Some(&m))?);
             }
             if let Some(h) = harness {
-                let mut h = toml_file(&h)?;
-                blobify(&c, &mut h).await?;
-                o.insert("harness".into(), h);
+                o.insert(
+                    "harness".into(),
+                    c.harness(p.harness(Some(&h), None, None, false)?).await?,
+                );
             }
             if !o.is_empty() {
                 b.insert("overrides".into(), Value::Object(o));
             }
-            let r = c
+            let started = c
                 .post(&format!("/v1/nodes/{id}/fork"), Value::Object(b))
                 .await?;
-            finish_sessions(&c, r, s.no_wait, p).await?;
+            finish(c, out, started, s.detach).await?;
+        }
+        Cmd::Stop { sessions } => {
+            let mut res = Vec::new();
+            for s in sessions {
+                res.push(c.post(&format!("/v1/sessions/{s}/stop"), json!({})).await?);
+            }
+            let v = Value::Array(res);
+            out.show(
+                &v,
+                |v| ids_of(v, "/session"),
+                |v| {
+                    for s in v.as_array().into_iter().flatten() {
+                        println!(
+                            "stopping session {} (it freezes into a node)",
+                            s["session"].as_str().unwrap_or("")
+                        );
+                    }
+                },
+            );
+        }
+        Cmd::Wait { sessions } => {
+            let v = Value::Array(wait_sessions(c, &sessions, out.quiet).await?);
+            out.show(&v, |v| ids_of(v, "/node"), pretty::results);
         }
         Cmd::Judge { nodes, with } => {
-            let spec = toml_file(&with)?;
-            let mut files = Map::new();
+            let j = p.judge(with.as_deref())?;
             let mut hasher = Sha256::new();
-            let base = with.parent().unwrap_or(Path::new("."));
-            for f in spec
-                .get("files")
-                .and_then(Value::as_array)
-                .cloned()
-                .unwrap_or_default()
-            {
-                let name = f
-                    .as_str()
-                    .ok_or_else(|| anyhow!("judge files must be names"))?;
-                let bytes =
-                    std::fs::read(base.join(name)).with_context(|| format!("read {name}"))?;
+            let mut files = Map::new();
+            for (name, bytes) in &j.files {
                 hasher.update(name.as_bytes());
-                hasher.update(&bytes);
-                let fname = Path::new(name)
-                    .file_name()
-                    .and_then(|s| s.to_str())
-                    .unwrap_or(name);
-                files.insert(
-                    fname.into(),
-                    json!({"b64": base64::engine::general_purpose::STANDARD.encode(&bytes)}),
-                );
+                hasher.update(bytes);
+                files.insert(name.clone(), json!({"blob": c.blob(bytes.clone()).await?}));
             }
-            hasher.update(
-                spec.get("run")
-                    .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .as_bytes(),
-            );
-            let mut judge = json!({
-                "name": spec.get("name").and_then(Value::as_str).unwrap_or("judge"),
-                "source": with.display().to_string(),
-                "version": hex::encode(&hasher.finalize()[..6]),
-                "run": spec.get("run").ok_or_else(|| anyhow!("judge needs run"))?,
-                "files": files,
-                "timeout_s": spec.get("timeout_s").cloned().unwrap_or(json!(600)),
+            hasher.update(j.command.as_bytes());
+            let judge = json!({
+                "name": j.name, "source": j.source, "version": hex::encode(&hasher.finalize()[..6]),
+                "command": j.command, "files": files, "timeout_s": j.timeout_s,
             });
-            blobify(&c, &mut judge).await?;
             let mut handles = Vec::new();
             for n in nodes {
                 let id = c.resolve(&n).await?;
-                let body = json!({"judge": judge});
-                let http = c.http.clone();
-                let url = format!("{}/v1/nodes/{id}/judge", c.url);
-                let key = c.key.clone();
+                let (http, key, url, body) = (
+                    c.http.clone(),
+                    c.key.clone(),
+                    format!("{}/v1/nodes/{id}/judge", c.url),
+                    json!({"judge": judge}),
+                );
                 handles.push(tokio::spawn(async move {
                     let cl = Client {
                         http,
                         url: String::new(),
                         key,
                     };
-                    cl.send(cl.http.post(url).json(&body)).await
+                    cl.send(cl.http.post(url).json(&body))
+                        .await
+                        .map_err(|e| (id, e.to_string()))
                 }));
             }
-            let mut out = Vec::new();
+            let mut res = Vec::new();
             for h in handles {
-                out.push(match h.await? {
+                res.push(match h.await? {
                     Ok(v) => v,
-                    Err(e) => json!({"error": e.to_string()}),
+                    Err((node, e)) => json!({"node": node, "error": e}),
                 });
             }
-            print(&Value::Array(out), p, "notes");
+            let v = Value::Array(res);
+            out.show(&v, |v| ids_of(v, "/id"), pretty::verdicts);
         }
-        Cmd::Label { name, node, rm } => {
-            let node = match (rm, node) {
-                (true, _) => Value::Null,
-                (false, Some(n)) => json!(c.resolve(&n).await?),
-                (false, None) => bail!("label needs a node (or --rm)"),
-            };
-            print(
-                &c.put(&format!("/v1/labels/{}", enc(&name)), json!({"node": node}))
-                    .await?,
-                p,
-                "label",
+        Cmd::Label { name, node, delete } => match (name, node, delete) {
+            (None, _, _) => {
+                let v = c.get("/v1/labels").await?;
+                out.show(
+                    &v,
+                    |v| {
+                        v.as_object()
+                            .map(|o| o.keys().cloned().collect())
+                            .unwrap_or_default()
+                    },
+                    pretty::labels,
+                );
+            }
+            (Some(name), _, true) => {
+                let v = c
+                    .put(&format!("/v1/labels/{}", enc(&name)), json!({"node": null}))
+                    .await?;
+                out.show(
+                    &v,
+                    |v| ids_of(v, "/id"),
+                    |_| println!("deleted label {name}"),
+                );
+            }
+            (Some(name), Some(node), false) => {
+                let id = c.resolve(&node).await?;
+                let v = c
+                    .put(&format!("/v1/labels/{}", enc(&name)), json!({"node": id}))
+                    .await?;
+                out.show(&v, |v| ids_of(v, "/id"), |_| println!("{name} → {id}"));
+            }
+            (Some(name), None, false) => {
+                let v = c.get(&format!("/v1/show/{}", enc(&name))).await?;
+                out.show(
+                    &v,
+                    |v| ids_of(v, "/record/rec/id"),
+                    |v| {
+                        println!(
+                            "{name} → {}",
+                            v.pointer("/record/rec/id")
+                                .and_then(Value::as_str)
+                                .unwrap_or("")
+                        )
+                    },
+                );
+            }
+        },
+        Cmd::Note { node, text, kind } => {
+            let id = c.resolve(&node).await?;
+            let v = c
+                .post(
+                    "/v1/notes",
+                    json!({"node": id, "kind": kind, "data": {"text": text}}),
+                )
+                .await?;
+            out.show(
+                &v,
+                |v| ids_of(v, "/id"),
+                |v| println!("{kind} note {} on {id}", v["id"].as_str().unwrap_or("")),
             );
         }
-        Cmd::Labels => print(&c.get("/v1/labels").await?, p, "labels"),
-        Cmd::Show { id } => print(&c.get(&format!("/v1/show/{}", enc(&id))).await?, p, "show"),
+        Cmd::Ls { all, under } => {
+            let v = if all {
+                let recs = c.get("/v1/records?kind=node").await?;
+                Value::Array(
+                    recs.as_array()
+                        .into_iter()
+                        .flatten()
+                        .map(|r| r["rec"].clone())
+                        .collect(),
+                )
+            } else {
+                let q = match under {
+                    Some(u) => format!("?under={}", c.resolve(&u).await?),
+                    None => String::new(),
+                };
+                c.get(&format!("/v1/leaves{q}")).await?
+            };
+            out.show(&v, |v| ids_of(v, "/id"), pretty::nodes);
+        }
+        Cmd::Show { id } => {
+            let v = c.get(&format!("/v1/show/{}", enc(&id))).await?;
+            out.show(&v, |v| ids_of(v, "/record/rec/id"), pretty::show);
+        }
+        Cmd::Lineage { node } => {
+            let id = c.resolve(&node).await?;
+            let v = c.get(&format!("/v1/nodes/{id}/lineage")).await?;
+            out.show(&v, |v| ids_of(v, "/id"), pretty::nodes);
+        }
+        Cmd::History { node, conv, openai } => {
+            let id = c.resolve(&node).await?;
+            if openai {
+                let v = c
+                    .get(&format!("/v1/nodes/{id}/history?conv={conv}&format=openai"))
+                    .await?;
+                println!("{}", serde_json::to_string_pretty(&v)?);
+            } else {
+                let v = c
+                    .get(&format!("/v1/nodes/{id}/history?conv={conv}"))
+                    .await?;
+                out.show(&v, |v| ids_of(v, "/id"), pretty::history);
+            }
+        }
+        Cmd::Ps { all } => {
+            let v = c
+                .get(if all {
+                    "/v1/sessions"
+                } else {
+                    "/v1/sessions?live=1"
+                })
+                .await?;
+            out.show(&v, |v| ids_of(v, "/start/id"), pretty::sessions);
+        }
         Cmd::Log {
             kind,
             by,
             after,
             limit,
+            follow,
         } => {
             let mut q = Vec::new();
-            if let Some(k) = kind {
-                q.push(format!("kind={}", enc(&k)));
+            if let Some(k) = &kind {
+                q.push(format!("kind={}", enc(k)));
             }
-            if let Some(b) = by {
-                q.push(format!("by={}", enc(&b)));
+            if let Some(b) = &by {
+                q.push(format!("by={}", enc(b)));
             }
-            if let Some(a) = after {
-                q.push(format!("after={}", enc(&a)));
+            if let Some(a) = &after {
+                q.push(format!("after={}", enc(a)));
             }
-            if let Some(l) = limit {
-                q.push(format!("limit={l}"));
+            let v = c.get(&format!("/v1/records?{}", q.join("&"))).await?;
+            let mut recs = v.as_array().cloned().unwrap_or_default();
+            if let Some(n) = limit {
+                recs = recs.split_off(recs.len().saturating_sub(n));
             }
-            print(
-                &c.get(&format!("/v1/records?{}", q.join("&"))).await?,
-                p,
-                "records",
+            let last = recs
+                .last()
+                .and_then(|r| r.pointer("/rec/id"))
+                .and_then(Value::as_str)
+                .map(String::from)
+                .or(after);
+            out.show(
+                &Value::Array(recs),
+                |v| ids_of(v, "/rec/id"),
+                pretty::records,
             );
-        }
-        Cmd::Leaves { under } => {
-            let q = match under {
-                Some(u) => format!("?under={}", c.resolve(&u).await?),
-                None => String::new(),
-            };
-            print(&c.get(&format!("/v1/leaves{q}")).await?, p, "nodes");
-        }
-        Cmd::Lineage { node } => {
-            let id = c.resolve(&node).await?;
-            print(
-                &c.get(&format!("/v1/nodes/{id}/lineage")).await?,
-                p,
-                "nodes",
-            );
-        }
-        Cmd::Children { node } => {
-            let id = c.resolve(&node).await?;
-            print(
-                &c.get(&format!("/v1/nodes/{id}/children")).await?,
-                p,
-                "nodes",
-            );
-        }
-        Cmd::History { node, conv, openai } => {
-            let id = c.resolve(&node).await?;
-            let fmt = if openai { "&format=openai" } else { "" };
-            let v = c
-                .get(&format!("/v1/nodes/{id}/history?conv={conv}{fmt}"))
-                .await?;
-            print(&v, p && !openai, "history");
-        }
-        Cmd::Sessions { live } => print(
-            &c.get(if live {
-                "/v1/sessions?live=1"
-            } else {
-                "/v1/sessions"
-            })
-            .await?,
-            p,
-            "sessions",
-        ),
-        Cmd::Wait { sessions } => print(&wait_sessions(&c, &sessions).await?, p, "stops"),
-        Cmd::Stop { session } => print(
-            &c.post(&format!("/v1/sessions/{session}/stop"), json!({}))
-                .await?,
-            p,
-            "raw",
-        ),
-        Cmd::Tail { after } => {
-            let q = after
-                .map(|a| format!("?after={}", enc(&a)))
-                .unwrap_or_default();
-            let resp = c
-                .http
-                .get(format!("{}/v1/stream{q}", c.url))
-                .bearer_auth(&c.key)
-                .timeout(Duration::from_secs(365 * 24 * 3600))
-                .send()
-                .await?;
-            if !resp.status().is_success() {
-                bail!("stream: {}", resp.status());
-            }
-            let mut buf = String::new();
-            let mut s = resp.bytes_stream();
-            while let Some(chunk) = s.next().await {
-                buf.push_str(&String::from_utf8_lossy(&chunk?));
-                while let Some(i) = buf.find('\n') {
-                    let line = buf[..i].trim_end_matches('\r').to_string();
-                    buf.drain(..=i);
-                    if let Some(d) = line.strip_prefix("data:") {
-                        let v: Value = serde_json::from_str(d.trim()).unwrap_or(Value::Null);
-                        if p {
-                            pretty::record_line(&v);
-                        } else {
-                            println!("{}", serde_json::to_string(&v)?);
-                        }
-                    }
-                }
+            if follow {
+                follow_log(c, out, last, kind, by).await?;
             }
         }
-        Cmd::Note { node, kind, data } => {
-            let node = match node {
-                Some(n) => json!(c.resolve(&n).await?),
-                None => Value::Null,
-            };
-            let data: Value = serde_json::from_str(&data).context("--data must be JSON")?;
-            print(
-                &c.post(
-                    "/v1/notes",
-                    json!({"node": node, "kind": kind, "data": data}),
-                )
-                .await?,
-                p,
-                "raw",
-            );
-        }
-        Cmd::Post { to, text } => {
-            print(&c.post("/v1/notes", json!({"node": null, "kind": "msg", "data": {"to": to, "text": text, "via": "cli"}})).await?, p, "raw");
-        }
-        Cmd::Blob { sha } => {
-            let sha = sha.strip_prefix("blob:sha256:").unwrap_or(&sha).to_string();
+        Cmd::Cat { blob } => {
+            let sha = blob
+                .strip_prefix("blob:sha256:")
+                .unwrap_or(&blob)
+                .to_string();
             if sha.len() != 64 || !sha.chars().all(|c| c.is_ascii_hexdigit()) {
                 bail!(
                     "not a blob reference: {sha:?} (want 64 hex characters or blob:sha256:<hex>; \"null\" usually means the field is missing in the record you read)"
@@ -784,23 +887,34 @@ async fn run() -> Result<()> {
                 .send()
                 .await?;
             if !resp.status().is_success() {
-                bail!("blob: {}", resp.status());
+                bail!("no blob {sha}");
             }
             use std::io::Write;
             std::io::stdout().write_all(&resp.bytes().await?)?;
         }
-        Cmd::Viz { out, open } => {
-            let path = viz::write(&c, &out).await?;
+        Cmd::Viz { output, open } => {
+            let path = viz::write(c, &output).await?;
             println!("{}", path.display());
             if open {
                 let _ = std::process::Command::new("open").arg(&path).status();
             }
         }
+        Cmd::Post { to, text, re } => {
+            let v = c.post("/v1/notes", json!({"node": null, "kind": "msg", "data": {"to": to, "text": text, "re": re, "via": "cli"}})).await?;
+            out.show(
+                &v,
+                |v| ids_of(v, "/id"),
+                |v| println!("posted {} to {to}", v["id"].as_str().unwrap_or("")),
+            );
+        }
+        Cmd::Init { .. } | Cmd::Up { .. } | Cmd::Down | Cmd::Logs { .. } | Cmd::Status => {
+            unreachable!()
+        }
     }
     Ok(())
 }
 
-async fn finish_sessions(c: &Client, started: Value, no_wait: bool, p: bool) -> Result<()> {
+async fn finish(c: &Client, out: &Out, started: Value, detach: bool) -> Result<()> {
     let ids: Vec<String> = started["sessions"]
         .as_array()
         .map(|a| {
@@ -809,14 +923,80 @@ async fn finish_sessions(c: &Client, started: Value, no_wait: bool, p: bool) -> 
                 .collect()
         })
         .unwrap_or_default();
-    if let Some(f) = started["fork_node"].as_str() {
-        eprintln!("fork node {f}");
+    if !out.quiet && !out.json {
+        if let Some(f) = started["fork_node"].as_str() {
+            eprintln!("fork node {f}");
+        }
+        if !detach {
+            eprintln!("sessions {}", ids.join(" "));
+        }
     }
-    eprintln!("sessions: {}", ids.join(" "));
-    if no_wait {
-        print(&started, p, "raw");
+    if detach {
+        out.show(
+            &started,
+            |v| ids_of(&v["sessions"], ""),
+            |_| {
+                for id in &ids {
+                    println!("{id}");
+                }
+            },
+        );
         return Ok(());
     }
-    print(&wait_sessions(c, &ids).await?, p, "stops");
+    let v = Value::Array(wait_sessions(c, &ids, out.quiet).await?);
+    out.show(&v, |v| ids_of(v, "/node"), pretty::results);
+    Ok(())
+}
+
+async fn follow_log(
+    c: &Client,
+    out: &Out,
+    after: Option<String>,
+    kind: Option<String>,
+    by: Option<String>,
+) -> Result<()> {
+    let q = after
+        .map(|a| format!("?after={}", enc(&a)))
+        .unwrap_or_default();
+    let resp = c
+        .http
+        .get(format!("{}/v1/stream{q}", c.url))
+        .bearer_auth(&c.key)
+        .timeout(Duration::from_secs(365 * 24 * 3600))
+        .send()
+        .await?;
+    if !resp.status().is_success() {
+        bail!("stream: {}", resp.status());
+    }
+    let mut buf = String::new();
+    let mut s = resp.bytes_stream();
+    while let Some(chunk) = s.next().await {
+        buf.push_str(&String::from_utf8_lossy(&chunk?));
+        while let Some(i) = buf.find('\n') {
+            let line = buf[..i].trim_end_matches('\r').to_string();
+            buf.drain(..=i);
+            let Some(d) = line.strip_prefix("data:") else {
+                continue;
+            };
+            let v: Value = serde_json::from_str(d.trim()).unwrap_or(Value::Null);
+            if kind.as_deref().is_some_and(|k| v["kind"] != k)
+                || by
+                    .as_deref()
+                    .is_some_and(|b| v.pointer("/rec/by").and_then(Value::as_str) != Some(b))
+            {
+                continue;
+            }
+            if out.json {
+                println!("{}", serde_json::to_string(&v)?);
+            } else if out.quiet {
+                println!(
+                    "{}",
+                    v.pointer("/rec/id").and_then(Value::as_str).unwrap_or("")
+                );
+            } else {
+                pretty::record_line(&v);
+            }
+        }
+    }
     Ok(())
 }

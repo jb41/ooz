@@ -466,6 +466,7 @@ mod tests {
 
     fn model() -> ModelRoute {
         ModelRoute {
+            provider: "openrouter".into(),
             api: "openai-chat".into(),
             url: "https://openrouter.ai/api/v1".into(),
             name: "deepseek/deepseek-v4.1-flash".into(),
@@ -475,11 +476,8 @@ mod tests {
     }
 
     fn harness() -> Harness {
-        serde_json::from_value(
-            json!({"kind": "package", "where": "inside", "api": "openai-chat",
-            "source": "pypi:mini-swe-agent", "run": "mini -t task"}),
-        )
-        .unwrap()
+        serde_json::from_value(json!({"source": "pypi:mini-swe-agent", "command": "mini -t task"}))
+            .unwrap()
     }
 
     fn node(parents: Vec<String>, op: NodeOp, history: Vec<String>) -> Record {

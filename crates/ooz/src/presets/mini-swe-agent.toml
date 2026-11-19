@@ -1,0 +1,12 @@
+# Built-in harness `mini-swe-agent`: mini-swe-agent 2.4.6 as a one-shot agent. The task comes from `ooz run --task`
+# ($OOZ_TASK), else from /work/TASK.md in the machine. Model calls go to the proxy through OPENAI_BASE_URL and
+# OPENAI_API_KEY, which the daemon sets for every harness.
+source = "pypi:mini-swe-agent"
+version = "2.4.6"
+install = "python3 -m venv /opt/mini && /opt/mini/bin/pip install -q mini-swe-agent==2.4.6 && ln -sf /opt/mini/bin/mini /usr/local/bin/mini"
+command = 'T="${OOZ_TASK:-$(cat /work/TASK.md 2>/dev/null)}"; [ -n "$T" ] || { echo "no task: use ooz run --task or put /work/TASK.md in the machine" >&2; exit 2; }; exec mini -y --exit-immediately -c mini.yaml -c /opt/ooz/mini-ooz.yaml -o "/var/lib/ooz/trajectory-$OOZ_SESSION_ID.json" -t "$T"'
+
+[env]
+MSWEA_CONFIGURED = "true"
+MSWEA_COST_TRACKING = "ignore_errors"
+LITELLM_LOCAL_MODEL_COST_MAP = "True"

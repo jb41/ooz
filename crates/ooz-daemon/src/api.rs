@@ -26,7 +26,7 @@ type S = State<Arc<App>>;
 
 pub fn router(app: Arc<App>) -> Router {
     Router::new()
-        .route("/v1/health", get(|| async { Json(json!({"ok": true})) }))
+        .route("/v1/health", get(health))
         .route("/v1/nodes", post(create))
         .route("/v1/nodes/{id}/fork", post(fork))
         .route("/v1/nodes/{id}/judge", post(judge))
@@ -61,6 +61,10 @@ fn body<T: for<'de> Deserialize<'de>>(bytes: &Bytes) -> ApiResult<T> {
         return Ok(serde_json::from_str("{}")?);
     }
     Ok(serde_json::from_slice(bytes)?)
+}
+
+async fn health(State(app): S) -> Json<Value> {
+    Json(json!({"ok": true, "store": app.cfg.store}))
 }
 
 // ---------- write ----------
@@ -105,7 +109,7 @@ async fn put_label(
 ) -> ApiResult<Json<Value>> {
     app.check_project(&h)?;
     let req: LabelReq = body(&b)?;
-    let l = ops::move_label(&app, &name, req.node.as_deref(), &app.user)?;
+    let l = ops::move_label(&app, &name, req.node.as_deref(), &app.cfg.user)?;
     Ok(Json(serde_json::to_value(l)?))
 }
 
@@ -122,7 +126,7 @@ async fn post_note(State(app): S, h: HeaderMap, b: Bytes) -> ApiResult<Json<Valu
     let req: NoteReq = body(&b)?;
     let n = Note {
         id: new_id(),
-        by: app.user.clone(),
+        by: app.cfg.user.clone(),
         node: req.node,
         kind: req.kind,
         data: req.data,
@@ -463,11 +467,11 @@ async fn token_info(
         "session": sid,
         "node": l.node,
         "model": l.model,
-        "limit_usd": l.limits.usd,
+        "limit_usd": l.limits.budget,
         "spent_usd": l.spent_usd,
         "calls": l.calls,
         "limit_calls": l.limits.calls,
-        "active": l.spent_usd < l.limits.usd && l.calls < l.limits.calls && !l.stop_requested,
+        "active": l.spent_usd < l.limits.budget && l.calls < l.limits.calls && !l.stop_requested,
     })))
 }
 
@@ -572,7 +576,7 @@ async fn bridge_whoami(State(app): S, h: HeaderMap) -> ApiResult<Json<Value>> {
     let live = app.live.lock().unwrap_or_else(|e| e.into_inner());
     let l = live.get(&sid).ok_or_else(ApiError::unauthorized)?;
     Ok(Json(
-        json!({"session": sid, "node": l.node, "agent": l.agent, "spent_usd": l.spent_usd, "limit_usd": l.limits.usd}),
+        json!({"session": sid, "node": l.node, "agent": l.agent, "spent_usd": l.spent_usd, "limit_usd": l.limits.budget}),
     ))
 }
 

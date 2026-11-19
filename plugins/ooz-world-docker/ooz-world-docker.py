@@ -71,6 +71,9 @@ def create(p):
     image = recipe.get("image")
     if not image:
         raise RpcError(-32602, "recipe.image is required for docker")
+    if not client.images.list(name=image):
+        print(f"ooz-world-docker: pulling {image}", file=sys.stderr)
+        client.images.pull(image)
     return {"live": run_machine(image, p.get("env"), p.get("meta"))}
 
 

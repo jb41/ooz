@@ -10,7 +10,6 @@ use ooz_types::{
 };
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
-use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -37,12 +36,23 @@ pub struct CreateReq {
 
 /// Build a world from a recipe, install the harness and the bridge, freeze the disk, write a `create` node.
 pub async fn create(app: &Arc<App>, req: CreateReq) -> ApiResult<Node> {
+    check_reserved(&req.harness.env, "the harness env")?;
     let pool = app.pool(&req.world.backend)?;
     let t0 = Instant::now();
     tracing::info!(
-        "create: new {} machine from recipe, harness {}, model {}",
+        "create: new {} machine from image {}, harness {}, model {}/{}",
         req.world.backend,
-        req.harness.source,
+        req.world
+            .recipe
+            .get("image")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("?"),
+        if req.harness.name.is_empty() {
+            &req.harness.source
+        } else {
+            &req.harness.name
+        },
+        req.model.provider,
         req.model.name
     );
     let meta = json!({"purpose": "create", "name": "create"});
@@ -62,7 +72,7 @@ pub async fn create(app: &Arc<App>, req: CreateReq) -> ApiResult<Node> {
         id: new_id(),
         parents: vec![],
         op: NodeOp::Create,
-        by: app.user.clone(),
+        by: app.cfg.user.clone(),
         why: req.why.clone(),
         model: req.model,
         harness: req.harness,
@@ -84,7 +94,7 @@ pub async fn create(app: &Arc<App>, req: CreateReq) -> ApiResult<Node> {
         t0.elapsed().as_secs_f64()
     );
     if let Some(l) = req.label {
-        move_label(app, &l, Some(&node.id), &app.user.clone())?;
+        move_label(app, &l, Some(&node.id), &app.cfg.user.clone())?;
     }
     Ok(node)
 }
@@ -108,6 +118,14 @@ async fn prepare_world(
                 .collect()
         })
         .unwrap_or_default();
+    // The workdir exists before anything else, so files and setup steps can use it.
+    if let Some(w) = recipe
+        .get("workdir")
+        .and_then(Value::as_str)
+        .filter(|w| !w.is_empty())
+    {
+        steps.insert(0, format!("mkdir -p '{}'", w.replace('\'', "")));
+    }
     if !req.harness.install.trim().is_empty() {
         steps.push(req.harness.install.clone());
     }
@@ -123,7 +141,16 @@ async fn prepare_world(
             files.push((k.clone(), v.clone()));
         }
     }
-    // Files first (setup may use them), then setup steps, then the harness install.
+    // Workdir, then files (setup may use them), then setup steps, then the harness install.
+    if let Some(first) = steps
+        .first()
+        .filter(|s| s.starts_with("mkdir -p '"))
+        .cloned()
+    {
+        let r = pool.exec(live, &first, &json!({}), None, 60).await?;
+        log.push_str(&format!("$ {first}\n[exit {}]\n", r.exit));
+        steps.remove(0);
+    }
     for (path, v) in &files {
         let (bytes, mode) = file_bytes(app, v)?;
         pool.write(live, path, &bytes, mode.as_deref()).await?;
@@ -155,13 +182,7 @@ async fn prepare_world(
     // The bridge binary for the machine's CPU, if it has been built (scripts/build-bridge.sh).
     let caps = pool.caps().await?;
     let arch = caps.get("arch").and_then(Value::as_str).unwrap_or("x86_64");
-    let bridge = app
-        .cfg
-        .repo
-        .join("target")
-        .join("bridge")
-        .join(arch)
-        .join("ooz-bridge");
+    let bridge = app.cfg.bridge_dir.join(arch).join("ooz-bridge");
     match std::fs::read(&bridge) {
         Ok(bytes) => {
             pool.write(live, BRIDGE_PATH, &bytes, Some("755")).await?;
@@ -242,13 +263,26 @@ pub struct ForkReq {
     pub n: Option<usize>,
     #[serde(default)]
     pub overrides: Option<Overrides>,
+    /// Extra environment for the harness (`-e K=V`); `OOZ_*` names are reserved.
     #[serde(default)]
     pub env: Map<String, Value>,
+    /// Instructions for this session (`--task`), given to the harness as `OOZ_TASK`.
+    pub task: Option<String>,
     pub stdin: Option<String>,
     pub limits: Option<Limits>,
     pub why: Option<String>,
     /// Agent label: moved to each new node when its session ends (only sensible with n = 1).
     pub advance: Option<String>,
+}
+
+/// `OOZ_*` variables come from the daemon only; refuse them from anywhere else so their origin is always known.
+pub fn check_reserved(env: &Map<String, Value>, from: &str) -> ApiResult<()> {
+    if let Some(k) = env.keys().find(|k| k.starts_with("OOZ_")) {
+        return Err(ApiError::invalid(format!(
+            "{k} in {from}: OOZ_* variables are set by the daemon (use --task for OOZ_TASK)"
+        )));
+    }
+    Ok(())
 }
 
 /// Start n sessions from a node. With overrides, first write one `fork` node with the swapped parts.
@@ -258,6 +292,11 @@ pub async fn fork(app: &Arc<App>, node_id: &str, req: ForkReq) -> ApiResult<Valu
     if n == 0 || n > 16 {
         return Err(ApiError::invalid("n must be 1..16"));
     }
+    check_reserved(&req.env, "-e")?;
+    if let Some(h) = req.overrides.as_ref().and_then(|o| o.harness.as_ref()) {
+        check_reserved(&h.env, "the harness env")?;
+    }
+    app.check_proxy_up().await?;
     let mut base = parent.clone();
     let mut fork_node = None;
     if let Some(o) = &req.overrides
@@ -268,7 +307,7 @@ pub async fn fork(app: &Arc<App>, node_id: &str, req: ForkReq) -> ApiResult<Valu
         f.id = new_id();
         f.parents = vec![parent.id.clone()];
         f.op = NodeOp::Fork;
-        f.by = app.user.clone();
+        f.by = app.cfg.user.clone();
         f.why = req.why.clone();
         f.data = Data::new();
         if let Some(m) = &o.model {
@@ -300,10 +339,11 @@ pub async fn fork(app: &Arc<App>, node_id: &str, req: ForkReq) -> ApiResult<Valu
         let base = base.clone();
         let opts = SessionOpts {
             env: req.env.clone(),
+            task: req.task.clone(),
             stdin: req.stdin.clone(),
-            limits: req.limits.clone().unwrap_or_else(Limits::standard),
+            limits: req.limits.clone().unwrap_or_default(),
             advance: if n == 1 { req.advance.clone() } else { None },
-            by: app.user.clone(),
+            by: app.cfg.user.clone(),
         };
         handles.push(tokio::spawn(async move {
             start_session(&app, base, opts).await
@@ -321,6 +361,7 @@ pub async fn fork(app: &Arc<App>, node_id: &str, req: ForkReq) -> ApiResult<Valu
 
 pub struct SessionOpts {
     pub env: Map<String, Value>,
+    pub task: Option<String>,
     pub stdin: Option<String>,
     pub limits: Limits,
     pub advance: Option<String>,
@@ -402,16 +443,16 @@ async fn start_session(app: &Arc<App>, node: Node, opts: SessionOpts) -> ApiResu
         .unwrap_or_else(|e| e.into_inner())
         .insert(token.clone(), sid.clone());
     tracing::info!(
-        "session {sl}: started (id {sid}); session token {} issued, budget ${}, wall {}s",
+        "session {sl}: started (id {sid}); session token {} issued, budget ${}, timeout {}s",
         fingerprint(&token),
-        opts.limits.usd,
-        opts.limits.wall_s
+        opts.limits.budget,
+        opts.limits.timeout_s
     );
 
     match launch(app, &pool, &node, &world, &sandbox, &sid, &token, &opts).await {
         Ok(proc) => {
             tracing::info!(
-                "session {sl}: harness running in machine {}; model calls go through ooz-proxy",
+                "session {sl}: harness running in machine {}; its model calls go through the proxy",
                 crate::plugin::short(&sandbox)
             );
             set_status(app, &sid, "running");
@@ -450,35 +491,27 @@ async fn launch(
     token: &str,
     opts: &SessionOpts,
 ) -> ApiResult<String> {
-    let (oozd_url, proxy_url) = app.public_urls(&world.backend);
-    let mut vars: HashMap<&str, String> = HashMap::new();
-    vars.insert("proxy.url", proxy_url.clone());
-    vars.insert("oozd.url", oozd_url.clone());
-    vars.insert("session.token", token.to_string());
-    vars.insert("session.id", sid.to_string());
-    vars.insert("node.id", node.id.clone());
-    vars.insert("model.name", node.model.name.clone());
+    let (daemon_url, proxy_url) = app.public_urls(&world.backend);
     tracing::info!(
-        "session {}: machine reaches oozd at {oozd_url}, the model at {proxy_url}",
+        "session {}: machine reaches the daemon at {daemon_url}, the proxy at {proxy_url}",
         short_id(sid)
     );
-    let session_json = json!({"oozd_url": oozd_url, "token": token, "session": sid, "node": node.id, "agent": opts.advance});
-    pool.write(
-        sandbox,
-        "/run/ooz/session.json",
-        serde_json::to_string_pretty(&session_json)?.as_bytes(),
-        Some("644"),
-    )
-    .await?;
-    if let Some(files) = node.harness.extra.get("files").and_then(Value::as_object) {
-        for (path, v) in files {
-            let (bytes, mode) = file_bytes(app, v)?;
-            let text = render(&String::from_utf8_lossy(&bytes), &vars);
-            pool.write(sandbox, path, text.as_bytes(), mode.as_deref())
-                .await?;
-        }
+    // Values only the daemon sets; nobody can override them.
+    let mut ooz = Map::new();
+    ooz.insert("OOZ_PROXY_URL".into(), json!(proxy_url));
+    ooz.insert("OOZ_URL".into(), json!(daemon_url));
+    ooz.insert("OOZ_MODEL_NAME".into(), json!(node.model.name));
+    ooz.insert("OOZ_SESSION_TOKEN".into(), json!(token));
+    ooz.insert("OOZ_SESSION_ID".into(), json!(sid));
+    ooz.insert("OOZ_NODE_ID".into(), json!(node.id));
+    if let Some(t) = &opts.task {
+        ooz.insert("OOZ_TASK".into(), json!(t));
     }
+    // Defaults most harnesses read; the harness env may override them.
     let mut env = Map::new();
+    env.insert("OPENAI_BASE_URL".into(), json!(proxy_url));
+    env.insert("OPENAI_API_KEY".into(), json!(token));
+    let mut vars = ooz.clone();
     for (k, v) in &node.harness.env {
         env.insert(
             k.clone(),
@@ -488,21 +521,39 @@ async fn launch(
     for (k, v) in &opts.env {
         env.insert(k.clone(), v.clone());
     }
-    env.insert("OOZ_URL".into(), json!(oozd_url));
-    env.insert("OOZ_TOKEN".into(), json!(token));
-    env.insert("OOZ_SESSION".into(), json!(sid));
-    env.insert("OOZ_NODE".into(), json!(node.id));
-    let cmd = render(&node.harness.run, &vars);
+    for k in ["OPENAI_BASE_URL", "OPENAI_API_KEY"] {
+        if let Some(v) = env.get(k) {
+            vars.insert(k.into(), v.clone());
+        }
+    }
+    for (k, v) in &ooz {
+        env.insert(k.clone(), v.clone());
+    }
+    let session_json = json!({
+        "daemon_url": daemon_url, "session_token": token, "session_id": sid, "node_id": node.id, "agent": opts.advance,
+    });
+    pool.write(
+        sandbox,
+        "/run/ooz/session.json",
+        serde_json::to_string_pretty(&session_json)?.as_bytes(),
+        Some("644"),
+    )
+    .await?;
+    for (path, v) in &node.harness.files {
+        let (bytes, mode) = file_bytes(app, v)?;
+        let text = render(&String::from_utf8_lossy(&bytes), &vars);
+        pool.write(sandbox, path, text.as_bytes(), mode.as_deref())
+            .await?;
+    }
     let workdir = node
         .harness
-        .extra
-        .get("workdir")
-        .and_then(Value::as_str)
+        .workdir
+        .as_deref()
         .or_else(|| world.recipe.get("workdir").and_then(Value::as_str));
     Ok(pool
         .spawn(
             sandbox,
-            &cmd,
+            &node.harness.command,
             &Value::Object(env),
             workdir,
             opts.stdin.as_deref(),
@@ -541,9 +592,9 @@ async fn monitor(
             let live = app.live.lock().unwrap_or_else(|e| e.into_inner());
             match live.get(&sid) {
                 Some(l) => (
-                    l.started.elapsed().as_secs() > l.limits.wall_s,
+                    l.started.elapsed().as_secs() > l.limits.timeout_s,
                     l.stop_requested,
-                    l.spent_usd >= l.limits.usd || l.calls >= l.limits.calls,
+                    l.spent_usd >= l.limits.budget || l.calls >= l.limits.calls,
                 ),
                 None => return,
             }
@@ -709,7 +760,7 @@ async fn finish(
     };
     let stop = Session::Stop {
         id: new_id(),
-        by: "core".into(),
+        by: "daemon".into(),
         session: sid.to_string(),
         reason,
         node: node_id.clone(),
@@ -744,7 +795,8 @@ pub struct JudgeSpec {
     pub source: String,
     #[serde(default)]
     pub version: String,
-    pub run: String,
+    /// Runs in the machine's workdir; the last stdout line with a JSON object holding `score` is the verdict.
+    pub command: String,
     /// File name → content (`{"b64": ...}` or text); written under /judge/.
     #[serde(default)]
     pub files: Map<String, Value>,
@@ -793,7 +845,7 @@ pub async fn judge(app: &Arc<App>, node_id: &str, req: JudgeReq) -> ApiResult<No
         }
         let workdir = world.recipe.get("workdir").and_then(Value::as_str);
         Ok(pool
-            .exec(&live, &spec.run, &json!({}), workdir, spec.timeout_s)
+            .exec(&live, &spec.command, &json!({}), workdir, spec.timeout_s)
             .await?)
     }
     .await;

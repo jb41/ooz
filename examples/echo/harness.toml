@@ -1,6 +1,0 @@
-# A "harness" that only appends a line to a file, so every node's disk differs from its parent's.
-kind = "script"
-where = "inside"
-api = "none"
-source = "inline"
-run = "echo hello from $OOZ_SESSION; echo \"${OOZ_TASK:-run}\" >> /work/runs; wc -l < /work/runs"

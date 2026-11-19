@@ -6,18 +6,23 @@
 
 Speaks JSON-RPC 2.0 over stdin/stdout (docs/PLUGIN_PROTOCOL.md). A machine is an E2B sandbox; a frozen world is an
 E2B snapshot (`create_snapshot(mode="filesystem")` for the disk, the default mode for disk and memory). Everything
-runs as root inside the sandbox. The key comes from E2B_API_KEY in the environment (oozd passes its .env).
+runs as root inside the sandbox. The key comes from E2B_API_KEY in the environment (the daemon passes the .env).
+
+The recipe's `image` (a container image, the same one Docker uses) becomes an E2B template the first time it is
+used: `Template().from_image(image)`, built once and found again by name. `[backends.e2b]` in ooz.toml arrives as
+`recipe.config`: `template` (use a ready template instead), `cpu`, `memory_mb`, `timeout_s`.
 
     uv run --script plugins/ooz-world-e2b/ooz-world-e2b.py
 """
 import base64
+import hashlib
 import json
 import shlex
 import sys
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 
-from e2b import CommandExitException, Sandbox
+from e2b import CommandExitException, Sandbox, Template
 from e2b import NotFoundException, SandboxException, SandboxNotFoundException, TimeoutException
 
 try:
@@ -71,10 +76,27 @@ def caps(_):
             "screen": False, "gpu": False, "os": ["linux"], "arch": "x86_64"}
 
 
+def template_for(recipe):
+    """A ready template from the config, else one built from the recipe's image (once per image and size)."""
+    config = recipe.get("config") or {}
+    if config.get("template"):
+        return config["template"]
+    image = recipe.get("image")
+    if not image:
+        return "base"
+    cpu, mem = config.get("cpu"), config.get("memory_mb")
+    name = "ooz-" + hashlib.sha256(f"{image}|{cpu}|{mem}".encode()).hexdigest()[:12]
+    if not Template.exists(name):
+        print(f"ooz-world-e2b: building template {name} from {image} (first use only)", file=sys.stderr)
+        Template.build(Template().from_image(image), name, cpu_count=cpu, memory_mb=mem)
+    return name
+
+
 def create(p):
     recipe = p.get("recipe") or {}
-    template = recipe.get("template") or "base"
-    sbx = Sandbox.create(template, timeout=LIFETIME_S, envs=p.get("env") or None, metadata=meta_of(p))
+    config = recipe.get("config") or {}
+    sbx = Sandbox.create(template_for(recipe), timeout=int(config.get("timeout_s", LIFETIME_S)),
+                         envs=p.get("env") or None, metadata=meta_of(p))
     _sandboxes[sbx.sandbox_id] = sbx
     return {"live": sbx.sandbox_id}
 

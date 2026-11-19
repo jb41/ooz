@@ -73,34 +73,51 @@ pub enum NodeOp {
     Play,
 }
 
-/// Where the proxy routes model calls (upstream). `key_env` names the variable holding the key on the proxy side.
+/// Where the proxy routes model calls. Resolved by the CLI from `--model provider/name`; `key_env` names the
+/// variable holding the key on the proxy side (the key itself is never stored).
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct ModelRoute {
+    #[serde(default)]
+    pub provider: String,
+    #[serde(default = "default_api")]
     pub api: String,
     pub url: String,
     pub name: String,
+    #[serde(default)]
     pub key_env: String,
     #[serde(default, skip_serializing_if = "Map::is_empty")]
     pub sampling: Data,
 }
 
-/// Where to get the harness and how to start it. Free-form beyond the listed fields.
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+fn default_api() -> String {
+    "openai-chat".into()
+}
+
+/// How to install the harness and what each session runs. `files` map a path in the machine to a file value
+/// (`{"blob": "blob:sha256:…", "mode": "755"}`); `${OOZ_…}` in `env` values and file contents is filled per session.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(deny_unknown_fields)]
 pub struct Harness {
-    pub kind: String,
-    #[serde(rename = "where")]
-    pub where_: String,
-    pub api: String,
+    /// Preset or section name it came from (informational).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub name: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub source: String,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub version: String,
+    #[serde(default = "default_api")]
+    pub api: String,
+    /// Runs once, as the last step of `create`.
     #[serde(default)]
     pub install: String,
-    pub run: String,
+    /// Runs at the start of every session, with `sh -c`, in `workdir`.
+    pub command: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workdir: Option<String>,
     #[serde(default, skip_serializing_if = "Map::is_empty")]
     pub env: Data,
-    #[serde(flatten)]
-    pub extra: Data,
+    #[serde(default, skip_serializing_if = "Map::is_empty")]
+    pub files: Data,
 }
 
 /// Handle of a frozen world at a sandbox provider plus a recipe to rebuild it.
@@ -304,16 +321,16 @@ mod tests {
     }
 
     #[test]
-    fn harness_keeps_unknown_fields() {
-        let h: Harness = serde_json::from_value(json!({
-            "kind": "script", "where": "inside", "api": "openai-chat", "source": "pypi:mini-swe-agent",
-            "run": "mini -t task", "bridge": {"cli": "/opt/ooz/bin/ooz-bridge"}
-        }))
-        .unwrap();
-        assert_eq!(h.where_, "inside");
+    fn harness_needs_only_a_command() {
+        let h: Harness = serde_json::from_value(json!({"command": "mini -t task"})).unwrap();
+        assert_eq!(h.api, "openai-chat");
+        assert!(h.install.is_empty());
         let back = serde_json::to_value(&h).unwrap();
-        assert_eq!(back["bridge"]["cli"], "/opt/ooz/bin/ooz-bridge");
-        assert_eq!(back["where"], "inside");
+        assert_eq!(
+            back,
+            json!({"api": "openai-chat", "install": "", "command": "mini -t task"})
+        );
+        assert!(serde_json::from_value::<Harness>(json!({"command": "x", "comand": "y"})).is_err());
     }
 
     #[test]

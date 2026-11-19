@@ -1,10 +1,9 @@
-//! ooz-proxy: the only place real model keys live.
+//! The ooz model proxy: the only place real model keys are used. Started by `ooz up` (or `ooz up proxy`).
 //!
-//! A machine calls it with its session token as the API key. The proxy asks oozd what the token may do
+//! A machine calls it with its session token as the API key. The proxy asks the daemon what the token may do
 //! (`GET /v1/tokens/{token}`: route, budget), forwards the call upstream with the real key, streams the answer back,
-//! and reports the full request and the assembled response to oozd (`POST /v1/calls`), which turns them into entries.
-//!
-//!     ooz-proxy --store .ooz --listen 127.0.0.1:7778
+//! and reports the full request and the assembled response to the daemon (`POST /v1/calls`), which turns them into
+//! entries.
 
 use axum::Router;
 use axum::body::{Body, Bytes};
@@ -12,26 +11,22 @@ use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
-use clap::Parser;
 use futures_util::StreamExt;
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, HashMap};
-use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-#[derive(Parser)]
-#[command(about = "ooz model proxy")]
-struct Args {
-    /// Project store (to find oozd's address and the proxy key).
-    #[arg(long, default_value = ".ooz")]
-    store: PathBuf,
-    /// Listen on all interfaces only when machines must reach it without a tunnel.
-    #[arg(long, default_value = "127.0.0.1:7778")]
-    listen: String,
-    /// .env with upstream keys (OPENROUTER_API_KEY, …).
-    #[arg(long, default_value = ".env")]
-    env_file: PathBuf,
+/// Everything the proxy needs, resolved by `ooz up`.
+pub struct ProxyConfig {
+    /// Where the proxy listens, e.g. `127.0.0.1:7778`.
+    pub listen: String,
+    /// The daemon's address, e.g. `http://127.0.0.1:7777`.
+    pub daemon_url: String,
+    /// The proxy key (`.ooz/keys/proxy.key`).
+    pub key: String,
+    /// Upstream keys (the project's .env plus the process environment).
+    pub env: HashMap<String, String>,
 }
 
 struct Proxy {
@@ -439,30 +434,20 @@ impl Acc {
     }
 }
 
-#[tokio::main]
-async fn main() -> anyhow::Result<()> {
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| "ooz_proxy=info".into()),
-        )
-        .init();
-    let args = Args::parse();
-    let dotenv = ooz_types::local::read_dotenv(&args.env_file);
-    let oozd = ooz_types::local::var(&dotenv, "OOZ_URL")
-        .or_else(|| ooz_types::local::read_addr(&args.store))
-        .ok_or_else(|| anyhow::anyhow!("no oozd address: start oozd first or set OOZ_URL"))?;
-    let key = ooz_types::local::var(&dotenv, "OOZ_PROXY_KEY")
-        .or_else(|| ooz_types::local::read_key(&args.store, "proxy"))
-        .ok_or_else(|| anyhow::anyhow!("no proxy key: start oozd first (it writes .ooz/keys/proxy.key) or set OOZ_PROXY_KEY"))?;
+/// Run the proxy until `shutdown` resolves.
+pub async fn serve(
+    cfg: ProxyConfig,
+    shutdown: impl std::future::Future<Output = ()> + Send + 'static,
+) -> anyhow::Result<()> {
     let http = reqwest::Client::builder()
         .connect_timeout(Duration::from_secs(10))
         .build()?;
+    let daemon = cfg.daemon_url.trim_end_matches('/').to_string();
     let p = Arc::new(Proxy {
         http,
-        oozd: oozd.trim_end_matches('/').to_string(),
-        key,
-        dotenv,
+        oozd: daemon.clone(),
+        key: cfg.key,
+        dotenv: cfg.env,
         cache: Mutex::new(HashMap::new()),
     });
     let app = Router::new()
@@ -472,12 +457,16 @@ async fn main() -> anyhow::Result<()> {
         .route("/health", get(|| async { "ok" }))
         .layer(axum::extract::DefaultBodyLimit::max(64 * 1024 * 1024))
         .with_state(p);
-    let listener = tokio::net::TcpListener::bind(&args.listen).await?;
+    let listener = tokio::net::TcpListener::bind(&cfg.listen).await.map_err(|e| {
+        anyhow::anyhow!("proxy cannot listen on {}: {e} (another `ooz up`? change [proxy] listen in ooz.toml)", cfg.listen)
+    })?;
     tracing::info!(
-        "ooz-proxy on http://{}, oozd {oozd}",
+        "proxy on http://{}, daemon {daemon}",
         listener.local_addr()?
     );
-    axum::serve(listener, app).await?;
+    axum::serve(listener, app)
+        .with_graceful_shutdown(shutdown)
+        .await?;
     Ok(())
 }
 

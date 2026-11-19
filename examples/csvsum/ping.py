@@ -1,4 +1,6 @@
-"""Two model calls through ooz-proxy: a streamed one that should call the bash tool, then the tool result."""
+"""Two model calls through the ooz proxy: a streamed one that should call the bash tool, then the tool result.
+
+OPENAI_BASE_URL and OPENAI_API_KEY are set by the daemon for every harness (the proxy and the session token)."""
 import json
 import os
 import urllib.request

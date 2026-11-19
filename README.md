@@ -6,42 +6,32 @@ model traffic, and gives agents a shared space (messages, files, the node graph,
 
 Status: milestone 1 works on local Docker ([docs/M1.md](docs/M1.md)). E2B is written but not yet run.
 
+```sh
+cargo build --release && export PATH="$PWD/target/release:$PATH"
+scripts/build-bridge.sh                       # static ooz-bridge binaries for machines (Docker, once)
+cp -R examples/csvsum ~/ooz-play && cd ~/ooz-play && ln -s ~/code/ooz/.env .env   # .env: OPENROUTER_API_KEY
+ooz up -d                                     # the daemon and the model proxy, in the background
+ooz create --label csv-1                      # machine + harness from ooz.toml, frozen into a node
+ooz run csv-1 --label csv-1                   # the agent works; its machine freezes into a new node
+ooz fork csv-1 -n 3                           # three copies from that moment
+ooz judge $(ooz ls -q)                        # hidden tests on every tip
+ooz history csv-1 ; ooz viz --open ; ooz down
+```
+
+New project: `ooz init` writes a commented `ooz.toml`. `ooz --help` lists every command.
+
 | document | what it covers |
 |---|---|
 | [docs/WALKTHROUGH.md](docs/WALKTHROUGH.md) | run milestone 1 by hand and watch where each thing happens |
-| [docs/SPECS.md](docs/SPECS.md) | recipe, harness, model route and judge files; placeholders like `{proxy.url}`; what runs at create and at each session |
+| [docs/SPECS.md](docs/SPECS.md) | every `ooz.toml` key and default, the variables in the machine, who talks to whom |
 | [docs/DECISIONS.md](docs/DECISIONS.md) | every design decision and why |
-| [docs/MODULES.md](docs/MODULES.md) | modules and binaries: `ooz`, `oozd`, `ooz-proxy`, `ooz-world-*`, `ooz-bridge` |
-| [docs/API.md](docs/API.md) | API draft of the five interfaces and the scheduler |
-| [docs/PLUGIN_PROTOCOL.md](docs/PLUGIN_PROTOCOL.md) | JSON-RPC protocol between `oozd` and world plugins |
+| [docs/MODULES.md](docs/MODULES.md) | binaries and crates: `ooz`, `ooz-bridge`, `ooz-world-*`, the daemon and proxy libraries |
+| [docs/API.md](docs/API.md) | API draft of the interfaces and the scheduler |
+| [docs/PLUGIN_PROTOCOL.md](docs/PLUGIN_PROTOCOL.md) | JSON-RPC protocol between the daemon and world plugins |
 | [docs/M1.md](docs/M1.md) | milestone 1 plan and build status |
-| [docs/map/](docs/map/) | map of what runs where: https://claude.ai/artifact/KWB9sbgXDLcvTF9i3mwXZc |
+| [docs/BACKLOG.md](docs/BACKLOG.md) | agreed work waiting for its moment |
+| [docs/map/](docs/map/) | map of what runs where (17.11 design, older names): https://claude.ai/artifact/KWB9sbgXDLcvTF9i3mwXZc |
 | [docs/explorer/](docs/explorer/) | store explorer on a made-up scenario: https://claude.ai/artifact/WRHqWLAw9vaeXmcdbfb3hn |
-
-## Run
-
-```sh
-cp .env.example .env              # OPENROUTER_API_KEY, E2B_API_KEY; .env stays out of git
-scripts/build-bridge.sh           # static ooz-bridge binaries for machines (Docker, once)
-demo/m1.sh docker                 # milestone 1 from scratch on local Docker
-demo/m1.sh e2b                    # the same on E2B (opens the tunnels itself)
-```
-
-By hand, inside a project directory (the store goes to `.ooz/`), step by step in [docs/WALKTHROUGH.md](docs/WALKTHROUGH.md):
-
-```sh
-oozd --env-file ~/code/ooz/.env &           # core, http://127.0.0.1:7777
-ooz-proxy --env-file ~/code/ooz/.env &      # model proxy, :7778
-scripts/tunnel.sh &                          # only for remote worlds (E2B)
-ooz create --recipe examples/csvsum/recipe.toml --harness examples/csvsum/mini.toml --model ds --label csv-1
-ooz run csv-1 --label csv-1
-ooz fork csv-1 -n 2 ; ooz fork csv-1 --model qwen
-ooz judge <nodes…> --with examples/csvsum/judge.toml
-ooz --pretty leaves | show <id|label> | lineage | history | log | tail ; ooz viz --open
-```
-
-Docker disk snapshots are images named `ooz-snap:*` (`docker images ooz-snap`); clean them up by hand until `ooz gc`
-exists.
 
 ## Build
 
@@ -52,12 +42,11 @@ python3 plugins/conformance.py --recipe '{"image":"debian:bookworm-slim"}' -- uv
 
 | directory | contents |
 |---|---|
-| `crates/ooz-types` | records (node, entry, session, note, label), ULIDs, `.env` and project keys |
-| `crates/ooz-store` | the store: JSONL files and `blobs/`, in-memory indexes |
-| `crates/oozd` | core: HTTP API, sessions and tokens, world plugins, conversations from model calls, bridge API |
-| `crates/ooz` | CLI (`--pretty` for people, JSON for agents), `ooz viz` |
-| `crates/ooz-proxy` | model proxy: token → route and budget, the real key, call records |
-| `crates/ooz-bridge` | bridge inside machines: `msg post/read`, `inbox`, `channels`, `whoami` |
-| `plugins/` | world plugins in Python on official SDKs (`ooz-world-docker`, `ooz-world-e2b`), conformance check |
-| `examples/` | model routes; `ping/` (two model calls), `echo/` (no model); `csvsum/` (recipe, mini-swe-agent, judge; hidden tests live only here) |
+| `crates/ooz` | the `ooz` binary: CLI, `ooz up` (daemon + proxy), `ooz.toml`, built-in harness `mini-swe-agent`, `ooz viz` |
+| `crates/ooz-daemon` | library: HTTP API, sessions and tokens, world plugins, conversations from model calls, bridge API |
+| `crates/ooz-proxy` | library: session token → route and budget, the real key, call records |
+| `crates/ooz-types`, `crates/ooz-store` | records (node, entry, session, note, label), ULIDs; the store (JSONL + `blobs/`) |
+| `crates/ooz-bridge` | the bridge inside machines: `post`, `read`, `inbox`, `channels`, `whoami` |
+| `plugins/` | world plugins in Python on official SDKs (`ooz-world-docker`, `ooz-world-e2b`), embedded in `ooz`; conformance check |
+| `examples/csvsum/` | a ready project: `ooz.toml`, the task, hidden-test judge (tests live only here), the `ping` harness |
 | `demo/m1.sh` | milestone 1 "done" as one script |

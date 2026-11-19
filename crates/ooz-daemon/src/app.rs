@@ -1,4 +1,4 @@
-//! Shared state of oozd: the store, plugin pools, live sessions and their tokens.
+//! Shared state of the daemon: the store, plugin pools, live sessions and their tokens.
 
 use crate::conv::ConvIndex;
 use crate::plugin::{PluginError, Pool};
@@ -26,44 +26,60 @@ pub struct App {
     pub tokens: Mutex<HashMap<String, String>>,
     pub project_key: String,
     pub proxy_key: String,
-    pub user: String,
-    pub cfg: Config,
+    pub http: reqwest::Client,
+    pub cfg: DaemonConfig,
 }
 
-pub struct Config {
-    pub dotenv: HashMap<String, String>,
+/// Everything the daemon needs, resolved by `ooz up` from ooz.toml and .env.
+pub struct DaemonConfig {
+    /// The project store (`.ooz/`).
     pub store: PathBuf,
-    pub repo: PathBuf,
-    pub listen_port: u16,
+    /// Where the daemon listens, e.g. `127.0.0.1:7777`.
+    pub listen: String,
+    /// Port the proxy listens on, on this host (Docker machines reach it as host.docker.internal:<port>).
     pub proxy_port: u16,
+    /// Proxy health URL, checked before every session.
+    pub proxy_health_url: String,
+    /// How remote machines reach the daemon and the proxy; else the tunnel URLs in `<store>/tunnel.json`.
+    pub public_url: Option<String>,
+    pub proxy_public_url: Option<String>,
+    /// World plugin command per backend (`docker` → `uv run --script …/ooz-world-docker.py`).
+    pub plugins: HashMap<String, Vec<String>>,
+    /// Environment for plugin processes (the project's .env).
+    pub plugin_env: HashMap<String, String>,
+    /// Directory with `<arch>/ooz-bridge` static binaries.
+    pub bridge_dir: PathBuf,
+    /// Who the CLI acts as in records (`user:<name>`).
+    pub user: String,
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+/// Limits of one session.
+#[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Limits {
-    /// Model spend in USD per session.
-    #[serde(default = "default_usd")]
-    pub usd: f64,
-    /// Wall time of one session in seconds.
-    #[serde(default = "default_wall")]
-    pub wall_s: u64,
-    /// Model calls per session.
+    /// Model spend in USD.
+    #[serde(default = "default_budget")]
+    pub budget: f64,
+    /// Wall time in seconds.
+    #[serde(default = "default_timeout")]
+    pub timeout_s: u64,
+    /// Model calls.
     #[serde(default = "default_calls")]
     pub calls: u64,
 }
-fn default_usd() -> f64 {
+fn default_budget() -> f64 {
     0.50
 }
-fn default_wall() -> u64 {
+fn default_timeout() -> u64 {
     1800
 }
 fn default_calls() -> u64 {
     300
 }
-impl Limits {
-    pub fn standard() -> Limits {
+impl Default for Limits {
+    fn default() -> Limits {
         Limits {
-            usd: default_usd(),
-            wall_s: default_wall(),
+            budget: default_budget(),
+            timeout_s: default_timeout(),
             calls: default_calls(),
         }
     }
@@ -104,72 +120,75 @@ impl App {
             .blob_put(bytes)?)
     }
 
-    /// The plugin pool of a backend: `OOZ_WORLD_<BACKEND>` (a shell command line) or the plugin in this repo.
+    /// The plugin pool of a backend, from the commands `ooz up` resolved.
     pub fn pool(&self, backend: &str) -> Result<Arc<Pool>, ApiError> {
         let mut pools = self.pools.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(p) = pools.get(backend) {
             return Ok(p.clone());
         }
-        if !backend
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '-')
-            || backend.is_empty()
-        {
-            return Err(ApiError::invalid(format!("bad backend name: {backend}")));
-        }
-        let var = format!("OOZ_WORLD_{}", backend.to_uppercase().replace('-', "_"));
-        let cmd: Vec<String> = match ooz_types::local::var(&self.cfg.dotenv, &var) {
-            Some(line) => line.split_whitespace().map(String::from).collect(),
-            None => {
-                let script = self
-                    .cfg
-                    .repo
-                    .join("plugins")
-                    .join(format!("ooz-world-{backend}"))
-                    .join(format!("ooz-world-{backend}.py"));
-                if !script.exists() {
-                    return Err(ApiError::invalid(format!(
-                        "no plugin for backend {backend} (set {var})"
-                    )));
-                }
-                vec![
-                    "uv".into(),
-                    "run".into(),
-                    "-q".into(),
-                    "--script".into(),
-                    script.to_string_lossy().into_owned(),
-                ]
-            }
-        };
-        let p = Arc::new(Pool::new(backend, cmd, self.cfg.dotenv.clone()));
+        let cmd = self.cfg.plugins.get(backend).cloned().ok_or_else(|| {
+            let known: Vec<&str> = self.cfg.plugins.keys().map(String::as_str).collect();
+            ApiError::invalid(format!(
+                "no world plugin for backend {backend:?} (known: {})",
+                known.join(", ")
+            ))
+        })?;
+        let p = Arc::new(Pool::new(backend, cmd, self.cfg.plugin_env.clone()));
         pools.insert(backend.to_string(), p.clone());
         Ok(p)
     }
 
-    /// Addresses a machine of this backend uses to reach oozd and ooz-proxy. Docker machines reach the Mac directly;
-    /// remote worlds use OOZ_PUBLIC_URL / OOZ_PROXY_PUBLIC_URL, else the tunnel URLs in <store>/tunnel.json
-    /// (scripts/tunnel.sh), read at every session start so a new tunnel needs no restart.
+    /// Addresses a machine of this backend uses to reach the daemon and the proxy. Docker machines reach this host
+    /// as host.docker.internal; remote worlds use the configured public URLs, else the tunnel URLs in
+    /// `<store>/tunnel.json`, read at every session start so a new tunnel needs no restart.
     pub fn public_urls(&self, backend: &str) -> (String, String) {
+        let port = self.cfg.listen.rsplit(':').next().unwrap_or("7777");
         if backend == "docker" {
             return (
-                format!("http://host.docker.internal:{}", self.cfg.listen_port),
+                format!("http://host.docker.internal:{port}"),
                 format!("http://host.docker.internal:{}/v1", self.cfg.proxy_port),
             );
         }
-        let tunnel: serde_json::Value = std::fs::read_to_string(self.cfg.store.join("tunnel.json"))
+        let tunnel: Value = std::fs::read_to_string(self.cfg.store.join("tunnel.json"))
             .ok()
             .and_then(|t| serde_json::from_str(&t).ok())
             .unwrap_or(Value::Null);
-        let oozd = ooz_types::local::var(&self.cfg.dotenv, "OOZ_PUBLIC_URL")
-            .or_else(|| tunnel["oozd"].as_str().map(String::from))
-            .unwrap_or_else(|| format!("http://127.0.0.1:{}", self.cfg.listen_port));
-        let proxy = ooz_types::local::var(&self.cfg.dotenv, "OOZ_PROXY_PUBLIC_URL")
+        let daemon = self
+            .cfg
+            .public_url
+            .clone()
+            .or_else(|| tunnel["daemon"].as_str().map(String::from))
+            .unwrap_or_else(|| format!("http://127.0.0.1:{port}"));
+        let proxy = self
+            .cfg
+            .proxy_public_url
+            .clone()
             .or_else(|| tunnel["proxy"].as_str().map(String::from))
             .unwrap_or_else(|| format!("http://127.0.0.1:{}/v1", self.cfg.proxy_port));
         (
-            oozd.trim_end_matches('/').to_string(),
+            daemon.trim_end_matches('/').to_string(),
             proxy.trim_end_matches('/').to_string(),
         )
+    }
+
+    /// Fails fast when the proxy is down: a session without it would only collect connection errors.
+    pub async fn check_proxy_up(&self) -> Result<(), ApiError> {
+        let url = &self.cfg.proxy_health_url;
+        match self.http.get(url).send().await {
+            Ok(r) if r.status().is_success() => Ok(()),
+            Ok(r) => Err(ApiError::new(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "proxy_unreachable",
+                format!("the ooz proxy at {url} answered {}", r.status()),
+            )),
+            Err(e) => Err(ApiError::new(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "proxy_unreachable",
+                format!(
+                    "the ooz proxy is not reachable at {url} ({e}); start it with `ooz up` or `ooz up proxy`"
+                ),
+            )),
+        }
     }
 
     pub fn check_project(&self, headers: &HeaderMap) -> Result<(), ApiError> {
@@ -296,11 +315,13 @@ impl From<serde_json::Error> for ApiError {
 
 pub type ApiResult<T> = Result<T, ApiError>;
 
-/// Fill `{a.b}` placeholders from a flat map; unknown placeholders stay as they are.
-pub fn render(template: &str, vars: &HashMap<&str, String>) -> String {
+/// Replace `${NAME}` with the value of NAME, only for names in `vars`; any other `${…}` stays as it is.
+pub fn render(template: &str, vars: &serde_json::Map<String, Value>) -> String {
     let mut out = template.to_string();
     for (k, v) in vars {
-        out = out.replace(&format!("{{{k}}}"), v);
+        if let Some(v) = v.as_str() {
+            out = out.replace(&format!("${{{k}}}"), v);
+        }
     }
     out
 }

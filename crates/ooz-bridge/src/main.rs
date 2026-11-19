@@ -1,7 +1,7 @@
 //! ooz-bridge: the agent's way out of the machine to the ooz core. Only agent tools, nothing an orchestrator does.
 //!
-//! Reads its session from the environment (OOZ_URL, OOZ_TOKEN) or /run/ooz/session.json. The token can only reach
-//! the bridge part of the core API and dies with the session.
+//! Reads its session from the environment (OOZ_URL, OOZ_SESSION_TOKEN) or /run/ooz/session.json. The token can only
+//! reach the bridge part of the daemon API and dies with the session.
 
 use serde_json::{Value, json};
 use std::time::Duration;
@@ -27,18 +27,20 @@ struct Ctx {
 }
 
 fn session() -> Result<(String, String), String> {
-    if let (Ok(u), Ok(t)) = (std::env::var("OOZ_URL"), std::env::var("OOZ_TOKEN")) {
-        if !u.is_empty() && !t.is_empty() {
-            return Ok((u, t));
-        }
+    if let (Ok(u), Ok(t)) = (std::env::var("OOZ_URL"), std::env::var("OOZ_SESSION_TOKEN"))
+        && !u.is_empty()
+        && !t.is_empty()
+    {
+        return Ok((u, t));
     }
     let text = std::fs::read_to_string("/run/ooz/session.json").map_err(|_| {
-        "no ooz session here (OOZ_URL/OOZ_TOKEN unset, /run/ooz/session.json missing)".to_string()
+        "no ooz session here (OOZ_URL/OOZ_SESSION_TOKEN unset, /run/ooz/session.json missing)"
+            .to_string()
     })?;
     let v: Value = serde_json::from_str(&text).map_err(|e| format!("bad session.json: {e}"))?;
-    match (v["oozd_url"].as_str(), v["token"].as_str()) {
+    match (v["daemon_url"].as_str(), v["session_token"].as_str()) {
         (Some(u), Some(t)) => Ok((u.to_string(), t.to_string())),
-        _ => Err("session.json lacks oozd_url or token".into()),
+        _ => Err("session.json lacks daemon_url or session_token".into()),
     }
 }
 

@@ -1,0 +1,669 @@
+//! The project: `ooz.toml` (found by walking up from the current directory), `.ooz/` next to it, `.env`, and the
+//! resolution of `--model`, `--recipe`, `--harness` and `--with` into what the daemon takes.
+
+use anyhow::{Context, Result, anyhow, bail};
+use serde::Deserialize;
+use serde::de::DeserializeOwned;
+use std::collections::{BTreeMap, HashMap};
+use std::path::{Path, PathBuf};
+
+pub const FILE: &str = "ooz.toml";
+pub const DEFAULT_IMAGE: &str = "python:3.12-slim-bookworm";
+pub const DEFAULT_WORKDIR: &str = "/work";
+pub const DEFAULT_HARNESS: &str = "mini-swe-agent";
+
+const PRESET_MINI: &str = include_str!("presets/mini-swe-agent.toml");
+const PRESET_MINI_YAML: &str = include_str!("presets/mini-ooz.yaml");
+
+fn d_budget() -> f64 {
+    0.50
+}
+fn d_timeout() -> String {
+    "30m".into()
+}
+fn d_daemon_listen() -> String {
+    "127.0.0.1:7777".into()
+}
+fn d_proxy_listen() -> String {
+    "127.0.0.1:7778".into()
+}
+fn d_api() -> String {
+    "openai-chat".into()
+}
+
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+pub struct Config {
+    /// Secrets file, relative to ooz.toml (default `.env`).
+    pub env_file: Option<String>,
+    #[serde(default)]
+    pub defaults: Defaults,
+    #[serde(default)]
+    pub limits: LimitsCfg,
+    #[serde(default)]
+    pub daemon: DaemonCfg,
+    #[serde(default)]
+    pub proxy: ProxyCfg,
+    #[serde(default)]
+    pub providers: BTreeMap<String, ProviderCfg>,
+    /// Per-backend settings, passed to the world plugin as they are (`[backends.e2b] cpu = 2`).
+    #[serde(default)]
+    pub backends: BTreeMap<String, toml::Table>,
+    #[serde(default)]
+    pub recipes: BTreeMap<String, RecipeCfg>,
+    #[serde(default)]
+    pub harnesses: BTreeMap<String, HarnessCfg>,
+    #[serde(default)]
+    pub judges: BTreeMap<String, JudgeCfg>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+pub struct Defaults {
+    pub backend: Option<String>,
+    pub model: Option<String>,
+    pub harness: Option<String>,
+    pub recipe: Option<String>,
+    pub judge: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LimitsCfg {
+    #[serde(default = "d_budget")]
+    pub budget: f64,
+    #[serde(default = "d_timeout")]
+    pub timeout: String,
+}
+impl Default for LimitsCfg {
+    fn default() -> Self {
+        LimitsCfg {
+            budget: d_budget(),
+            timeout: d_timeout(),
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DaemonCfg {
+    #[serde(default = "d_daemon_listen")]
+    pub listen: String,
+    /// How remote machines reach the daemon; else a tunnel.
+    pub public_url: Option<String>,
+}
+impl Default for DaemonCfg {
+    fn default() -> Self {
+        DaemonCfg {
+            listen: d_daemon_listen(),
+            public_url: None,
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProxyCfg {
+    #[serde(default = "d_proxy_listen")]
+    pub listen: String,
+    /// How remote machines reach the proxy (ends in /v1); else a tunnel.
+    pub public_url: Option<String>,
+    /// The daemon's address when the proxy runs on another host.
+    pub daemon_url: Option<String>,
+}
+impl Default for ProxyCfg {
+    fn default() -> Self {
+        ProxyCfg {
+            listen: d_proxy_listen(),
+            public_url: None,
+            daemon_url: None,
+        }
+    }
+}
+
+#[derive(Deserialize, Clone)]
+#[serde(deny_unknown_fields)]
+pub struct ProviderCfg {
+    pub url: String,
+    #[serde(default)]
+    pub key_env: String,
+    #[serde(default = "d_api")]
+    pub api: String,
+}
+
+/// A local file to copy into the machine: `"path"` or `{ path = "…", mode = "755" }`.
+#[derive(Deserialize, Clone)]
+#[serde(untagged)]
+pub enum FileSrc {
+    Path(String),
+    Full {
+        path: String,
+        #[serde(default)]
+        mode: Option<String>,
+    },
+}
+
+#[derive(Deserialize, Default, Clone)]
+#[serde(deny_unknown_fields)]
+pub struct RecipeCfg {
+    pub image: Option<String>,
+    pub workdir: Option<String>,
+    #[serde(default)]
+    pub setup: Vec<String>,
+    #[serde(default)]
+    pub env: BTreeMap<String, String>,
+    #[serde(default)]
+    pub files: BTreeMap<String, FileSrc>,
+}
+
+#[derive(Deserialize, Default, Clone)]
+#[serde(deny_unknown_fields)]
+pub struct HarnessCfg {
+    #[serde(default)]
+    pub source: String,
+    #[serde(default)]
+    pub version: String,
+    pub api: Option<String>,
+    #[serde(default)]
+    pub install: String,
+    pub command: Option<String>,
+    pub workdir: Option<String>,
+    #[serde(default)]
+    pub env: BTreeMap<String, String>,
+    #[serde(default)]
+    pub files: BTreeMap<String, FileSrc>,
+}
+
+#[derive(Deserialize, Clone)]
+#[serde(deny_unknown_fields)]
+pub struct JudgeCfg {
+    #[serde(default)]
+    pub files: Vec<String>,
+    pub command: String,
+    pub timeout: Option<String>,
+}
+
+/// A file ready to send: where it goes in the machine, its bytes, its mode.
+pub struct FileSpec {
+    pub path: String,
+    pub bytes: Vec<u8>,
+    pub mode: Option<String>,
+}
+
+pub struct World {
+    pub backend: String,
+    pub image: String,
+    pub workdir: String,
+    pub setup: Vec<String>,
+    pub env: BTreeMap<String, String>,
+    pub files: Vec<FileSpec>,
+    pub config: serde_json::Value,
+    pub from: String,
+}
+
+pub struct HarnessSpec {
+    pub name: String,
+    pub source: String,
+    pub version: String,
+    pub api: String,
+    pub install: String,
+    pub command: String,
+    pub workdir: Option<String>,
+    pub env: BTreeMap<String, String>,
+    pub files: Vec<FileSpec>,
+}
+
+pub struct JudgeSpec {
+    pub name: String,
+    pub source: String,
+    pub files: Vec<(String, Vec<u8>)>,
+    pub command: String,
+    pub timeout_s: u64,
+}
+
+pub struct Project {
+    pub root: PathBuf,
+    pub store: PathBuf,
+    pub cfg: Config,
+    /// Values from the env file (the process environment wins where both exist).
+    pub env: HashMap<String, String>,
+}
+
+/// A spec argument is a file when it looks like a path; otherwise a name.
+fn is_path(s: &str) -> bool {
+    s.ends_with(".toml") || s.contains('/') || s.contains('\\')
+}
+
+fn load_toml<T: DeserializeOwned>(path: &Path) -> Result<T> {
+    let text =
+        std::fs::read_to_string(path).with_context(|| format!("cannot read {}", path.display()))?;
+    toml::from_str(&text).map_err(|e| anyhow!("{}: {e}", path.display()))
+}
+
+fn read_file(base: &Path, src: &FileSrc, machine_path: &str) -> Result<FileSpec> {
+    let (p, mode) = match src {
+        FileSrc::Path(p) => (p.as_str(), None),
+        FileSrc::Full { path, mode } => (path.as_str(), mode.clone()),
+    };
+    let full = base.join(p);
+    let bytes = std::fs::read(&full)
+        .with_context(|| format!("cannot read {} (for {machine_path})", full.display()))?;
+    Ok(FileSpec {
+        path: machine_path.to_string(),
+        bytes,
+        mode,
+    })
+}
+
+/// Parse `30m`, `90s`, `1h`, `1h30m` or a plain number of seconds.
+pub fn parse_duration(s: &str) -> Result<u64> {
+    let s = s.trim();
+    if let Ok(n) = s.parse::<u64>() {
+        return Ok(n);
+    }
+    let (mut total, mut num) = (0u64, String::new());
+    for c in s.chars() {
+        if c.is_ascii_digit() {
+            num.push(c);
+            continue;
+        }
+        let n: u64 = num
+            .parse()
+            .map_err(|_| anyhow!("bad duration {s:?} (use 90s, 30m, 1h)"))?;
+        total += n * match c {
+            's' => 1,
+            'm' => 60,
+            'h' => 3600,
+            _ => bail!("bad duration {s:?} (use 90s, 30m, 1h)"),
+        };
+        num.clear();
+    }
+    if !num.is_empty() {
+        bail!("bad duration {s:?}: a number needs a unit (s, m, h)");
+    }
+    Ok(total)
+}
+
+pub fn builtin_provider(name: &str) -> Option<ProviderCfg> {
+    let (url, key) = match name {
+        "openrouter" => ("https://openrouter.ai/api/v1", "OPENROUTER_API_KEY"),
+        "openai" => ("https://api.openai.com/v1", "OPENAI_API_KEY"),
+        "anthropic" => ("https://api.anthropic.com/v1", "ANTHROPIC_API_KEY"),
+        "together" => ("https://api.together.xyz/v1", "TOGETHER_API_KEY"),
+        _ => return None,
+    };
+    Some(ProviderCfg {
+        url: url.into(),
+        key_env: key.into(),
+        api: d_api(),
+    })
+}
+
+impl Project {
+    /// Find ooz.toml in `start` or a parent directory.
+    pub fn find(start: &Path) -> Result<Project> {
+        let mut dir = start
+            .canonicalize()
+            .with_context(|| format!("no such directory {}", start.display()))?;
+        loop {
+            if dir.join(FILE).is_file() {
+                return Project::load(&dir);
+            }
+            if !dir.pop() {
+                bail!(
+                    "no {FILE} in {} or any parent directory; run `ooz init` to create one",
+                    start.display()
+                );
+            }
+        }
+    }
+
+    pub fn load(root: &Path) -> Result<Project> {
+        let cfg: Config = load_toml(&root.join(FILE))?;
+        let env_path = root.join(cfg.env_file.as_deref().unwrap_or(".env"));
+        let env = ooz_types::local::read_dotenv(&env_path);
+        Ok(Project {
+            root: root.to_path_buf(),
+            store: root.join(".ooz"),
+            cfg,
+            env,
+        })
+    }
+
+    fn local_url(listen: &str) -> String {
+        let l = listen
+            .replace("0.0.0.0", "127.0.0.1")
+            .replace("[::]", "127.0.0.1");
+        format!("http://{l}")
+    }
+
+    /// Where the CLI and a local proxy reach the daemon (`OOZ_URL` overrides).
+    pub fn daemon_url(&self) -> String {
+        std::env::var("OOZ_URL")
+            .ok()
+            .filter(|u| !u.is_empty())
+            .unwrap_or_else(|| Project::local_url(&self.cfg.daemon.listen))
+    }
+
+    pub fn proxy_url(&self) -> String {
+        Project::local_url(&self.cfg.proxy.listen)
+    }
+
+    pub fn project_key(&self) -> Result<String> {
+        std::env::var("OOZ_KEY")
+            .ok()
+            .filter(|k| !k.is_empty())
+            .or_else(|| ooz_types::local::read_key(&self.store, "project"))
+            .ok_or_else(|| {
+                anyhow!(
+                    "no project key in {}/keys; start the daemon once with `ooz up`",
+                    self.store.display()
+                )
+            })
+    }
+
+    pub fn backend(&self, flag: Option<&str>) -> String {
+        flag.map(String::from)
+            .or_else(|| self.cfg.defaults.backend.clone())
+            .unwrap_or_else(|| "docker".into())
+    }
+
+    /// `provider/name` → model route (url, key variable, name sent upstream).
+    pub fn model_route(&self, spec: Option<&str>) -> Result<serde_json::Value> {
+        let spec = spec
+            .map(String::from)
+            .or_else(|| self.cfg.defaults.model.clone())
+            .ok_or_else(|| {
+                anyhow!("no model: pass --model provider/name or set defaults.model in {FILE}")
+            })?;
+        let (provider, name) = spec
+            .split_once('/')
+            .filter(|(p, n)| !p.is_empty() && !n.is_empty())
+            .ok_or_else(|| anyhow!("model {spec:?} must be provider/name, e.g. openrouter/deepseek/deepseek-v4.1-flash-1017"))?;
+        let p = self.cfg.providers.get(provider).cloned().or_else(|| builtin_provider(provider)).ok_or_else(|| {
+            anyhow!(
+                "unknown provider {provider:?}: built in are openrouter, openai, anthropic, together; \
+                 add [providers.{provider}] with url and key_env to {FILE}"
+            )
+        })?;
+        Ok(
+            serde_json::json!({"provider": provider, "api": p.api, "url": p.url, "name": name, "key_env": p.key_env}),
+        )
+    }
+
+    /// The world for `create`: a named or file recipe, the default recipe, or (when world flags are given without
+    /// `--recipe`) only the flags. Flags change what the recipe says: image and workdir replace, setup and files add.
+    #[allow(clippy::too_many_arguments)]
+    pub fn world(
+        &self,
+        backend: Option<&str>,
+        recipe: Option<&str>,
+        image: Option<&str>,
+        setup: &[String],
+        files: &[String],
+        workdir: Option<&str>,
+    ) -> Result<World> {
+        let flags = image.is_some() || !setup.is_empty() || !files.is_empty() || workdir.is_some();
+        let name = recipe.map(String::from).or_else(|| {
+            if flags {
+                None
+            } else {
+                self.cfg.defaults.recipe.clone()
+            }
+        });
+        let (mut r, base, from) = match name.as_deref() {
+            None => (
+                RecipeCfg::default(),
+                std::env::current_dir()?,
+                "flags".to_string(),
+            ),
+            Some(n) if is_path(n) => {
+                let p = PathBuf::from(n);
+                let base = p.parent().map(Path::to_path_buf).unwrap_or_default();
+                (load_toml::<RecipeCfg>(&p)?, base, n.to_string())
+            }
+            Some(n) => (
+                self.cfg.recipes.get(n).cloned().ok_or_else(|| {
+                    anyhow!("no recipe {n:?}: add [recipes.{n}] to {FILE} or pass a .toml file")
+                })?,
+                self.root.clone(),
+                format!("recipes.{n}"),
+            ),
+        };
+        if let Some(i) = image {
+            r.image = Some(i.into());
+        }
+        if let Some(w) = workdir {
+            r.workdir = Some(w.into());
+        }
+        r.setup.extend(setup.iter().cloned());
+        let mut out_files = Vec::new();
+        for (mp, src) in &r.files {
+            out_files.push(read_file(&base, src, mp)?);
+        }
+        for f in files {
+            let (local, mp) = f
+                .split_once(':')
+                .ok_or_else(|| anyhow!("--file wants LOCAL:PATH, got {f:?}"))?;
+            out_files.push(read_file(
+                &std::env::current_dir()?,
+                &FileSrc::Path(local.into()),
+                mp,
+            )?);
+        }
+        let backend = self.backend(backend);
+        let config = self
+            .cfg
+            .backends
+            .get(&backend)
+            .map(serde_json::to_value)
+            .transpose()?
+            .unwrap_or_else(|| serde_json::json!({}));
+        Ok(World {
+            backend,
+            image: r.image.unwrap_or_else(|| DEFAULT_IMAGE.into()),
+            workdir: r.workdir.unwrap_or_else(|| DEFAULT_WORKDIR.into()),
+            setup: r.setup,
+            env: r.env,
+            files: out_files,
+            config,
+            from,
+        })
+    }
+
+    /// The harness for `create` / `fork --harness`: built-in preset, `[harnesses.NAME]`, a file, or only
+    /// `--install` / `--command`.
+    pub fn harness(
+        &self,
+        name: Option<&str>,
+        install: Option<&str>,
+        command: Option<&str>,
+        use_default: bool,
+    ) -> Result<HarnessSpec> {
+        let flags = install.is_some() || command.is_some();
+        let name = name.map(String::from).or_else(|| {
+            if flags || !use_default {
+                None
+            } else {
+                Some(
+                    self.cfg
+                        .defaults
+                        .harness
+                        .clone()
+                        .unwrap_or_else(|| DEFAULT_HARNESS.into()),
+                )
+            }
+        });
+        let (h, files, label) = match name.as_deref() {
+            None => (HarnessCfg::default(), Vec::new(), "flags".to_string()),
+            Some(DEFAULT_HARNESS) if !self.cfg.harnesses.contains_key(DEFAULT_HARNESS) => {
+                let h: HarnessCfg = toml::from_str(PRESET_MINI).expect("built-in preset parses");
+                let files = vec![FileSpec {
+                    path: "/opt/ooz/mini-ooz.yaml".into(),
+                    bytes: PRESET_MINI_YAML.as_bytes().to_vec(),
+                    mode: None,
+                }];
+                (
+                    HarnessCfg {
+                        files: BTreeMap::new(),
+                        ..h
+                    },
+                    files,
+                    DEFAULT_HARNESS.to_string(),
+                )
+            }
+            Some(n) if is_path(n) => {
+                let p = PathBuf::from(n);
+                let base = p.parent().map(Path::to_path_buf).unwrap_or_default();
+                let h: HarnessCfg = load_toml(&p)?;
+                let files = h
+                    .files
+                    .iter()
+                    .map(|(mp, src)| read_file(&base, src, mp))
+                    .collect::<Result<Vec<_>>>()?;
+                (h, files, n.to_string())
+            }
+            Some(n) => {
+                let h = self.cfg.harnesses.get(n).cloned().ok_or_else(|| {
+                    anyhow!("no harness {n:?}: built in is {DEFAULT_HARNESS}; add [harnesses.{n}] to {FILE} or pass a .toml file")
+                })?;
+                let files = h
+                    .files
+                    .iter()
+                    .map(|(mp, src)| read_file(&self.root, src, mp))
+                    .collect::<Result<Vec<_>>>()?;
+                (h, files, n.to_string())
+            }
+        };
+        let command = command
+            .map(String::from)
+            .or(h.command.clone())
+            .ok_or_else(|| anyhow!("harness {label} has no command"))?;
+        for k in h.env.keys() {
+            if k.starts_with("OOZ_") {
+                bail!("{k} in harness {label}: OOZ_* variables are set by the daemon");
+            }
+        }
+        Ok(HarnessSpec {
+            name: label,
+            source: h.source,
+            version: h.version,
+            api: h.api.unwrap_or_else(d_api),
+            install: install.map(String::from).unwrap_or(h.install),
+            command,
+            workdir: h.workdir,
+            env: h.env,
+            files,
+        })
+    }
+
+    pub fn judge(&self, with: Option<&str>) -> Result<JudgeSpec> {
+        let name = with
+            .map(String::from)
+            .or_else(|| self.cfg.defaults.judge.clone())
+            .ok_or_else(|| {
+                anyhow!("no judge: pass --with NAME|FILE or set defaults.judge in {FILE}")
+            })?;
+        let (j, base, label) =
+            if is_path(&name) {
+                let p = PathBuf::from(&name);
+                let stem = p
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("judge")
+                    .to_string();
+                (
+                    load_toml::<JudgeCfg>(&p)?,
+                    p.parent().map(Path::to_path_buf).unwrap_or_default(),
+                    stem,
+                )
+            } else {
+                let j =
+                    self.cfg.judges.get(&name).cloned().ok_or_else(|| {
+                        anyhow!("no judge {name:?}: add [judges.{name}] to {FILE}")
+                    })?;
+                (j, self.root.clone(), name.clone())
+            };
+        let mut files = Vec::new();
+        for f in &j.files {
+            let full = base.join(f);
+            let bytes = std::fs::read(&full)
+                .with_context(|| format!("cannot read judge file {}", full.display()))?;
+            let fname = Path::new(f)
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or(f)
+                .to_string();
+            files.push((fname, bytes));
+        }
+        Ok(JudgeSpec {
+            name: label,
+            source: name,
+            files,
+            command: j.command,
+            timeout_s: j
+                .timeout
+                .as_deref()
+                .map(parse_duration)
+                .transpose()?
+                .unwrap_or(600),
+        })
+    }
+
+    /// Session limits: flags over `[limits]`.
+    pub fn limits(&self, budget: Option<f64>, timeout: Option<&str>) -> Result<serde_json::Value> {
+        let timeout_s = parse_duration(timeout.unwrap_or(&self.cfg.limits.timeout))?;
+        Ok(
+            serde_json::json!({"budget": budget.unwrap_or(self.cfg.limits.budget), "timeout_s": timeout_s}),
+        )
+    }
+}
+
+/// The ooz.toml `ooz init` writes: every default spelled out, so the file doubles as documentation.
+pub const INIT_TOML: &str = r#"# ooz project. `ooz up` starts the daemon and the model proxy; secrets go in .env next to this file.
+# Every value below is the default; delete what you do not change.
+
+[defaults]
+backend = "docker"                                    # where machines run: docker, e2b
+model = "openrouter/deepseek/deepseek-v4.1-flash-1017" # provider/name; built in: openrouter, openai, anthropic, together
+harness = "mini-swe-agent"                            # built-in harness, or a [harnesses.NAME] below
+# recipe = "NAME"                                     # a [recipes.NAME] below; without it: image python:3.12-slim-bookworm
+# judge = "NAME"                                      # a [judges.NAME] below
+
+[limits]                                              # per session; `ooz run --budget/--timeout` override
+budget = 0.50                                         # USD of model calls
+timeout = "30m"
+
+[daemon]
+listen = "127.0.0.1:7777"
+# public_url = "https://…"                            # how remote machines reach the daemon; else `ooz up` opens a tunnel
+
+[proxy]
+listen = "127.0.0.1:7778"
+# public_url = "https://…/v1"                         # how remote machines reach the proxy; else a tunnel
+
+# [providers.local]                                   # any OpenAI-compatible endpoint; then --model local/<name>
+# url = "http://127.0.0.1:8080/v1"
+# key_env = "LOCAL_LLM_KEY"                           # variable in .env holding its key
+
+# [backends.e2b]                                      # passed to the e2b world plugin as it is
+# cpu = 2
+# memory_mb = 4096
+
+# [recipes.NAME]                                      # the machine: like a Dockerfile
+# image = "python:3.12-slim-bookworm"
+# workdir = "/work"
+# setup = ["apt-get update && apt-get install -y git"]   # run once while building, as root
+# files = { "/work/TASK.md" = "TASK.md" }               # machine path = local file
+
+# [harnesses.NAME]                                    # the agent program
+# install = "pip install my-agent"                    # once, at the end of create
+# command = "my-agent --task \"$OOZ_TASK\""             # every session
+# env = { MY_SETTING = "1" }
+# files = { "/opt/ooz/config.yaml" = "config.yaml" }  # ${OOZ_…} inside is filled per session
+
+# [judges.NAME]                                       # scores a node, no AI
+# files = ["judge/tests.sh"]                          # copied to /judge/ in a fresh copy of the machine
+# command = "sh /judge/tests.sh"                      # last stdout line: {"score": 0..1, ...}
+# timeout = "10m"
+"#;
