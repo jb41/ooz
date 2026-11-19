@@ -323,17 +323,17 @@ async fn stream_records(
     Query(q): Query<StreamQ>,
 ) -> ApiResult<Sse<impl Stream<Item = Result<Event, Infallible>>>> {
     app.check_project(&h)?;
-    // Subscribe before reading the backlog so nothing falls between the two; duplicates are skipped by ID.
+    // Subscribe before reading the backlog so nothing falls between the two. A live event is skipped only if the
+    // backlog already sent it: comparing IDs would drop a record with an older ID appended late (a session's ID is
+    // made before its machine is up).
     let rx = app.events.subscribe();
     let backlog: Vec<Record> = {
         let st = app.store.lock().unwrap_or_else(|e| e.into_inner());
         st.scan(None, q.after.as_deref()).cloned().collect()
     };
-    let last = backlog
-        .last()
-        .map(|r| r.id().to_string())
-        .or(q.after.clone())
-        .unwrap_or_default();
+    let sent: std::collections::HashSet<String> =
+        backlog.iter().map(|r| r.id().to_string()).collect();
+    let sent = std::sync::Arc::new(sent);
     let ev = |r: &Record| {
         Ok(Event::default()
             .id(r.id())
@@ -342,10 +342,10 @@ async fn stream_records(
     };
     let head = stream::iter(backlog.iter().map(ev).collect::<Vec<_>>());
     let live = BroadcastStream::new(rx).filter_map(move |r| {
-        let last = last.clone();
+        let sent = sent.clone();
         async move {
             match r {
-                Ok(r) if r.id() > last.as_str() => Some(Ok(Event::default()
+                Ok(r) if !sent.contains(r.id()) => Some(Ok(Event::default()
                     .id(r.id())
                     .event("record")
                     .data(serde_json::to_string(&r).unwrap_or_default()))),

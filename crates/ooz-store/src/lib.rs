@@ -6,7 +6,7 @@
 
 use ooz_types::{Entry, Kind, Label, Node, Note, Record, Session};
 use sha2::{Digest, Sha256};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fs::{self, File, OpenOptions};
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
@@ -37,8 +37,9 @@ pub struct Store {
     dir: PathBuf,
     durable: bool,
     files: HashMap<Kind, File>,
-    recs: Vec<Record>,
-    by_id: HashMap<String, usize>,
+    /// Every record by ID. ULIDs sort by time, so iteration is in ID order even when a record with an older ID is
+    /// appended after a newer one (a session's ID is made before its machine is up).
+    recs: BTreeMap<String, Record>,
     children: HashMap<String, Vec<String>>,
     notes_by_node: HashMap<String, Vec<String>>,
     entries_by: HashMap<String, Vec<String>>,
@@ -82,8 +83,7 @@ impl Store {
             dir,
             durable: true,
             files,
-            recs: Vec::new(),
-            by_id: HashMap::new(),
+            recs: BTreeMap::new(),
             children: HashMap::new(),
             notes_by_node: HashMap::new(),
             entries_by: HashMap::new(),
@@ -117,7 +117,7 @@ impl Store {
 
     /// Append a record: check its references, write one line, update indexes.
     pub fn append(&mut self, rec: Record) -> Result<&Record> {
-        if self.by_id.contains_key(rec.id()) {
+        if self.recs.contains_key(rec.id()) {
             return Err(StoreError::Duplicate(rec.id().to_string()));
         }
         self.check_refs(&rec)?;
@@ -131,8 +131,8 @@ impl Store {
         if self.durable {
             f.sync_data()?;
         }
-        let idx = self.index(rec)?;
-        Ok(&self.recs[idx])
+        let id = self.index(rec)?;
+        Ok(self.recs.get(&id).expect("just inserted"))
     }
 
     fn check_refs(&self, rec: &Record) -> Result<()> {
@@ -195,9 +195,9 @@ impl Store {
         Ok(())
     }
 
-    fn index(&mut self, rec: Record) -> Result<usize> {
+    fn index(&mut self, rec: Record) -> Result<String> {
         let id = rec.id().to_string();
-        if self.by_id.contains_key(&id) {
+        if self.recs.contains_key(&id) {
             return Err(StoreError::Duplicate(id));
         }
         match &rec {
@@ -234,16 +234,14 @@ impl Store {
                 self.labels.insert(l.label.clone(), l.node.clone());
             }
         }
-        self.recs.push(rec);
-        let idx = self.recs.len() - 1;
-        self.by_id.insert(id, idx);
-        Ok(idx)
+        self.recs.insert(id.clone(), rec);
+        Ok(id)
     }
 
     // ---------- reads ----------
 
     pub fn get(&self, id: &str) -> Option<&Record> {
-        self.by_id.get(id).map(|&i| &self.recs[i])
+        self.recs.get(id)
     }
 
     pub fn node(&self, id: &str) -> Option<&Node> {
@@ -290,12 +288,15 @@ impl Store {
         kind: Option<Kind>,
         after: Option<&str>,
     ) -> impl Iterator<Item = &'s Record> + use<'s> {
-        let start = match after {
-            Some(a) => self.recs.partition_point(|r| r.id() <= a),
-            None => 0,
+        use std::ops::Bound;
+        let range = match after {
+            Some(a) => self
+                .recs
+                .range::<str, _>((Bound::Excluded(a), Bound::Unbounded)),
+            None => self.recs.range::<str, _>(..),
         };
-        self.recs[start..]
-            .iter()
+        range
+            .map(|(_, r)| r)
             .filter(move |r| kind.is_none_or(|k| r.kind() == k))
     }
 
@@ -601,6 +602,35 @@ mod tests {
         assert_eq!(st.scan(Some(Kind::Node), None).count(), 3);
         assert_eq!(st.scan(None, Some(&n1)).count(), 4);
         assert_eq!(st.next_entries(&e1).len(), 1);
+    }
+
+    #[test]
+    fn scan_stays_in_id_order_when_an_older_id_arrives_late() {
+        let dir = tmpdir("order");
+        let mut st = Store::open(&dir).unwrap();
+        st.set_durable(false);
+        let early = new_id(); // like a session ID made before its machine is up
+        let n = node(vec![], NodeOp::Create, vec![]);
+        let n_id = n.id().to_string();
+        st.append(n).unwrap();
+        st.append(Record::Session(Session::Start {
+            id: early.clone(),
+            by: "user:test".into(),
+            from: n_id.clone(),
+            sandbox: "c1".into(),
+            data: Data::new(),
+        }))
+        .unwrap();
+        let all: Vec<&str> = st.scan(None, None).map(|r| r.id()).collect();
+        assert_eq!(all, vec![early.as_str(), n_id.as_str()]);
+        let after: Vec<&str> = st.scan(None, Some(&early)).map(|r| r.id()).collect();
+        assert_eq!(after, vec![n_id.as_str()]);
+        drop(st);
+        let st = Store::open(&dir).unwrap();
+        assert_eq!(
+            st.scan(None, None).map(|r| r.id()).collect::<Vec<_>>(),
+            vec![early.as_str(), n_id.as_str()]
+        );
     }
 
     #[test]

@@ -583,6 +583,14 @@ fn init(dir: &std::path::Path, backend: &str, force: bool) -> Result<()> {
     Ok(())
 }
 
+/// IDs given as one argument with spaces or newlines (e.g. `ooz wait "$S"`, or `$S` in zsh, which does not split
+/// variables) count as several IDs.
+fn split_ids(args: Vec<String>) -> Vec<String> {
+    args.iter()
+        .flat_map(|a| a.split_whitespace().map(String::from))
+        .collect()
+}
+
 async fn command(p: &Project, c: &Client, out: &Out, cmd: Cmd) -> Result<()> {
     match cmd {
         Cmd::Create(a) => {
@@ -678,6 +686,7 @@ async fn command(p: &Project, c: &Client, out: &Out, cmd: Cmd) -> Result<()> {
             finish(c, out, started, s.detach).await?;
         }
         Cmd::Stop { sessions } => {
+            let sessions = split_ids(sessions);
             let mut res = Vec::new();
             for s in sessions {
                 res.push(c.post(&format!("/v1/sessions/{s}/stop"), json!({})).await?);
@@ -697,10 +706,12 @@ async fn command(p: &Project, c: &Client, out: &Out, cmd: Cmd) -> Result<()> {
             );
         }
         Cmd::Wait { sessions } => {
+            let sessions = split_ids(sessions);
             let v = Value::Array(wait_sessions(c, &sessions, out.quiet).await?);
             out.show(&v, |v| ids_of(v, "/node"), pretty::results);
         }
         Cmd::Judge { nodes, with } => {
+            let nodes = split_ids(nodes);
             let j = p.judge(with.as_deref())?;
             let mut hasher = Sha256::new();
             let mut files = Map::new();
