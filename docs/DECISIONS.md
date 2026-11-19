@@ -166,3 +166,9 @@ with a macOS command (`fm` is taken by the Apple Foundation Models CLI).
 - The same source generates the website docs: one text, two outputs, no drift.
 - The docs are rich (examples for every case) and change with the code in the same commit; tests keep the examples
   true (see BACKLOG.md).
+
+## `ooz run` moves the label it ran from (Michał, 2026-11-19)
+
+Like a commit moves a git branch: `ooz run <label>` moves that label to the new node when the session ends;
+`ooz run <node ID>` moves no label (like a detached HEAD). `--label NAME` puts NAME on the new node instead;
+`--no-label` leaves every label in place. `ooz fork` never moves labels (forks are new branches).

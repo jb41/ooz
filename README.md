@@ -12,7 +12,7 @@ scripts/build-bridge.sh                       # static ooz-bridge binaries for m
 cp -R examples/csvsum ~/ooz-play && cd ~/ooz-play && ln -s ~/code/ooz/.env .env   # .env: OPENROUTER_API_KEY
 ooz up -d                                     # the daemon and the model proxy, in the background
 ooz create --label csv-1                      # machine + harness from ooz.toml, frozen into a node
-ooz run csv-1 --label csv-1                   # the agent works; its machine freezes into a new node
+ooz run csv-1                                 # the agent works; csv-1 moves to the new node, like a git branch
 ooz fork csv-1 -n 3                           # three copies from that moment
 ooz judge $(ooz ls -q)                        # hidden tests on every tip
 ooz history csv-1 ; ooz viz --open ; ooz down
@@ -33,12 +33,25 @@ New project: `ooz init` writes a commented `ooz.toml`. `ooz --help` lists every 
 | [docs/map/](docs/map/) | map of what runs where (17.11 design, older names): https://claude.ai/artifact/KWB9sbgXDLcvTF9i3mwXZc |
 | [docs/explorer/](docs/explorer/) | store explorer on a made-up scenario: https://claude.ai/artifact/WRHqWLAw9vaeXmcdbfb3hn |
 
-## Build
+## Tests
+
+No CI yet; run these by hand before a commit that touches the area.
 
 ```sh
-cargo test          # Rust 1.99.1 from rust-toolchain.toml
-python3 plugins/conformance.py --recipe '{"image":"debian:bookworm-slim"}' -- uv run -q --script plugins/ooz-world-docker/ooz-world-docker.py
+cargo fmt && cargo clippy --all-targets && cargo test     # unit tests: records, store, conversation matching,
+                                                          # proxy stream assembly, .env parsing
+python3 plugins/conformance.py --recipe '{"image":"debian:bookworm-slim"}' -- \
+  uv run -q --script plugins/ooz-world-docker/ooz-world-docker.py   # world plugin protocol, needs Docker, ~5 s
+examples/csvsum/check-tests.sh                            # the task's hidden tests: naive 3/8, reference 8/8
+demo/m1.sh docker                                         # end to end with real models: ~15 min, ~$0.20
 ```
+
+More tests worth adding are listed in docs/BACKLOG.md ("Tests worth adding").
+
+## Build
+
+`cargo build --release` gives `target/release/ooz` (Rust 1.99.1 from rust-toolchain.toml). `scripts/build-bridge.sh`
+builds the static `ooz-bridge` binaries the daemon uploads into machines (in Docker; once, and after bridge changes).
 
 | directory | contents |
 |---|---|

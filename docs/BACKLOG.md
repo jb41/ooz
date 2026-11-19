@@ -2,12 +2,68 @@
 
 Agreed work that waits for its moment. Newest first.
 
+## More built-in model providers, then GitHub issues (agreed 2026-11-19)
+
+Today four providers are built in (URL and key variable in the binary): openrouter, openai, anthropic, together.
+Add the common OpenAI-compatible ones so `--model <provider>/<model>` works with only a key in `.env`, and test each
+with the `ping` harness (two calls, a tool call, cents or less). Candidates, each to be checked against the
+provider's docs before it goes in: parasail (`https://api.parasail.io/v1`, `PARASAIL_API_KEY`), hf / Hugging Face
+Inference Providers (`https://router.huggingface.co/v1`, `HF_TOKEN`), do / DigitalOcean serverless inference
+(`https://inference.do-ai.run/v1`, model access key), groq, fireworks, deepinfra, mistral, deepseek (direct),
+cerebras, novita. Then open one GitHub issue per provider in jb41/ooz for ourselves, with the check list:
+URL, key variable, a model name, ping result, quirks.
+
+## `ooz backend` / `ooz provider` commands (proposed 2026-11-19)
+
+So an agent can add and verify a provider without the repo: `ooz backend ls` (built in or from ooz.toml),
+`ooz backend test NAME` (the plugin conformance check, now `plugins/conformance.py`, built into the binary),
+`ooz provider ls`, `ooz provider test NAME/model` (two calls through the proxy). Naming follows `docker plugin ls`,
+`docker context ls`.
+
+## Budget and time in `ooz ps` and `ooz show <session>` (agreed 2026-11-19)
+
+The data exists (`spent_usd` and `calls` of live sessions; `start.data.limits` with budget and timeout; the stop
+record with spent, calls, seconds); the text output hides it. Target:
+
+```
+$ ooz ps
+SESSION                     STATUS   FROM                        SPENT / BUDGET   CALLS  TIME / TIMEOUT  MACHINE
+01M7SC189ZC6BQBWZ4QVPBG7NK  running  01M7SC17Y3M58734WKAXNB9H1R  $0.0088 / $0.30  15     2m13s / 15m     3f1a9c2b
+
+$ ooz show 01M7SC189ZC6BQBWZ4QVPBG7NK
+session 01M7SC189ZC6BQBWZ4QVPBG7NK  stopped (exit 0)  from 01M7SC17…  → node 01M7SC7W…
+  spent $0.0191 / $0.30   calls 30 / 300   time 3m33s / 15m   entries 62
+```
+
+Today `ooz ps` prints `ID  status  from <node>  machine <id>  node -` and `ooz show <session>` prints the start
+record and `entries N live false`. A table header like `docker ps`; `-q` and `--json` unchanged.
+
+## Tests worth adding (proposed 2026-11-19)
+
+Tests that catch real breakage, not coverage for its own sake:
+- **Daemon flows without Docker:** a fake world plugin (in-memory machines, snapshots as copied directories) so
+  create → run → fork → judge → label run in `cargo test` in seconds, including stop reasons (exit, timeout, budget,
+  harness fails to start) and the proxy-down refusal.
+- **Proxy against a fake upstream:** streaming pass-through and message assembly, 402 when the budget is spent, 401
+  when the upstream key is missing, the call record reaching the daemon.
+- **Store after a crash:** a half-written last line in a JSONL file must not make the store unreadable (today
+  `Store::open` would fail on it); repair or skip it, with a test.
+- **CLI help snapshots:** golden files of `ooz --help` and each `ooz <command> --help`, so an interface change is
+  always a visible diff (agents depend on it).
+- **Config examples parse:** the `ooz init` template and `examples/csvsum/ooz.toml` load with `deny_unknown_fields`.
+- **Docker smoke without a model:** create / run / fork / judge / label on `debian:bookworm-slim` with `--command`
+  (about 30 s, free), runnable with one command when Docker is up.
+- The docs tests from "Help topics and docs tests" below.
+
 ## Help topics and docs tests (agreed 2026-11-19)
 
 The decision is in DECISIONS.md ("Documentation lives in the binary"). Work:
 - `ooz help` (commands + topics) and `ooz help <topic>`; topic texts as Markdown files in the `ooz` crate, embedded.
-- `ooz help backends` covers the plugin protocol (12 methods with parameters) and points at the working example the
-  binary writes to `.ooz/plugins/ooz-world-docker.py`; `ooz help providers` shows `[providers.X]` for real services.
+- `ooz help backends` teaches writing a world plugin end to end, so an agent somewhere can add a sandbox provider
+  alone: the protocol (12 methods with parameters and errors), a complete minimal plugin to copy, the working Docker
+  plugin the binary writes to `.ooz/plugins/ooz-world-docker.py`, how to register it (`[backends.X] command`), how to
+  check it (`ooz backend test X`), what a provider must offer for fork to work (snapshot of a running machine, many
+  machines from one snapshot). `ooz help providers` shows `[providers.X]` for real services.
 - Hints in errors: unknown provider, unknown backend, no harness, no judge, missing key, proxy down.
 - Tests: every `ooz …` example in the topics parses with the CLI definition; every TOML example parses as ooz.toml /
   recipe / harness / judge (`deny_unknown_fields` catches renamed keys); every ooz.toml key appears in
@@ -20,10 +76,6 @@ key in `.env` (the proxy reads `.env` at start). A new `[providers.X]` with a ke
 Plan: the daemon re-reads `ooz.toml` when it meets an unknown backend; the proxy re-reads `.env` when a route's
 `key_env` is missing. Possible: both are lookups on a miss, no shared state to rebuild.
 
-## Budget in `ooz ps` and `ooz show <session>` (proposed 2026-11-19)
-
-The data is there (`spent_usd`, `calls`, `start.data.limits`); text output does not show it. Proposed `ooz ps`:
-`SESSION  STATUS  FROM  SPENT / BUDGET  CALLS  TIME / TIMEOUT  MACHINE`.
 
 ## Fork self (agreed possible 2026-11-19)
 

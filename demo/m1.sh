@@ -31,7 +31,7 @@ say "1. create: machine from recipes.csvsum, mini-swe-agent installed, disk froz
 ooz create --label csv-1
 
 say "2. run: the agent does the task; the label follows it"
-ooz run csv-1 --label csv-1
+ooz run csv-1
 N1=$(ooz show csv-1 -q)
 
 say "3. fork N1 twice (same model) and once with qwen, all in the background"

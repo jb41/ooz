@@ -22,7 +22,7 @@ A session is one run of the harness from a node; when it ends, the machine is fr
 const FLOW: &str = "Typical flow (inside a directory with ooz.toml):
   ooz up -d                              start the daemon and the proxy in the background
   ooz create --label a                   build a machine from the defaults in ooz.toml
-  ooz run a --task \"Fix the tests\" --label a   run the agent; the label follows it to the new node
+  ooz run a --task \"Fix the tests\"     run the agent; label a moves to the new node, like a git branch
   ooz fork a -n 3 -d -q                  three sessions from that node, in the background; prints their IDs
   ooz wait <session>...                  wait for them; prints the new nodes
   ooz judge $(ooz ls -q --under a)       score the new nodes
@@ -92,14 +92,20 @@ enum Cmd {
     /// Build a machine, install a harness, freeze it into a node
     Create(CreateArgs),
     /// Run the harness from a node; prints the new node when it ends
+    #[command(
+        long_about = "Run the harness from a node; prints the new node when it ends.\n\nRun from a label and the label moves to the new node when the session ends, like a commit moves a git branch. Run from a node ID and no label moves."
+    )]
     Run {
         /// Node ID or label
         node: String,
         #[command(flatten)]
         s: SessionArgs,
-        /// Move this label to the new node when the session ends
-        #[arg(long)]
+        /// Put this label on the new node instead of moving the one you ran from
+        #[arg(long, conflicts_with = "no_label")]
         label: Option<String>,
+        /// Leave every label where it is
+        #[arg(long)]
+        no_label: bool,
     },
     /// Run several sessions from one node, optionally with another model or harness
     Fork {
@@ -614,11 +620,28 @@ async fn command(p: &Project, c: &Client, out: &Out, cmd: Cmd) -> Result<()> {
             let node = c.post("/v1/nodes", body).await?;
             out.show(&node, |v| ids_of(v, "/id"), pretty::node_print);
         }
-        Cmd::Run { node, s, label } => {
+        Cmd::Run {
+            node,
+            s,
+            label,
+            no_label,
+        } => {
             let id = c.resolve(&node).await?;
+            // Like a commit on a branch: running from a label moves that label to the new node.
+            let advance = match (label, no_label) {
+                (Some(l), _) => Some(l),
+                (None, true) => None,
+                (None, false) => (node != id).then(|| node.clone()),
+            };
+            if let Some(a) = &advance
+                && !out.quiet
+                && !out.json
+            {
+                eprintln!("label {a} moves to the new node when the session ends");
+            }
             let mut b = session_body(p, &s)?;
             b.insert("n".into(), json!(1));
-            b.insert("advance".into(), json!(label));
+            b.insert("advance".into(), json!(advance));
             let started = c
                 .post(&format!("/v1/nodes/{id}/fork"), Value::Object(b))
                 .await?;

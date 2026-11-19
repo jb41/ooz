@@ -55,14 +55,15 @@ uses it). Both stay on the Mac. `ooz status` in T4 shows both services, their ad
 
 ```sh
 ooz create --image python:3.12-slim-bookworm --harness ping --label ping
-ooz run ping --label ping
+ooz run ping
 ooz cat $(ooz show ping --json | jq -r .made_by.stop.data.stdout)
 ```
 
 `--image` without `--recipe` means "only this image, not the default recipe". `--harness ping` is `[harnesses.ping]`
 in `ooz.toml`: a 60-line Python script (`ping.py`) that makes two model calls, a tool call and an answer.
-`--label ping` on `run` moves the label to the node the session writes; without it, `ping` stays on the `create`
-node, which no session made.
+`ooz run ping` runs from a label, so the label moves to the node the session writes, like a commit moves a git
+branch (`ooz run <node ID>` moves no label; `--label NAME` names the new node instead; `--no-label` keeps labels
+where they are).
 
 - T1: `create` brings up a container, uploads the bridge, freezes it (`docker commit`), destroys it. `run` restores
   the snapshot into `ooz-s-…`, writes `/run/ooz/session.json` and `/opt/ooz/ping.py`, starts the script; two
@@ -101,10 +102,10 @@ jq . .ooz/nodes.jsonl                                           # the store is p
 ## Step 2: run the agent
 
 ```sh
-ooz run csv-1 --label csv-1
+ooz run csv-1
 ```
 
-No `--task`, so the harness reads `/work/TASK.md`. `--label csv-1` makes the label follow the agent.
+No `--task`, so the harness reads `/work/TASK.md`. The label `csv-1` follows the agent to the new node.
 
 1. T1: restore into `ooz-s-<6 chars>-…`, a new session token (only its fingerprint goes into the start record),
    `session.json` and `/opt/ooz/mini-ooz.yaml` written (with `${OOZ_MODEL_NAME}` filled), `mini` started.
