@@ -2,6 +2,15 @@
 
 Agreed work that waits for its moment. Newest first.
 
+## `ooz down` with sessions running (found 2026-11-20)
+
+`ooz down` stops the daemon even when sessions run; their machines keep running until the next `ooz up`, which now
+freezes them into nodes (`rescue_open_sessions`). If the project is never started again, the machines leak (13
+containers leaked this way in a test project). `ooz down` should list running sessions and ask, or offer `--stop`
+(freeze them into nodes first, like `ooz stop`). Related: re-attach instead of freeze after a restart (the session
+token is in the machine's `/run/ooz/session.json`, the process in `/var/lib/ooz/proc/`), so a daemon restart does not
+end sessions at all.
+
 ## More built-in model providers, then GitHub issues (agreed 2026-11-19)
 
 Today four providers are built in (URL and key variable in the binary): openrouter, openai, anthropic, together.
