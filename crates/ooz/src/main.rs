@@ -96,7 +96,7 @@ enum Cmd {
         long_about = "Run the harness from a node; prints the new node when it ends.\n\nRun from a label and the label moves to the new node when the session ends, like a commit moves a git branch. Run from a node ID and no label moves."
     )]
     Run {
-        /// Node ID or label
+        /// Node ID, label, or the ID of an ended session (its node)
         node: String,
         #[command(flatten)]
         s: SessionArgs,
@@ -109,7 +109,7 @@ enum Cmd {
     },
     /// Run several sessions from one node, optionally with another model or harness
     Fork {
-        /// Node ID or label
+        /// Node ID, label, or the ID of an ended session (its node)
         node: String,
         /// Number of sessions
         #[arg(short = 'n', default_value_t = 1)]
@@ -343,11 +343,41 @@ impl Client {
     }
     /// A node ID from an ID or a label.
     async fn resolve(&self, id: &str) -> Result<String> {
+        Ok(self.resolve_node(id).await?.0)
+    }
+
+    /// The node an argument names: a node ID, a label (→ its node), or a session ID (→ the node that session wrote
+    /// when it ended). The flag says whether the argument was a label.
+    async fn resolve_node(&self, id: &str) -> Result<(String, bool)> {
         let v = self.get(&format!("/v1/show/{}", enc(id))).await?;
-        v.pointer("/record/rec/id")
+        let rec_id = v
+            .pointer("/record/rec/id")
             .and_then(Value::as_str)
-            .map(String::from)
-            .ok_or_else(|| anyhow!("{id}: no such record"))
+            .unwrap_or("");
+        match v.pointer("/record/kind").and_then(Value::as_str) {
+            Some("node") => Ok((rec_id.to_string(), rec_id != id)),
+            Some("session") => {
+                let stop = &v["stop"];
+                if stop.is_null() {
+                    bail!(
+                        "session {id} is still running; `ooz wait {id}` waits for it and prints its node"
+                    );
+                }
+                match stop["node"].as_str() {
+                    Some(n) => Ok((n.to_string(), false)),
+                    None => bail!(
+                        "session {id} ended without a node ({}{})",
+                        stop["reason"].as_str().unwrap_or("?"),
+                        stop.pointer("/data/error")
+                            .and_then(Value::as_str)
+                            .map(|e| format!(": {e}"))
+                            .unwrap_or_default()
+                    ),
+                }
+            }
+            Some(k) => bail!("{id} is a {k}, not a node, label or session"),
+            None => bail!("{id}: no such node, label or session"),
+        }
     }
     /// Store bytes as a blob, return the `blob:sha256:…` reference.
     async fn blob(&self, bytes: Vec<u8>) -> Result<String> {
@@ -634,12 +664,12 @@ async fn command(p: &Project, c: &Client, out: &Out, cmd: Cmd) -> Result<()> {
             label,
             no_label,
         } => {
-            let id = c.resolve(&node).await?;
+            let (id, from_label) = c.resolve_node(&node).await?;
             // Like a commit on a branch: running from a label moves that label to the new node.
             let advance = match (label, no_label) {
                 (Some(l), _) => Some(l),
                 (None, true) => None,
-                (None, false) => (node != id).then(|| node.clone()),
+                (None, false) => from_label.then(|| node.clone()),
             };
             if let Some(a) = &advance
                 && !out.quiet

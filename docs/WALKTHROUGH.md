@@ -145,7 +145,9 @@ ooz ps
 ooz wait $S
 ```
 
-- `-d` returns the session IDs at once (`-q` prints only them); `ooz wait` waits and prints the new nodes.
+- `-d` returns the session IDs at once (`-q` prints only them). A session is one run; its node exists only when it
+  ends. `ooz wait` runs nothing: it watches until the sessions end (at once if they already have) and prints their
+  nodes. Commands that take a node also take an ended session's ID and use the node it wrote.
 - T3: three `ooz-s-…` containers, each restored from N1's snapshot.
 - T1: the Qwen fork first writes a `fork` node (same snapshot, model swapped, nothing ran); `proxy |` lines of three
   sessions interleave; Qwen goes to another OpenRouter provider.

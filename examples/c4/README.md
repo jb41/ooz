@@ -40,12 +40,15 @@ M1=or-pinned/openai/gpt-oss-20b
 M2=openrouter/openai/gpt-oss-120b
 M3=openrouter/meta-llama/llama-3.3-70b-instruct
 M4=openrouter/mistralai/mistral-small-3.2-24b-instruct
-for m in $M1 $M2 $M3 $M4; do ooz fork start --model $m -n 2 --why "round 1" -d -q; done > r1.txt
+for m in $M1 $M2 $M3 $M4; do ooz fork start --model $m -n 2 --why "round 1" -d -q; done > r1-sessions.txt
 ooz ps                       # eight sessions; T3 shows eight machines, T1 four models talking at once
-ooz wait $(cat r1.txt)       # one line per session: node, calls, cost, time
+ooz wait $(cat r1-sessions.txt)   # watches the sessions until they end; one line per session: node, calls, cost, time
 ```
 
-Each `fork --model` first writes a fork node (the start node with that model), then two sessions from it. While it
+`ooz fork -d -q` prints session IDs: a session is one run; its node exists only when it ends. `ooz wait` runs
+nothing, it watches until the sessions end (at once if they already have). Commands that take a node (judge, fork,
+run, lineage, history, label) also take an ended session's ID and use the node it wrote. Each `fork --model` first
+writes a fork node (the start node with that model), then two sessions from it. While it
 runs: `docker exec -it ooz-s-<…> sh` and `cat /work/c4/bot.py` to see a bot being written, `ooz log -f` for the
 agents' commands, `ooz-bridge` posts landing as `msg #c4` notes. When a session hits $0.25 or 15 minutes it stops and
 its disk still becomes a node: the bot.py on it is what gets judged.
@@ -53,7 +56,7 @@ its disk still becomes a node: the bot.py on it is what gets judged.
 **3. Judge and post the leaderboard:**
 
 ```sh
-ooz judge $(ooz wait -q $(cat r1.txt))       # 36 games per node, nodes in parallel, a few minutes
+ooz judge $(cat r1-sessions.txt)             # a session ID stands for the node it wrote; 36 games per node, in parallel
 ./board.sh --post "round 1"                  # print it and send it to #c4 for the next round
 ```
 
@@ -61,16 +64,16 @@ ooz judge $(ooz wait -q $(cat r1.txt))       # 36 games per node, nodes in paral
 
 ```sh
 T="Improve the Connect Four bot in /work/c4/bot.py: it is one of the best so far. Read /work/TASK.md for the rules and limits, and the leaderboard: ooz-bridge read '#c4' --all"
-for n in $(./board.sh -q | head -3); do ooz fork $n -n 2 --task "$T" --why "round 2" -d -q; done > r2.txt
-ooz wait $(cat r2.txt)
-ooz judge $(ooz wait -q $(cat r2.txt))
+for n in $(./board.sh -q | head -3); do ooz fork $n -n 2 --task "$T" --why "round 2" -d -q; done > r2-sessions.txt
+ooz wait $(cat r2-sessions.txt)
+ooz judge $(cat r2-sessions.txt)
 ./board.sh --post "round 2"
 ```
 
 Each fork keeps its parent's model. To ask whether a weak model can carry a good bot further, fork the best node with
 another model: `ooz fork $(./board.sh -q | head -1) --model $M3 --task "$T" --why "weak model, good start"`.
 
-**5. Round 3:** the same as round 2 with `r3.txt`.
+**5. Round 3:** the same as round 2 with `r3-sessions.txt`.
 
 **6. Look:**
 
