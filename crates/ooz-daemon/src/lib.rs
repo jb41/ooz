@@ -57,7 +57,8 @@ pub async fn serve(
         http,
         cfg,
     });
-    mark_lost_sessions(&app)?;
+    // Sessions left open by an earlier run: freeze their machines into nodes if they still exist (in the background).
+    tokio::spawn(ops::rescue_open_sessions(app.clone()));
     let listener = tokio::net::TcpListener::bind(&listen)
         .await
         .map_err(|e| anyhow::anyhow!("daemon cannot listen on {listen}: {e} (another `ooz up`? change [daemon] listen in ooz.toml)"))?;
@@ -69,34 +70,5 @@ pub async fn serve(
     axum::serve(listener, api::router(app))
         .with_graceful_shutdown(shutdown)
         .await?;
-    Ok(())
-}
-
-/// Sessions without a stop record belong to an earlier daemon run; their machines are unknown now. Close them as lost.
-fn mark_lost_sessions(app: &App) -> anyhow::Result<()> {
-    use ooz_types::{Kind, Record, Session, StopReason, new_id};
-    let open: Vec<String> = {
-        let st = app.store.lock().unwrap_or_else(|e| e.into_inner());
-        st.scan(Some(Kind::Session), None)
-            .filter_map(|r| match r {
-                Record::Session(Session::Start { id, .. }) if st.session_stop(id).is_none() => {
-                    Some(id.clone())
-                }
-                _ => None,
-            })
-            .collect()
-    };
-    for sid in open {
-        let stop = Session::Stop {
-            id: new_id(),
-            by: "daemon".into(),
-            session: sid,
-            reason: StopReason::Lost,
-            node: None,
-            data: app::obj(serde_json::json!({"error": "the daemon restarted"})),
-        };
-        app.append(Record::Session(stop))
-            .map_err(|e| anyhow::anyhow!(e.message))?;
-    }
     Ok(())
 }

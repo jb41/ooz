@@ -926,3 +926,199 @@ pub async fn judge(app: &Arc<App>, node_id: &str, req: JudgeReq) -> ApiResult<No
     );
     Ok(note)
 }
+
+// ---------- after a restart ----------
+
+/// Sessions without a stop record belong to an earlier daemon run (it crashed, hung or was killed). Their machines
+/// may still be running: freeze each one as it is and write its node, so the agent's work is kept; then close the
+/// session as `lost`. Sessions whose machine is gone are closed without a node.
+pub async fn rescue_open_sessions(app: Arc<App>) {
+    let open: Vec<(String, String, String, Data)> = {
+        let st = app.store.lock().unwrap_or_else(|e| e.into_inner());
+        st.scan(Some(ooz_types::Kind::Session), None)
+            .filter_map(|r| match r {
+                Record::Session(Session::Start {
+                    id,
+                    from,
+                    sandbox,
+                    data,
+                    ..
+                }) if st.session_stop(id).is_none() => {
+                    Some((id.clone(), from.clone(), sandbox.clone(), data.clone()))
+                }
+                _ => None,
+            })
+            .collect()
+    };
+    for (sid, from, sandbox, data) in open {
+        let sl = short_id(&sid);
+        let backend = data
+            .get("backend")
+            .and_then(Value::as_str)
+            .unwrap_or("docker")
+            .to_string();
+        let Ok(node) = get_node(&app, &from) else {
+            close_lost(
+                &app,
+                &sid,
+                "the daemon restarted; the start node is missing",
+            );
+            continue;
+        };
+        let pool = match app.pool(&backend) {
+            Ok(p) => p,
+            Err(e) => {
+                close_lost(
+                    &app,
+                    &sid,
+                    &format!("the daemon restarted; backend {backend}: {}", e.message),
+                );
+                continue;
+            }
+        };
+        // Is the machine still there? Find the harness process too, for its output.
+        let proc = match pool
+            .exec(
+                &sandbox,
+                "ls -t /var/lib/ooz/proc/*.out 2>/dev/null | head -1",
+                &json!({}),
+                None,
+                30,
+            )
+            .await
+        {
+            Ok(r) => r
+                .stdout
+                .trim()
+                .rsplit('/')
+                .next()
+                .and_then(|f| f.strip_suffix(".out"))
+                .map(String::from),
+            Err(_) => {
+                tracing::info!(
+                    "session {sl}: the daemon restarted and the machine is gone; closing it without a node"
+                );
+                close_lost(&app, &sid, "the daemon restarted and the machine was gone");
+                continue;
+            }
+        };
+        tracing::info!(
+            "session {sl}: the daemon restarted while it ran; freezing its machine as it is"
+        );
+        let (heads, spent, calls) = {
+            let st = app.store.lock().unwrap_or_else(|e| e.into_inner());
+            session_heads(&st, &sid, &node.history)
+        };
+        let started_ms = ooz_types::id_millis(&sid).unwrap_or(0);
+        let now_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0);
+        let started = Instant::now()
+            .checked_sub(Duration::from_millis(now_ms.saturating_sub(started_ms)))
+            .unwrap_or_else(Instant::now);
+        let limits: Limits = data
+            .get("limits")
+            .cloned()
+            .and_then(|v| serde_json::from_value(v).ok())
+            .unwrap_or_default();
+        let mut conv = ConvIndex::default();
+        conv.heads = heads;
+        app.live.lock().unwrap_or_else(|e| e.into_inner()).insert(
+            sid.clone(),
+            Live {
+                node: node.id.clone(),
+                backend,
+                sandbox,
+                token: String::new(),
+                model: node.model.clone(),
+                limits,
+                started,
+                conv,
+                spent_usd: spent,
+                calls,
+                status: "rescuing".into(),
+                stop_requested: false,
+                agent: None,
+                posts: Vec::new(),
+            },
+        );
+        let advance = data
+            .get("advance")
+            .and_then(Value::as_str)
+            .map(String::from);
+        finish(
+            &app,
+            &pool,
+            &node,
+            &sid,
+            proc.as_deref(),
+            None,
+            StopReason::Lost,
+            Some(
+                "the daemon restarted while the session ran; its machine was frozen as it was"
+                    .into(),
+            ),
+            advance,
+        )
+        .await;
+    }
+}
+
+fn close_lost(app: &App, sid: &str, why: &str) {
+    let stop = Session::Stop {
+        id: new_id(),
+        by: "daemon".into(),
+        session: sid.to_string(),
+        reason: StopReason::Lost,
+        node: None,
+        data: obj(json!({"error": why})),
+    };
+    if let Err(e) = app.append(Record::Session(stop)) {
+        tracing::error!(session = sid, "cannot close lost session: {}", e.message);
+    }
+}
+
+/// Conversation heads a session left (newest first), followed by the parent's heads it did not continue; plus the
+/// model spend and call count recorded for it.
+fn session_heads(st: &ooz_store::Store, sid: &str, parent: &[String]) -> (Vec<String>, f64, u64) {
+    let mine = st.entries_by(&format!("session:{sid}"));
+    let mut continued = std::collections::HashSet::new();
+    for r in st.scan(Some(ooz_types::Kind::Entry), None) {
+        if let Record::Entry(e) = r
+            && let Some(p) = &e.prev
+        {
+            continued.insert(p.clone());
+        }
+    }
+    let mut heads: Vec<String> = mine
+        .iter()
+        .filter(|e| !continued.contains(&e.id))
+        .map(|e| e.id.clone())
+        .collect();
+    heads.sort();
+    heads.reverse();
+    let in_chains: std::collections::HashSet<String> = heads
+        .iter()
+        .flat_map(|h| st.chain(h).into_iter().map(|e| e.id.clone()))
+        .collect();
+    for h in parent {
+        if !in_chains.contains(h) && !heads.contains(h) {
+            heads.push(h.clone());
+        }
+    }
+    let spent = mine
+        .iter()
+        .filter_map(|e| {
+            e.data
+                .get("usage")
+                .and_then(|u| u.get("cost"))
+                .and_then(Value::as_f64)
+        })
+        .sum();
+    let calls = mine
+        .iter()
+        .filter(|e| e.msg.get("role").and_then(Value::as_str) == Some("assistant"))
+        .count() as u64;
+    (heads, spent, calls)
+}

@@ -231,6 +231,7 @@ async fn history(
 
 async fn show(State(app): S, h: HeaderMap, Path(id): Path<String>) -> ApiResult<Json<Value>> {
     app.check_project(&h)?;
+    let live = live_view(&app);
     let st = app.store.lock().unwrap_or_else(|e| e.into_inner());
     // A label name resolves to its node.
     let id = st.label(&id).map(String::from).unwrap_or(id);
@@ -267,12 +268,7 @@ async fn show(State(app): S, h: HeaderMap, Path(id): Path<String>) -> ApiResult<
             out["start"] = serde_json::to_value(st.session_start(&sid))?;
             out["stop"] = serde_json::to_value(st.session_stop(&sid))?;
             out["entries"] = json!(st.entries_by(&format!("session:{sid}")).len());
-            out["live"] = json!(
-                app.live
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .contains_key(&sid)
-            );
+            out["live"] = json!(live.contains_key(&sid));
         }
         _ => {}
     }
@@ -361,14 +357,25 @@ struct SessionsQ {
     live: Option<u8>,
 }
 
+/// Status, spend and calls of every live session. Lock order rule: `live` may be taken before `store` (the call
+/// recorder holds `live` while appending), never while holding `store`; so read this first, then lock the store.
+fn live_view(app: &App) -> std::collections::HashMap<String, (String, f64, u64)> {
+    app.live
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .iter()
+        .map(|(k, l)| (k.clone(), (l.status.clone(), l.spent_usd, l.calls)))
+        .collect()
+}
+
 async fn sessions(
     State(app): S,
     h: HeaderMap,
     Query(q): Query<SessionsQ>,
 ) -> ApiResult<Json<Value>> {
     app.check_project(&h)?;
+    let live = live_view(&app);
     let st = app.store.lock().unwrap_or_else(|e| e.into_inner());
-    let live = app.live.lock().unwrap_or_else(|e| e.into_inner());
     let mut out = Vec::new();
     for r in st.scan(Some(Kind::Session), None) {
         if let Record::Session(s @ Session::Start { id, .. }) = r {
@@ -379,9 +386,9 @@ async fn sessions(
             out.push(json!({
                 "start": s,
                 "stop": st.session_stop(id),
-                "status": l.map(|l| l.status.as_str()).unwrap_or("stopped"),
-                "spent_usd": l.map(|l| l.spent_usd),
-                "calls": l.map(|l| l.calls),
+                "status": l.map(|l| l.0.as_str()).unwrap_or("stopped"),
+                "spent_usd": l.map(|l| l.1),
+                "calls": l.map(|l| l.2),
             }));
         }
     }
@@ -390,18 +397,18 @@ async fn sessions(
 
 async fn session(State(app): S, h: HeaderMap, Path(id): Path<String>) -> ApiResult<Json<Value>> {
     app.check_project(&h)?;
+    let live = live_view(&app);
     let st = app.store.lock().unwrap_or_else(|e| e.into_inner());
     let start = st
         .session_start(&id)
         .ok_or_else(|| ApiError::not_found("no such session"))?;
-    let live = app.live.lock().unwrap_or_else(|e| e.into_inner());
     let l = live.get(&id);
     Ok(Json(json!({
         "start": start,
         "stop": st.session_stop(&id),
-        "status": l.map(|l| l.status.as_str()).unwrap_or("stopped"),
-        "spent_usd": l.map(|l| l.spent_usd),
-        "calls": l.map(|l| l.calls),
+        "status": l.map(|l| l.0.as_str()).unwrap_or("stopped"),
+        "spent_usd": l.map(|l| l.1),
+        "calls": l.map(|l| l.2),
         "entries": st.entries_by(&format!("session:{id}")).len(),
     })))
 }
