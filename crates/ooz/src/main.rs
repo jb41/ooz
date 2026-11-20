@@ -93,7 +93,7 @@ enum Cmd {
     Create(CreateArgs),
     /// Run the harness from a node; prints the new node when it ends
     #[command(
-        long_about = "Run the harness from a node; prints the new node when it ends.\n\nRun from a label and the label moves to the new node when the session ends, like a commit moves a git branch. Run from a node ID and no label moves."
+        long_about = "Run the harness from a node; prints the new node when it ends.\n\nRun from a label and the label moves to the new node when the session ends, like a commit moves a git branch. Run from a node ID and no label moves.\n\nThe session runs in the daemon; `ooz run` only watches it, like `ooz wait`. Ctrl-C stops the watching, not the session (`ooz stop` stops it). With -d it prints the session ID and returns at once."
     )]
     Run {
         /// Node ID, label, or the ID of an ended session (its node)
