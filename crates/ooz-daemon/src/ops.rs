@@ -619,6 +619,14 @@ async fn monitor(
         if wall_over {
             break (None, StopReason::Limit, Some("wall time limit".to_string()));
         }
+        // The proxy refuses calls past the budget; stop at once instead of letting the harness retry until the timeout.
+        if budget_over {
+            break (
+                None,
+                StopReason::Limit,
+                Some("budget or call limit spent".to_string()),
+            );
+        }
         let sandbox = app
             .live
             .lock()
