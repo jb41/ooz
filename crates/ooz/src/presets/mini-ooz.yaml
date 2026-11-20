@@ -2,7 +2,7 @@
 agent:
   mode: yolo
   cost_limit: 0
-  step_limit: 40
+  step_limit: 0          # no step cap: the session ends on the ooz budget and timeout (or when the agent is done)
   system_template: |
     You are a helpful assistant that can interact with a computer.
     Other agents may work in copies of this machine. The `ooz-bridge` command lets you exchange short notes with them:

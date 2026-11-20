@@ -15,7 +15,7 @@ Every `ooz` command finds the project by walking up from the current directory (
 | moment | what the daemon does in the machine | comes from |
 |---|---|---|
 | `ooz create` (once) | start a machine from `image`, create `workdir`, copy `files`, run `setup`, run `harness.install`, upload `ooz-bridge`, freeze the disk into a node | recipe, harness |
-| every session (`run`, `fork`) | restore the node's disk into a new machine, set the variables below, copy the harness `files` (with `${OOZ_…}` filled), run `harness.command` in `workdir` | harness, the node's model, `ooz run` flags |
+| every session (`run`, `fork`) | restore the node's disk into a new machine, set the variables below, copy the harness `files` (with `${OOZ_…}` filled), copy the session's `--file LOCAL:PATH` files (as they are), run `harness.command` in `workdir` | harness, the node's model, `ooz run` / `ooz fork` flags |
 | `ooz judge` | restore the node's disk into a fresh machine, copy the judge files to `/judge/`, run `judge.command` in `workdir` | judge |
 
 Everything runs as root. Spec files are read by the CLI at `create` (and `fork --model/--harness`); their content

@@ -268,6 +268,9 @@ pub struct ForkReq {
     pub env: Map<String, Value>,
     /// Instructions for this session (`--task`), given to the harness as `OOZ_TASK`.
     pub task: Option<String>,
+    /// Files copied into the machine before the harness starts (`--file LOCAL:PATH`): path → file value.
+    #[serde(default)]
+    pub files: Map<String, Value>,
     pub stdin: Option<String>,
     pub limits: Option<Limits>,
     pub why: Option<String>,
@@ -340,9 +343,11 @@ pub async fn fork(app: &Arc<App>, node_id: &str, req: ForkReq) -> ApiResult<Valu
         let opts = SessionOpts {
             env: req.env.clone(),
             task: req.task.clone(),
+            files: req.files.clone(),
             stdin: req.stdin.clone(),
             limits: req.limits.clone().unwrap_or_default(),
             advance: if n == 1 { req.advance.clone() } else { None },
+            why: req.why.clone(),
             by: app.cfg.user.clone(),
         };
         handles.push(tokio::spawn(async move {
@@ -362,9 +367,11 @@ pub async fn fork(app: &Arc<App>, node_id: &str, req: ForkReq) -> ApiResult<Valu
 pub struct SessionOpts {
     pub env: Map<String, Value>,
     pub task: Option<String>,
+    pub files: Map<String, Value>,
     pub stdin: Option<String>,
     pub limits: Limits,
     pub advance: Option<String>,
+    pub why: Option<String>,
     pub by: String,
 }
 
@@ -409,6 +416,8 @@ async fn start_session(app: &Arc<App>, node: Node, opts: SessionOpts) -> ApiResu
             "limits": opts.limits,
             "advance": opts.advance,
             "env": opts.env.keys().collect::<Vec<_>>(),
+            "files": opts.files.keys().collect::<Vec<_>>(),
+            "why": opts.why,
         })),
     };
     if let Err(e) = app.append(Record::Session(start)) {
@@ -544,6 +553,11 @@ async fn launch(
         let text = render(&String::from_utf8_lossy(&bytes), &vars);
         pool.write(sandbox, path, text.as_bytes(), mode.as_deref())
             .await?;
+    }
+    // Files for this session only (`ooz run/fork --file`), as they are; they stay on the new node's disk.
+    for (path, v) in &opts.files {
+        let (bytes, mode) = file_bytes(app, v)?;
+        pool.write(sandbox, path, &bytes, mode.as_deref()).await?;
     }
     let workdir = node
         .harness

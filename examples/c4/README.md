@@ -6,15 +6,54 @@ the best nodes are forked into the next round. Weak and older models, so nobody 
 | file | what |
 |---|---|
 | `TASK.md` | what the agents read: the goal, the protocol, the limits ($0.25 and 15 minutes per session), `#c4` |
-| `kit/` | copied into every machine at `/work/c4`: `game.py`, `referee.py`, a placeholder `bot.py`, two weak bots |
+| `kit/` | copied into every machine at `/work/c4`: `game.py`, `referee.py` (plays like the judge), a placeholder `bot.py`, random, greedy and `minimax2_bot.py` (one of the judge's opponents) |
 | `judge/judge.py` | hidden judge: 36 games vs greedy, minimax depth 2, minimax depth 4 (weights 0.2 / 0.3 / 0.5), 500 ms per move; one JSON line per game on stderr (for replays) |
 | `check-judge.sh` | judge calibration: random 0.02, greedy 0.13, minimax-2 0.50, minimax-4 0.65, minimax-6 0.50 (it runs out of time) |
 | `board.sh` | leaderboard of every judged node, `--post` sends it to `#c4` |
+| `feedback.py` | the judge's report on a node (score, per opponent, the games it lost with boards), for `ooz fork --file` |
 | `evolve.sh` | the same race without you, three rounds in one go |
 
 Trials (2026-11-19, one session each from the start node): gpt-oss-120b 0.48 (beats greedy, loses to minimax);
 llama-3.3-70b 0.0 and mistral-small-3.2 0.0 (their bots run but lose every game); gpt-oss-20b through OpenRouter's
 default (cheapest) provider sends broken tool calls, so it runs pinned to DeepInfra/Groq (`or-pinned` in ooz.toml).
+
+## Race 2 (2026-11-20): what changed after race 1
+
+Race 1 topped out at 0.32. The best bot had a sign error in its negamax (evaluation from its own side instead of the
+side to move); fixing three lines took it to 0.58. The agents could not see it: their only local opponents were
+random and greedy, they played 5 games, wrote "5/5 vs greedy" and stopped; 11 of 20 sessions ended on
+mini-swe-agent's 40-step cap, using about 6% of their budget. So race 2 changes the setup, not the models:
+
+| change | why |
+|---|---|
+| `minimax2_bot.py` in the kit, and `referee.py` plays like the judge (openings, both sides, a 0..1 score) | a local measure that shows bugs: the race-1 champion scores 0.21 against it, the fixed one 0.50 |
+| no step cap in the built-in mini-swe-agent | the session ends on the $0.25 budget, the 15 minutes, or when the agent is done |
+| `ooz fork --file report.md:/work/c4/REPORT.md` | each child gets its parent's judge report: score per opponent and the games it lost, with boards |
+| 3 sessions per model in round 1 | one sample per model was mostly noise (the same model scored 0.48 in a trial and 0.32 in the race) |
+
+Stop race 1 first (Ctrl-C in its `ooz up`; its store stays in `~/ooz-race`), because both use ports 7787/7788.
+Then the same steps as below in a new directory, with these differences:
+
+```sh
+rm -rf ~/ooz-race2 && cp -R ~/code/ooz/examples/c4 ~/ooz-race2 && cd ~/ooz-race2 && ln -s ~/code/ooz/.env .env
+ooz up                                                     # T1
+ooz create --label start
+for m in $M1 $M2 $M3 $M4; do ooz fork start --model $m -n 3 --why "round 1" -d -q; done > r1-sessions.txt   # 12 sessions
+ooz wait $(cat r1-sessions.txt)
+ooz judge $(cat r1-sessions.txt)
+./board.sh --post "round 1"
+
+T="Improve the Connect Four bot in /work/c4/bot.py: it is one of the best so far. Read /work/c4/REPORT.md first (the judge's report on this bot, with the games it lost), then /work/TASK.md. Measure every change with: python3 referee.py bot.py bots/minimax2_bot.py"
+for n in $(./board.sh -q | head -3); do ./feedback.py $n > report-$n.md; ooz fork $n -n 2 --file report-$n.md:/work/c4/REPORT.md --task "$T" --why "round 2" -d -q; done > r2-sessions.txt
+ooz wait $(cat r2-sessions.txt)
+ooz judge $(cat r2-sessions.txt)
+./board.sh --post "round 2"
+# round 3: the same with r3-sessions.txt and "round 3"
+```
+
+`cat report-<node>.md` shows what a child gets. `ooz show <session>` lists the files it received
+(`start.data.files`) and its `why`. Spend: at most (12 + 6 + 6) x $0.25 = $6; sessions now use more of their budget,
+so expect more than race 1's $0.31. Compare the two races with `./board.sh` in each directory.
 
 ## The race by hand
 

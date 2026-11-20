@@ -3,14 +3,14 @@
 # nodes so far (any round) are forked twice each with the same model, told to improve. After each round the judge
 # scores the new nodes and the leaderboard goes to #c4, where the next round's agents read it.
 #   ./evolve.sh           (inside a copy of examples/c4 with `ooz up` running)
-# At most 4x2 + 3x2 + 3x2 = 20 sessions x $0.25 budget = $5.
+# At most 4x3 + 3x2 + 3x2 = 24 sessions x $0.25 budget = $6. Children get their parent's judge report (feedback.py).
 set -eu
 MODELS="${MODELS:-or-pinned/openai/gpt-oss-20b openrouter/openai/gpt-oss-120b openrouter/meta-llama/llama-3.3-70b-instruct openrouter/mistralai/mistral-small-3.2-24b-instruct}"
-PER_MODEL=${PER_MODEL:-2}
+PER_MODEL=${PER_MODEL:-3}
 TOP=${TOP:-3}
 PER_TOP=${PER_TOP:-2}
 ROUNDS=${ROUNDS:-3}
-IMPROVE="Improve the Connect Four bot in /work/c4/bot.py: it is one of the best so far and is copied from the previous round. Read /work/TASK.md for the rules and limits, and the leaderboard: ooz-bridge read '#c4' --all"
+IMPROVE="Improve the Connect Four bot in /work/c4/bot.py: it is one of the best so far. Read /work/c4/REPORT.md first (the judge's report on this bot, with the games it lost), then /work/TASK.md. Measure every change with: python3 referee.py bot.py bots/minimax2_bot.py"
 
 say() { printf '\n\033[1m== %s\033[0m\n' "$*"; }
 
@@ -56,7 +56,8 @@ while [ "$r" -le "$ROUNDS" ]; do
   board | head -n "$TOP"
   S=""
   for n in $BEST; do
-    S="$S $(ooz fork "$n" -n "$PER_TOP" --task "$IMPROVE" -d -q --why "round $r")"
+    ./feedback.py "$n" > "report-$n.md"
+    S="$S $(ooz fork "$n" -n "$PER_TOP" --file "report-$n.md:/work/c4/REPORT.md" --task "$IMPROVE" -d -q --why "round $r")"
   done
   NODES=$(ooz wait $S -q)
   judge_round "$r" $NODES

@@ -290,6 +290,10 @@ struct SessionArgs {
     /// Extra environment for the harness (repeatable)
     #[arg(short = 'e', long = "env", value_name = "K=V")]
     env: Vec<String>,
+    /// Copy a local file into the machine before the harness starts (repeatable); it stays on the new node's disk.
+    /// E.g. give a fork its parent's judge report: --file report.md:/work/REPORT.md
+    #[arg(long = "file", value_name = "LOCAL:PATH")]
+    files: Vec<String>,
     /// Model budget in USD [default: limits.budget]
     #[arg(long)]
     budget: Option<f64>,
@@ -461,6 +465,24 @@ fn session_body(p: &Project, s: &SessionArgs) -> Result<Map<String, Value>> {
     b.insert("task".into(), json!(task));
     b.insert("limits".into(), p.limits(s.budget, s.timeout.as_deref())?);
     Ok(b)
+}
+
+/// `--file LOCAL:PATH` values read from disk.
+fn local_files(specs: &[String]) -> Result<Vec<FileSpec>> {
+    specs
+        .iter()
+        .map(|f| {
+            let (local, path) = f
+                .split_once(':')
+                .ok_or_else(|| anyhow!("--file wants LOCAL:PATH, got {f:?}"))?;
+            let bytes = std::fs::read(local).with_context(|| format!("cannot read {local}"))?;
+            Ok(FileSpec {
+                path: path.to_string(),
+                bytes,
+                mode: None,
+            })
+        })
+        .collect()
 }
 
 /// Poll sessions until each has a stop record; progress on stderr.
@@ -688,6 +710,9 @@ async fn command(p: &Project, c: &Client, out: &Out, cmd: Cmd) -> Result<()> {
                 eprintln!("label {a} moves to the new node when the session ends");
             }
             let mut b = session_body(p, &s)?;
+            if !s.files.is_empty() {
+                b.insert("files".into(), c.files(local_files(&s.files)?).await?);
+            }
             b.insert("n".into(), json!(1));
             b.insert("advance".into(), json!(advance));
             let started = c
@@ -705,6 +730,9 @@ async fn command(p: &Project, c: &Client, out: &Out, cmd: Cmd) -> Result<()> {
         } => {
             let id = c.resolve(&node).await?;
             let mut b = session_body(p, &s)?;
+            if !s.files.is_empty() {
+                b.insert("files".into(), c.files(local_files(&s.files)?).await?);
+            }
             b.insert("n".into(), json!(n));
             b.insert("why".into(), json!(why));
             let mut o = Map::new();
