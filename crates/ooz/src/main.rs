@@ -131,8 +131,18 @@ enum Cmd {
         #[arg(required = true)]
         sessions: Vec<String>,
     },
-    /// Wait for sessions to end and print their nodes
+    /// Watch sessions until they end and print their nodes (starts nothing)
+    #[command(
+        long_about = "Watch sessions until they end and print the node each one wrote.\n\n\
+`ooz wait` starts nothing and changes nothing. Sessions run in the daemon on their own from the moment `ooz run` or \
+`ooz fork` starts them; `wait` only shows their progress (calls, cost) and returns when every one has its stop \
+record, printing the node it ended on. For a session that has already ended it returns at once, like `docker wait` \
+on an exited container. Ctrl-C stops the watching, not the sessions (`ooz stop` stops a session).\n\n\
+A session ID also works wherever a node is expected (judge, fork, run, lineage, history, label): it stands for the \
+node that session wrote."
+    )]
     Wait {
+        /// Session IDs (from `ooz run -d -q` / `ooz fork -d -q`)
         #[arg(required = true)]
         sessions: Vec<String>,
     },
@@ -286,7 +296,7 @@ struct SessionArgs {
     /// Wall time, e.g. 30m [default: limits.timeout]
     #[arg(long)]
     timeout: Option<String>,
-    /// Print the session IDs and return at once
+    /// Print the session IDs and return at once; the sessions keep running (`ooz wait` to watch them)
     #[arg(short, long)]
     detach: bool,
 }
