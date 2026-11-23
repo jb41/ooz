@@ -29,7 +29,7 @@ Scope: the whole project (the point of a swarm). "Last words" = the last assista
 conversation as the proxy recorded it, cut to a few lines.
 
 To decide: `cat` is cheap on Docker (read from the snapshot) but costs a machine start on E2B, unless the daemon keeps
-the files a session changed as blobs when it freezes the node; this is the same work as `ooz diff` (above).
+the files a session changed as blobs when it freezes the node; this is the same work as `ooz diff` (below).
 
 ## Proxy: drop message fields upstreams reject; warn when a call leaves its pin (agreed 2026-11-23, c4 races)
 
