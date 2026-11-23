@@ -6,6 +6,31 @@ Agreed work that waits for its moment. Newest first, except the last two section
 The sections marked "c4 races" come from the Connect Four races of 2026-11-19..23; the numbers behind them are in
 examples/c4/README.md ("Results so far").
 
+## Graph reads for agents in `ooz-bridge` (agreed 2026-11-23, Michał)
+
+Agents in machines can ask the store the questions a person asks with `ooz lineage`, `ooz ls` and `board.sh`:
+read only, with the session token, through daemon endpoints the CLI already uses. "The agent forgets; the graph does
+not": a swarm gets a shared memory of what was tried and how it scored, without an orchestrator.
+
+| command (where the name comes from) | returns |
+|---|---|
+| `ooz-bridge lineage [NODE]` (`ooz lineage`, AgentHub `ah lineage`) | the path from the first node to NODE (default: the node this session started from); per step: who made it (model, harness), `why`, calls and cost, the verdict score, and the agent's last message in that session ("last words") |
+| `ooz-bridge children [NODE]` (AgentHub `ah children`) | the sessions and nodes made from NODE (default: this session's start node), running ones too: status, `why` or task, verdict, last words. Answers "did someone already try X from here" |
+| `ooz-bridge leaves` (AgentHub `ah leaves`) | the tips of the tree (nodes without children), best verdict first: where to work next |
+| `ooz-bridge verdict NODE` | a judge's verdict on any node: score, per-opponent results, the games or tests it lost (what `examples/c4/feedback.py` prints today) |
+| `ooz-bridge cat NODE:PATH` (`git show REV:PATH`) | a file from another node's disk, e.g. a sibling's `bot.py` |
+
+Why: in the c4 races children of one parent changed the same evaluation weights independently because they could not
+see each other, and the parent's judge report reached them only because a person ran `feedback.py` and passed it with
+`ooz fork --file`. With these reads an agent fetches the reports of its parent, siblings and the leader itself.
+
+Shape: short text that fits a model's context, `--json` for programs, the same calls later through `ooz-bridge mcp`.
+Scope: the whole project (the point of a swarm). "Last words" = the last assistant message of the session's
+conversation as the proxy recorded it, cut to a few lines.
+
+To decide: `cat` is cheap on Docker (read from the snapshot) but costs a machine start on E2B, unless the daemon keeps
+the files a session changed as blobs when it freezes the node; this is the same work as `ooz diff` (above).
+
 ## Proxy: drop message fields upstreams reject; warn when a call leaves its pin (agreed 2026-11-23, c4 races)
 
 - LiteLLM (inside mini) adds `provider_specific_fields` to the assistant messages it sends back. Groq answers 400 to
