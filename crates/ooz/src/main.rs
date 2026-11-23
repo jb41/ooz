@@ -150,12 +150,21 @@ node that session wrote."
         sessions: Vec<String>,
     },
     /// Score nodes with a test command run in fresh copies of their machines
+    #[command(
+        long_about = "Score nodes with a test command run in fresh copies of their machines.\n\n\
+One verdict at a time by default: judges with time limits (games, benchmarks) lose on time when they share the CPU. \
+`-j N` runs N at once, like `make -j` and `cargo build -j`; use it for judges without time limits or on a backend \
+with machines of their own (E2B). Verdicts print in the order of the nodes given."
+    )]
     Judge {
         #[arg(required = true)]
         nodes: Vec<String>,
         /// Judge: [judges.NAME] in ooz.toml or a TOML file [default: defaults.judge]
         #[arg(long = "with", value_name = "NAME|FILE")]
         with: Option<String>,
+        /// Verdicts at the same time
+        #[arg(short = 'j', long = "jobs", value_name = "N", default_value_t = 1, value_parser = clap::value_parser!(u32).range(1..))]
+        jobs: u32,
     },
     /// Point a name at a node, or list names
     Label {
@@ -799,7 +808,7 @@ async fn command(p: &Project, c: &Client, out: &Out, cmd: Cmd) -> Result<()> {
             let v = Value::Array(wait_sessions(c, &sessions, out.quiet).await?);
             out.show(&v, |v| ids_of(v, "/node"), pretty::results);
         }
-        Cmd::Judge { nodes, with } => {
+        Cmd::Judge { nodes, with, jobs } => {
             let nodes = split_ids(nodes);
             let j = p.judge(with.as_deref())?;
             let mut hasher = Sha256::new();
@@ -814,33 +823,31 @@ async fn command(p: &Project, c: &Client, out: &Out, cmd: Cmd) -> Result<()> {
                 "name": j.name, "source": j.source, "version": hex::encode(&hasher.finalize()[..6]),
                 "command": j.command, "files": files, "timeout_s": j.timeout_s,
             });
-            let mut handles = Vec::new();
-            for n in nodes {
-                let id = c.resolve(&n).await?;
-                let (http, key, url, body) = (
-                    c.http.clone(),
-                    c.key.clone(),
-                    format!("{}/v1/nodes/{id}/judge", c.url),
-                    json!({"judge": judge}),
-                );
-                handles.push(tokio::spawn(async move {
-                    let cl = Client {
-                        http,
-                        url: String::new(),
-                        key,
-                    };
-                    cl.send(cl.http.post(url).json(&body))
-                        .await
-                        .map_err(|e| (id, e.to_string()))
-                }));
+            let mut ids = Vec::new();
+            for n in &nodes {
+                ids.push(c.resolve(n).await?);
             }
-            let mut res = Vec::new();
-            for h in handles {
-                res.push(match h.await? {
-                    Ok(v) => v,
-                    Err((node, e)) => json!({"node": node, "error": e}),
-                });
-            }
+            let total = ids.len();
+            let talk = !out.quiet && !out.json && total > 1;
+            let body = json!({"judge": judge});
+            // At most `jobs` verdicts at once; results keep the order of the nodes given.
+            let res: Vec<Value> = futures_util::stream::iter(ids.into_iter().enumerate())
+                .map(|(i, id)| {
+                    let body = body.clone();
+                    async move {
+                        if talk {
+                            eprintln!("judging {id} ({}/{total})", i + 1);
+                        }
+                        let url = format!("{}/v1/nodes/{id}/judge", c.url);
+                        match c.send(c.http.post(url).json(&body)).await {
+                            Ok(v) => v,
+                            Err(e) => json!({"node": id, "error": e.to_string()}),
+                        }
+                    }
+                })
+                .buffered(jobs as usize)
+                .collect()
+                .await;
             let v = Value::Array(res);
             out.show(&v, |v| ids_of(v, "/id"), pretty::verdicts);
         }

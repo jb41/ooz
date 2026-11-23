@@ -1,15 +1,31 @@
-Score nodes with a test command run in fresh copies of their machines
+Score nodes with a test command run in fresh copies of their machines.
+
+One verdict at a time by default: judges with time limits (games, benchmarks) lose on time when they share the CPU. `-j N` runs N at once, like `make -j` and `cargo build -j`; use it for judges without time limits or on a backend with machines of their own (E2B). Verdicts print in the order of the nodes given.
 
 Usage: ooz judge [OPTIONS] <NODES>...
 
 Arguments:
-  <NODES>...  
+  <NODES>...
+          
 
 Options:
-      --with <NAME|FILE>  Judge: [judges.NAME] in ooz.toml or a TOML file [default: defaults.judge]
-  -h, --help              Print help
+      --with <NAME|FILE>
+          Judge: [judges.NAME] in ooz.toml or a TOML file [default: defaults.judge]
+
+  -j, --jobs <N>
+          Verdicts at the same time
+          
+          [default: 1]
+
+  -h, --help
+          Print help (see a summary with '-h')
 
 Global options:
-  -C <DIR>     Run as if started in DIR
-      --json   Print JSON instead of text
-  -q, --quiet  Print only IDs
+  -C <DIR>
+          Run as if started in DIR
+
+      --json
+          Print JSON instead of text
+
+  -q, --quiet
+          Print only IDs

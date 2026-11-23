@@ -164,7 +164,8 @@ conversation and the conversation branches after it (`ooz history <node>`).
 ooz judge $N1 $(ooz ls -q --under $N1)
 ```
 
-`--with` is not needed: `defaults.judge = "hidden"`. For each node the daemon starts `ooz-judge-…` (T3), a fresh copy
+`--with` is not needed: `defaults.judge = "hidden"`. Verdicts run one at a time (`-j 4` runs four at once). For each
+node the daemon starts `ooz-judge-…` (T3), a fresh copy
 of that node's machine, copies `judge/hidden.bats` and `judge/score.sh` to `/judge/`, runs `sh /judge/score.sh` and
 reads the last JSON line of stdout. The agents never saw these tests. T2: `verdict` notes pinned to the nodes.
 

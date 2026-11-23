@@ -285,11 +285,27 @@ fn fork_judge_label(p: &Project) {
             "the judge sees the node's disk: {out}"
         );
     }
+    let overlaps =
+        || std::fs::read_to_string(p.root.join(".fake-world/judge.log")).unwrap_or_default();
+    assert_eq!(
+        overlaps(),
+        "",
+        "ooz judge runs one verdict at a time by default"
+    );
+    let mut args = vec!["judge", "--with", "j", "-j", "2", "--json"];
+    args.extend(&tips);
+    p.json(&args);
+    assert!(
+        overlaps().contains("overlap"),
+        "-j 2 runs two verdicts at once"
+    );
     p.ok(&["label", "best", tips[0]]);
     assert_eq!(p.json(&["label"])["best"], tips[0]);
     let lineage = p.ok(&["lineage", "best", "-q"]);
     assert!(lineage.lines().count() >= 3, "{lineage}");
-    println!("ok   fork -n 2, judge (score from the last JSON line), label, lineage");
+    println!(
+        "ok   fork -n 2, judge (score from the last JSON line; one at a time, -j 2 at once), label, lineage"
+    );
 }
 
 /// Many sessions recording calls while ps, show and log poll (the 2026-11-20 deadlock froze exactly this).
@@ -543,7 +559,10 @@ curl -s -w '\nHTTP %{http_code}\n' "$OPENAI_BASE_URL/chat/completions" \
         .unwrap();
         std::fs::write(
             root.join("score.sh"),
-            "cat seen.txt child.txt; echo '{\"score\": 0.75, \"n\": 4}'\n",
+            // A directory as a lock in the fake world's own folder notes verdicts that overlap.
+            "mkdir \"$ROOT/../../judging\" 2>/dev/null || echo overlap >> \"$ROOT/../../judge.log\"\n\
+             sleep 0.5; cat seen.txt child.txt; rmdir \"$ROOT/../../judging\" 2>/dev/null\n\
+             echo '{\"score\": 0.75, \"n\": 4}'\n",
         )
         .unwrap();
         Project { root }

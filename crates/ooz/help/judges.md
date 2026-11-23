@@ -17,7 +17,8 @@ timeout = "5m"
 
 ```sh
 ooz judge a                                     # the node under label a, with defaults.judge
-ooz judge $(ooz ls -q --under a)                # every tip under a
+ooz judge $(ooz ls -q --under a)                # every tip under a, one verdict at a time
+ooz judge -j 4 $(ooz ls -q --under a)           # four verdicts at once (judges without time limits)
 ooz judge 01M7SC7W… --with judge.toml           # a judge file with the same keys, no [judges.NAME] header
 ```
 
@@ -53,8 +54,10 @@ ooz cat $(ooz log --kind note --json | jq -r '[.[] | select(.rec.kind == "verdic
 ## Judging fairly
 
 - The judge runs on the node's frozen disk, so it sees exactly what the agent left.
-- `ooz judge` with many nodes runs every verdict at the same time. A judge with time limits (games, benchmarks)
-  must not share the CPU with other verdicts: judge such nodes one by one (one `ooz judge` per node).
+- `ooz judge` runs one verdict at a time; `-j N` runs N at once, like `make -j`. A judge with time limits (games,
+  benchmarks) must not share the CPU with other verdicts: on one computer keep the default. In the Connect Four races
+  twelve verdicts at once on an 8-core Mac made the same bot score 0.6958 and 0.6625 and lose 27 games on time.
+  `judge_s` in each verdict is its wall time; compare it across verdicts to spot a starved judge.
 - A score from a few samples is noisy: two judges of the same node can differ. Print the sample size and use a
   margin, not the rank, to pick a winner.
 - The judge's name and a hash of its files and command go into the verdict, so verdicts from an edited judge are

@@ -20,14 +20,6 @@ examples/c4/README.md ("Results so far").
   naming the filter that removed an endpoint); endpoint tags (`deepinfra/fp8`, `relace/fp4`) work in `order` and
   `only`. Known bad endpoint: AkashML broke gpt-oss-120b tool-call JSON in 82 of 710 calls (12%), 0 of 94 elsewhere.
 
-## `ooz judge`: one verdict at a time, `-j N` for more (agreed 2026-11-23, c4 races)
-
-`ooz judge` with many IDs runs all judges at once. Twelve at once on an 8-core Mac made time-limited bots lose games
-on time: the same bot scored 0.6958 and 0.6625, 27 games in race 2 were lost on time, and one verdict took up to
-200 s instead of 16–66 s. Default to one at a time, `-j/--jobs N` to run more (cargo, make). `ooz help judges`
-should say that judges with time limits must not share the CPU (the verdict already records the wall time,
-`judge_s`).
-
 ## `ooz diff <node> <node> [PATH]` (agreed 2026-11-23, c4 races)
 
 What changed on disk between two nodes, like `git diff` (and `docker diff` for one container). In race 2, 6 of 30
