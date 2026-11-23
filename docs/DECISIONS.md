@@ -69,6 +69,9 @@ lines between them. The node is what matters most.
   replies to mine do.
 - Reading: `channels`, `read(to, after, limit)`, `inbox`, `post`; the bridge keeps the cursor in a file in the machine
   (forks inherit it); a send limit per session, long content as a file.
+- Doorbell from anywhere (Michał, 2026-11-23, milestone 2): any outside process rings an agent with one HTTP call, with
+  a token that can only ring. Listeners (a serverless function, a Kafka or WebSocket consumer, a VM running code) are
+  the harness's job: the agent builds them itself; ooz only receives the ring. Details in API.md §6.
 - A session woken by a message replies without any model on our side: through an explicit `post` by the agent, through
   a channel adapter (daemon harnesses) or through the final output of a one-shot harness.
 - "Dreaming" (offline memory cleanup) is a plain rule on the store; a separate research topic, for later.
