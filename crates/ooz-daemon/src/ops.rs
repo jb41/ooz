@@ -927,6 +927,224 @@ pub async fn judge(app: &Arc<App>, node_id: &str, req: JudgeReq) -> ApiResult<No
     Ok(note)
 }
 
+// ---------- diff ----------
+
+#[derive(Deserialize)]
+pub struct DiffReq {
+    pub a: String,
+    pub b: String,
+    /// A file or directory in the machine; absolute, or relative to node a's workdir. None = the whole disk.
+    #[serde(default)]
+    pub path: Option<String>,
+    /// Also the unified diff of each changed file (else only the list of changes).
+    #[serde(default)]
+    pub content: bool,
+}
+
+/// Never part of a diff: pseudo filesystems, ooz's own session files, and what the container runtime writes for each
+/// machine (Docker rewrites /etc/hostname and /etc/hosts in every container).
+const DIFF_SKIP: &[&str] = &[
+    "./proc",
+    "./sys",
+    "./dev",
+    "./run/ooz",
+    "./var/lib/ooz",
+    "./tmp/ooz-diff",
+    "./etc/hostname",
+    "./etc/hosts",
+    "./etc/resolv.conf",
+];
+const DIFF_MAX_FILES: usize = 100;
+const DIFF_MAX_BYTES: u64 = 256 * 1024;
+
+/// `sha256  ./path` and `size ./path` lines for every regular file under `path`, run from `/` (relative paths, so it
+/// works in any world that maps the machine's root).
+fn listing_script(path: &str) -> String {
+    let prune: Vec<String> = DIFF_SKIP.iter().map(|p| format!("-path '{p}'")).collect();
+    format!(
+        "H=sha256sum; echo | sha256sum >/dev/null 2>&1 || H='shasum -a 256'; \
+         mkdir -p ./tmp/ooz-diff; \
+         find '{path}' -xdev \\( {} \\) -prune -o -type f -print0 2>/dev/null > ./tmp/ooz-diff/list; \
+         xargs -0 $H < ./tmp/ooz-diff/list 2>/dev/null; echo '-- sizes --'; \
+         xargs -0 wc -c < ./tmp/ooz-diff/list 2>/dev/null",
+        prune.join(" -o ")
+    )
+}
+
+/// path → (sha256, size) from the listing output.
+fn parse_listing(out: &str) -> std::collections::BTreeMap<String, (String, u64)> {
+    let mut files = std::collections::BTreeMap::new();
+    let (sums, sizes) = out.split_once("-- sizes --").unwrap_or((out, ""));
+    for l in sums.lines() {
+        if let Some((h, p)) = l.split_once("  ")
+            && let Some(p) = p.strip_prefix('.')
+        {
+            files.insert(p.to_string(), (h.to_string(), 0));
+        }
+    }
+    for l in sizes.lines() {
+        let l = l.trim_start();
+        if let Some((n, p)) = l.split_once(' ')
+            && let (Ok(n), Some(p)) = (n.parse::<u64>(), p.trim_start().strip_prefix('.'))
+            && let Some(f) = files.get_mut(p)
+        {
+            f.1 = n;
+        }
+    }
+    files
+}
+
+fn sh_quote(s: &str) -> String {
+    format!("'{}'", s.replace('\'', "'\\''"))
+}
+
+/// What changed on disk from node a to node b, like `git diff` (and `docker diff`): regular files compared by content.
+/// Both disks are restored into throwaway machines; b's machine also runs `diff -u` against a's copies.
+pub async fn diff(app: &Arc<App>, req: DiffReq) -> ApiResult<Value> {
+    let (na, nb) = (get_node(app, &req.a)?, get_node(app, &req.b)?);
+    let (wa, wb) = match (&na.world, &nb.world) {
+        (Some(a), Some(b)) => (a.clone(), b.clone()),
+        _ => {
+            return Err(ApiError::invalid(
+                "both nodes need a world (a disk) to compare",
+            ));
+        }
+    };
+    if wa.backend != wb.backend {
+        return Err(ApiError::invalid(format!(
+            "the nodes run on different backends ({} and {}); a diff needs one",
+            wa.backend, wb.backend
+        )));
+    }
+    let workdir = wa
+        .recipe
+        .get("workdir")
+        .and_then(Value::as_str)
+        .unwrap_or("/");
+    let path = match req.path.as_deref() {
+        None | Some("") | Some("/") => "/".to_string(),
+        Some(p) if p.starts_with('/') => p.trim_end_matches('/').to_string(),
+        Some(p) => format!(
+            "{}/{}",
+            workdir.trim_end_matches('/'),
+            p.trim_end_matches('/')
+        ),
+    };
+    if path.contains('\'') || path.split('/').any(|c| c == "..") {
+        return Err(ApiError::invalid(format!("bad path {path:?}")));
+    }
+    let mut out =
+        json!({"a": na.id, "b": nb.id, "path": path, "changes": [], "same_snapshot": false});
+    if wa.snapshot == wb.snapshot {
+        // A fork node shares its parent's disk.
+        out["same_snapshot"] = json!(true);
+        return Ok(out);
+    }
+    let pool = app.pool(&wa.backend)?;
+    let meta =
+        |n: &str| json!({"purpose": "diff", "name": format!("diff-{}", short_id(n)), "node": n});
+    let (ma, mb) = (meta(&na.id), meta(&nb.id));
+    let (ra, rb) = tokio::join!(
+        pool.restore(&wa.snapshot, 1, &ma),
+        pool.restore(&wb.snapshot, 1, &mb)
+    );
+    let lives: Vec<String> = [&ra, &rb]
+        .iter()
+        .filter_map(|r| r.as_ref().ok().and_then(|l| l.first().cloned()))
+        .collect();
+    let result = async {
+        let (la, lb) = match (ra?.into_iter().next(), rb?.into_iter().next()) {
+            (Some(a), Some(b)) => (a, b),
+            _ => return Err(ApiError::internal("restore returned no machine")),
+        };
+        // `find ./` prints `.//x` on BSD; start from `.` for the whole disk.
+        let script = listing_script(&if path == "/" {
+            ".".to_string()
+        } else {
+            format!(".{path}")
+        });
+        let no_env = json!({});
+        let (xa, xb) = tokio::join!(
+            pool.exec(&la, &script, &no_env, Some("/"), 600),
+            pool.exec(&lb, &script, &no_env, Some("/"), 600)
+        );
+        let (fa, fb) = (parse_listing(&xa?.stdout), parse_listing(&xb?.stdout));
+        let mut changes = Vec::new();
+        for (p, (h, size)) in &fa {
+            match fb.get(p) {
+                None => changes.push((p.clone(), "D", *size)),
+                Some((h2, size2)) if h2 != h => changes.push((p.clone(), "M", *size2.max(size))),
+                _ => {}
+            }
+        }
+        for (p, (_, size)) in &fb {
+            if !fa.contains_key(p) {
+                changes.push((p.clone(), "A", *size));
+            }
+        }
+        changes.sort();
+        let mut text = String::new();
+        if req.content {
+            for (i, (p, status, size)) in changes.iter().enumerate() {
+                if i == DIFF_MAX_FILES {
+                    text.push_str(&format!(
+                        "… {} more changed files not shown; narrow with a PATH\n",
+                        changes.len() - DIFF_MAX_FILES
+                    ));
+                    break;
+                }
+                if *size > DIFF_MAX_BYTES {
+                    text.push_str(&format!("{status} {p}: {size} bytes, too large to show\n"));
+                    continue;
+                }
+                let copy = format!("/tmp/ooz-diff/a{p}");
+                if *status != "A" {
+                    let bytes = pool.read(&la, p).await?;
+                    pool.write(&lb, &copy, &bytes, None).await?;
+                }
+                let (left, llabel) = if *status == "A" {
+                    ("/dev/null".to_string(), "/dev/null".to_string())
+                } else {
+                    (format!(".{copy}"), format!("a{p}"))
+                };
+                let (right, rlabel) = if *status == "D" {
+                    ("/dev/null".to_string(), "/dev/null".to_string())
+                } else {
+                    (format!(".{p}"), format!("b{p}"))
+                };
+                let cmd = format!(
+                    "diff -u --label {} --label {} {} {}",
+                    sh_quote(&llabel),
+                    sh_quote(&rlabel),
+                    sh_quote(&left),
+                    sh_quote(&right)
+                );
+                let r = pool.exec(&lb, &cmd, &json!({}), Some("/"), 120).await?;
+                text.push_str(&r.stdout);
+                if r.exit > 1 {
+                    text.push_str(&format!("{status} {p}: diff failed: {}\n", r.stderr.trim()));
+                }
+            }
+        }
+        Ok((changes, text))
+    }
+    .await;
+    for l in &lives {
+        let _ = pool.destroy(l).await;
+    }
+    let (changes, text) = result?;
+    out["changes"] = json!(
+        changes
+            .iter()
+            .map(|(p, s, size)| json!({"path": p, "status": s, "size": size}))
+            .collect::<Vec<_>>()
+    );
+    if req.content {
+        out["diff"] = json!(text);
+    }
+    Ok(out)
+}
+
 // ---------- after a restart ----------
 
 /// Sessions without a stop record belong to an earlier daemon run (it crashed, hung or was killed). Their machines

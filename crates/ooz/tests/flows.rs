@@ -263,7 +263,7 @@ fn fork_judge_label(p: &Project) {
         "-n",
         "2",
         "--task",
-        "echo child > child.txt",
+        "echo child > child.txt; echo more >> seen.txt",
         "-d",
         "-q",
     ]);
@@ -301,10 +301,38 @@ fn fork_judge_label(p: &Project) {
     );
     p.ok(&["label", "best", tips[0]]);
     assert_eq!(p.json(&["label"])["best"], tips[0]);
+
+    // ooz diff between the parent and a child
+    let stat = p.ok(&["diff", "base", tips[0], "--stat"]);
+    assert_eq!(
+        stat,
+        "A  /work/child.txt\nM  /work/seen.txt\n2 files changed: 1 added, 1 modified\n"
+    );
+    let full = p.ok(&["diff", "base", tips[0]]);
+    assert!(
+        full.contains("+++ b/work/child.txt") && full.contains("+child"),
+        "{full}"
+    );
+    assert!(
+        full.contains("--- a/work/seen.txt") && full.contains("+more"),
+        "{full}"
+    );
+    let code = |args: &[&str]| p.run(args).status.code();
+    assert_eq!(code(&["diff", "-q", "base", tips[0]]), Some(1));
+    assert_eq!(
+        code(&["diff", "-q", "base", tips[0], "seen.txt"]),
+        Some(1),
+        "relative to the workdir"
+    );
+    assert_eq!(
+        code(&["diff", "-q", "base", tips[0], "/work/call.sh"]),
+        Some(0)
+    );
+    assert_eq!(code(&["diff", "-q", tips[0], tips[0]]), Some(0));
     let lineage = p.ok(&["lineage", "best", "-q"]);
     assert!(lineage.lines().count() >= 3, "{lineage}");
     println!(
-        "ok   fork -n 2, judge (score from the last JSON line; one at a time, -j 2 at once), label, lineage"
+        "ok   fork -n 2, judge (one at a time, -j 2 at once), label, lineage, diff (--stat, -q, PATH)"
     );
 }
 
@@ -458,6 +486,14 @@ fn docker_smoke() {
         );
     }
     p.ok(&["label", "best", tips[0]]);
+    let stat = p.ok(&["diff", "base", tips[0], "/work", "--stat"]);
+    assert_eq!(stat, "A  /work/child.txt\n1 file changed: 1 added\n");
+    let whole = p.ok(&["diff", "base", tips[0], "--stat"]);
+    assert_eq!(
+        whole, stat,
+        "the whole disk has no other changes (no Docker noise)"
+    );
+    println!("ok   docker diff: the child's one added file, also over the whole disk");
     p.ok(&["stop", stop.trim()]);
     let k = p.json(&["wait", stop.trim()]);
     assert_eq!(k[0]["reason"], "killed", "{k}");

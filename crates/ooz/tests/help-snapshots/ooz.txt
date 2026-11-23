@@ -23,6 +23,7 @@ Commands:
   show     Show a node, session, entry or note and what is linked to it
   lineage  Show the nodes from the first one to NODE
   history  Show the conversation recorded for a node
+  diff     Show what changed on disk between two nodes, like `git diff`
   ps       List sessions (running by default)
   log      List records in the order they were written
   cat      Print a stored file

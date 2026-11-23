@@ -438,3 +438,32 @@ pub fn labels(v: &Value) {
         println!("{k:<16} {}", n.as_str().unwrap_or("-"));
     }
 }
+
+/// `ooz diff --stat`: one line per changed file, like `git diff --name-status`, then the counts.
+pub fn diff_stat(v: &Value) {
+    let changes = v["changes"].as_array().cloned().unwrap_or_default();
+    let mut n = std::collections::BTreeMap::new();
+    for c in &changes {
+        println!("{}  {}", s(c, "/status"), s(c, "/path"));
+        *n.entry(s(c, "/status").to_string()).or_insert(0) += 1;
+    }
+    if changes.is_empty() {
+        println!("no changes under {}", s(v, "/path"));
+        return;
+    }
+    let part = |k: &str, word: &str| n.get(k).map(|c| format!("{c} {word}"));
+    let parts: Vec<String> = [
+        part("A", "added"),
+        part("M", "modified"),
+        part("D", "deleted"),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    println!(
+        "{} file{} changed: {}",
+        changes.len(),
+        if changes.len() == 1 { "" } else { "s" },
+        parts.join(", ")
+    );
+}

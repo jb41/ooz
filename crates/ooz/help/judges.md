@@ -60,5 +60,7 @@ ooz cat $(ooz log --kind note --json | jq -r '[.[] | select(.rec.kind == "verdic
   `judge_s` in each verdict is its wall time; compare it across verdicts to spot a starved judge.
 - A score from a few samples is noisy: two judges of the same node can differ. Print the sample size and use a
   margin, not the rank, to pick a winner.
+- A child that changed nothing scores like its parent plus noise. `ooz diff -q PARENT CHILD PATH` exits 0 when PATH
+  did not change, so a loop can skip judging such clones.
 - The judge's name and a hash of its files and command go into the verdict, so verdicts from an edited judge are
   told apart.

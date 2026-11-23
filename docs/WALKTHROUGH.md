@@ -178,6 +178,8 @@ ooz cat $(ooz log --kind note --json | jq -r '[.[] | select(.rec.kind == "verdic
 ```sh
 ooz label main <best node>
 ooz label                              # all labels
+ooz diff $N1 main --stat               # files the winner added, modified or deleted since N1
+ooz diff $N1 main csvsum.sh            # the agent's change to one file, as a unified diff
 ooz lineage main
 ooz ls
 ooz log --kind note

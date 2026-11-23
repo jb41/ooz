@@ -30,6 +30,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/v1/nodes", post(create))
         .route("/v1/nodes/{id}/fork", post(fork))
         .route("/v1/nodes/{id}/judge", post(judge))
+        .route("/v1/diff", post(diff))
         .route("/v1/nodes/{id}/lineage", get(lineage))
         .route("/v1/nodes/{id}/children", get(children))
         .route("/v1/nodes/{id}/history", get(history))
@@ -94,6 +95,11 @@ async fn judge(
     app.check_project(&h)?;
     let note = ops::judge(&app, &id, body(&b)?).await?;
     Ok(Json(serde_json::to_value(note)?))
+}
+
+async fn diff(State(app): S, h: HeaderMap, b: Bytes) -> ApiResult<Json<Value>> {
+    app.check_project(&h)?;
+    Ok(Json(ops::diff(&app, body(&b)?).await?))
 }
 
 #[derive(Deserialize)]

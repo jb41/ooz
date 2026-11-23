@@ -270,6 +270,15 @@ impl Pool {
         Ok(())
     }
 
+    pub async fn read(&self, live: &str, path: &str) -> Result<Vec<u8>, PluginError> {
+        let r = self
+            .call("files_read", json!({"live": live, "path": path}))
+            .await?;
+        base64::engine::general_purpose::STANDARD
+            .decode(str_field(&r, "content_b64")?)
+            .map_err(|e| PluginError::Io(format!("files_read gave bad base64: {e}")))
+    }
+
     pub async fn freeze(
         &self,
         live: &str,

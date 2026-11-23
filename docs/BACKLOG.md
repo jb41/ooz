@@ -20,13 +20,6 @@ examples/c4/README.md ("Results so far").
   naming the filter that removed an endpoint); endpoint tags (`deepinfra/fp8`, `relace/fp4`) work in `order` and
   `only`. Known bad endpoint: AkashML broke gpt-oss-120b tool-call JSON in 82 of 710 calls (12%), 0 of 94 elsewhere.
 
-## `ooz diff <node> <node> [PATH]` (agreed 2026-11-23, c4 races)
-
-What changed on disk between two nodes, like `git diff` (and `docker diff` for one container). In race 2, 6 of 30
-children were byte-identical to their parent yet scored differently, and the leaderboard listed such clones as new
-nodes; finding that took one `docker run` per node. With `--stat` and `-q` (exit code only), a leaderboard can drop
-clones and a rule can skip judging an unchanged node.
-
 ## c4 kit for the next race (agreed 2026-11-23, c4 races)
 
 - **Judge:** 6 openings, one of them twice (`[4,4]`): one game is 0.04 per opponent, and the openings decide more than
@@ -36,8 +29,8 @@ clones and a rule can skip judging an unchanged node.
   bots apart; same opening distribution as the judge, other openings.
 - **TASK.md:** also copy it to `/work/c4` (only 4 of 31 children found `/work/TASK.md`, they looked in the workdir);
   do not write the budget into it, point to `ooz-bridge whoami` (TASK.md said $0.25 while sessions had $10).
-- **board.sh:** drop clones (identical `bot.py`, or `ooz diff -q` once it exists); pick parents by a margin over the
-  noise, not by rank.
+- **board.sh:** drop clones (`ooz diff -q PARENT CHILD /work/c4/bot.py` exits 0 for an unchanged bot); pick parents by
+  a margin over the noise, not by rank.
 - **ooz.toml:** pin gpt-oss-120b away from AkashML, `or-pinned` without Groq, DeepSeek on the `deepinfra/fp8` +
   `relace/fp4` pair.
 

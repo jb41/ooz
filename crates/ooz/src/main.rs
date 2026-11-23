@@ -206,6 +206,27 @@ with machines of their own (E2B). Verdicts print in the order of the nodes given
         #[arg(long)]
         openai: bool,
     },
+    /// Show what changed on disk between two nodes, like `git diff`
+    #[command(
+        long_about = "Show what changed on disk between two nodes, like `git diff` (and `docker diff` for one container).\n\n\
+Both disks are restored into throwaway machines and their regular files compared by content; symlinks, permissions, \
+ooz's own session files (/run/ooz, /var/lib/ooz) and what the runtime writes per machine (/etc/hostname, /etc/hosts, \
+/etc/resolv.conf) are left out. A fork node shares its parent's disk, so it has \
+no changes. Text files show as a unified diff (up to 100 files of 256 KB each; narrow with PATH).\n\n\
+-q prints nothing and exits 1 when something changed, 0 when nothing did, like `git diff --quiet`: \
+`ooz diff -q $PARENT $CHILD /work/bot.py || ooz judge $CHILD` judges only a child that changed its bot."
+    )]
+    Diff {
+        /// The node before: ID, label, or the ID of an ended session
+        a: String,
+        /// The node after
+        b: String,
+        /// Only this file or directory in the machine (absolute, or relative to the workdir) [default: the whole disk]
+        path: Option<String>,
+        /// Only the changed files: A added, M modified, D deleted, then a count
+        #[arg(long)]
+        stat: bool,
+    },
     /// List sessions (running by default)
     Ps {
         /// All sessions
@@ -952,6 +973,31 @@ async fn command(p: &Project, c: &Client, out: &Out, cmd: Cmd) -> Result<()> {
                     .await?;
                 out.show(&v, |v| ids_of(v, "/id"), pretty::history);
             }
+        }
+        Cmd::Diff { a, b, path, stat } => {
+            let (a, b) = (c.resolve(&a).await?, c.resolve(&b).await?);
+            let content = !stat && !out.quiet;
+            let v = c
+                .post(
+                    "/v1/diff",
+                    json!({"a": a, "b": b, "path": path, "content": content}),
+                )
+                .await?;
+            let changed = v["changes"].as_array().is_some_and(|c| !c.is_empty());
+            if out.quiet && !out.json {
+                std::process::exit(i32::from(changed));
+            }
+            out.show(
+                &v,
+                |_| Vec::new(),
+                |v| {
+                    if stat {
+                        pretty::diff_stat(v);
+                    } else {
+                        print!("{}", v["diff"].as_str().unwrap_or(""));
+                    }
+                },
+            );
         }
         Cmd::Ps { all } => {
             let v = c
