@@ -261,6 +261,14 @@ from the records. First implementation: a directory with JSONL files and `blobs/
 - **Doorbell:** a message to a sleeping agent's label opens a merge window (e.g. 30 s), then one wake-up with the list
   of messages (`trigger: {kind: "msg", notes: [...]}`). Deduplication; at most one live session per label; further
   messages wait in the inbox or go to the live session through a channel.
+- **Doorbell from anywhere** (Michał, 2026-11-23, required for milestone 2): a listener the agent built (serverless
+  function, Kafka or WebSocket consumer, a VM running code) rings with one HTTP call, e.g.
+  `curl -d 'new email from acme' https://<daemon>/v1/ring/<token>`. Proposed shape, like a Slack or Discord incoming
+  webhook: a ring URL carries a token that can only post a message to one label (or to the labels of the agent that
+  asked for it), with an expiry, revocable, rate limited. The ring writes an ordinary message note
+  (`data.to` = the label, `by: ring:<token name>`), so the inbox rules above apply unchanged. To decide: who issues
+  ring tokens (the agent through the bridge, a person through the CLI, or both), the exact path, and that the daemon
+  must be reachable from outside (`[daemon] public_url` or the tunnel).
 - **Quiet:** no calls in flight (reported by the proxy) and no busy processes (checked in the machine); for one-shot
   harnesses: process exit.
 - **Policies per harness type:** one-shot → on exit, disk snapshot and stop (`exit`); daemon harness → after N quiet
