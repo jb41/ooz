@@ -94,23 +94,6 @@ session 01M7SC189ZC6BQBWZ4QVPBG7NK  stopped (exit 0)  from 01M7SC17…  → node
 Today `ooz ps` prints `ID  status  from <node>  machine <id>  node -` and `ooz show <session>` prints the start
 record and `entries N live false`. A table header like `docker ps`; `-q` and `--json` unchanged.
 
-## Tests worth adding (proposed 2026-11-19)
-
-Tests that catch real breakage, not coverage for its own sake:
-- **Daemon flows without Docker:** a fake world plugin (in-memory machines, snapshots as copied directories) so
-  create → run → fork → judge → label run in `cargo test` in seconds, including stop reasons (exit, timeout, budget,
-  harness fails to start) and the proxy-down refusal.
-- **Proxy against a fake upstream:** streaming pass-through and message assembly, 402 when the budget is spent, 401
-  when the upstream key is missing, the call record reaching the daemon.
-- **Concurrency:** many sessions recording calls while `wait`, `ps` and `show` poll. It would have caught the
-  2026-11-20 deadlock (store and live-sessions locks taken in opposite orders, fixed in f499a84) that froze race 2.
-- **Store after a crash:** a half-written last line in a JSONL file must not make the store unreadable (today
-  `Store::open` would fail on it); repair or skip it, with a test.
-- **CLI help snapshots:** golden files of `ooz --help` and each `ooz <command> --help`, so an interface change is
-  always a visible diff (agents depend on it).
-- **Docker smoke without a model:** create / run / fork / judge / label on `debian:bookworm-slim` with `--command`
-  (about 30 s, free), runnable with one command when Docker is up.
-
 ## Add backends and keys without a restart (agreed 2026-11-19)
 
 Today a new `[backends.X]` needs `ooz up` restarted (the daemon builds its plugin list at start), and so does a new

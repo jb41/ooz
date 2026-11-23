@@ -1,0 +1,13 @@
+Write an HTML page that explores the store
+
+Usage: ooz viz [OPTIONS]
+
+Options:
+  -o, --output <OUTPUT>  [default: ooz-viz.html]
+      --open             Open it in the browser
+  -h, --help             Print help
+
+Global options:
+  -C <DIR>     Run as if started in DIR
+      --json   Print JSON instead of text
+  -q, --quiet  Print only IDs

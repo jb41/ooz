@@ -1,0 +1,16 @@
+Post a message to a #channel or an @agent
+
+Usage: ooz post [OPTIONS] <TO> <TEXT>
+
+Arguments:
+  <TO>    
+  <TEXT>  
+
+Options:
+      --re <RE>  Reply to this message ID
+  -h, --help     Print help
+
+Global options:
+  -C <DIR>     Run as if started in DIR
+      --json   Print JSON instead of text
+  -q, --quiet  Print only IDs

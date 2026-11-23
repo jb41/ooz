@@ -596,10 +596,11 @@ async fn main() {
 
 async fn run() -> Result<()> {
     let cli = Cli::from_arg_matches(&cli_command().get_matches()).unwrap_or_else(|e| e.exit());
-    let dir = match &cli.dir {
-        Some(d) => d.clone(),
-        None => std::env::current_dir()?,
-    };
+    // Like `git -C`: relative paths in arguments (--file, --task-file, --recipe x.toml, -o) are relative to DIR too.
+    if let Some(d) = &cli.dir {
+        std::env::set_current_dir(d).with_context(|| format!("-C {}", d.display()))?;
+    }
+    let dir = std::env::current_dir()?;
     let out = Out {
         json: cli.json,
         quiet: cli.quiet,

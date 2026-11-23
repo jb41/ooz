@@ -1,0 +1,14 @@
+Print a stored file
+
+Usage: ooz cat [OPTIONS] <BLOB>
+
+Arguments:
+  <BLOB>  
+
+Options:
+  -h, --help  Print help
+
+Global options:
+  -C <DIR>     Run as if started in DIR
+      --json   Print JSON instead of text
+  -q, --quiet  Print only IDs

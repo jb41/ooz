@@ -1,0 +1,14 @@
+Show help for a command or a topic, e.g. `ooz help run`, `ooz help providers`
+
+Usage: ooz help [OPTIONS] [COMMAND|TOPIC]
+
+Arguments:
+  [COMMAND|TOPIC]  A command or a topic (listed at the end of `ooz --help`); none = this overview
+
+Options:
+  -h, --help  Print help
+
+Global options:
+  -C <DIR>     Run as if started in DIR
+      --json   Print JSON instead of text
+  -q, --quiet  Print only IDs

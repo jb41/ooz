@@ -1,0 +1,16 @@
+Point a name at a node, or list names
+
+Usage: ooz label [OPTIONS] [NAME] [NODE]
+
+Arguments:
+  [NAME]  
+  [NODE]  
+
+Options:
+  -d, --delete  Delete the label
+  -h, --help    Print help
+
+Global options:
+  -C <DIR>     Run as if started in DIR
+      --json   Print JSON instead of text
+  -q, --quiet  Print only IDs

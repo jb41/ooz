@@ -1,0 +1,13 @@
+List nodes (the tip of each lineage by default)
+
+Usage: ooz ls [OPTIONS]
+
+Options:
+  -a, --all            All nodes, not only tips
+      --under <UNDER>  Only tips under this node
+  -h, --help           Print help
+
+Global options:
+  -C <DIR>     Run as if started in DIR
+      --json   Print JSON instead of text
+  -q, --quiet  Print only IDs

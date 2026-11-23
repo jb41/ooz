@@ -1,0 +1,14 @@
+Show the nodes from the first one to NODE
+
+Usage: ooz lineage [OPTIONS] <NODE>
+
+Arguments:
+  <NODE>  
+
+Options:
+  -h, --help  Print help
+
+Global options:
+  -C <DIR>     Run as if started in DIR
+      --json   Print JSON instead of text
+  -q, --quiet  Print only IDs

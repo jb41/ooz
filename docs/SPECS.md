@@ -12,7 +12,8 @@ One project = one directory with `ooz.toml`. Next to it:
 | `.env` | you | secrets: `OPENROUTER_API_KEY`, `E2B_API_KEY`, … Read by `ooz up`, never sent to a machine |
 | `.ooz/` | ooz | the store (records, blobs), keys, logs, plugin scripts, tunnel URLs. Do not edit |
 
-Every `ooz` command finds the project by walking up from the current directory (or `-C DIR`), like git and cargo.
+Every `ooz` command finds the project by walking up from the current directory (or `-C DIR`, which works like
+`git -C`: relative paths in arguments are relative to DIR too), like git and cargo.
 
 ## When what happens
 

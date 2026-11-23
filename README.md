@@ -40,17 +40,22 @@ New project: `ooz init` writes a commented `ooz.toml`. `ooz --help` lists every 
 No CI yet; run these by hand before a commit that touches the area.
 
 ```sh
-cargo fmt && cargo clippy --all-targets && cargo test     # unit tests: records, store, conversation matching,
-                                                          # proxy stream assembly, .env parsing; docs tests: every
-                                                          # `ooz …` and TOML example in help topics and docs parses
-cargo test -p ooz -- --ignored                            # the minimal plugin of `ooz help backends`, needs Docker
+cargo fmt && cargo clippy --all-targets && cargo test     # ~15 s: unit tests (records, store and its crash repair,
+                                                          # conversation matching, proxy stream assembly, .env);
+                                                          # docs tests (every `ooz …` and TOML example parses, every
+                                                          # ooz.toml key documented, `--help` snapshots); daemon flows
+                                                          # without Docker (crates/ooz/tests/flows.rs)
+cargo test -p ooz -- --ignored                            # needs Docker, free, ~40 s: create / run / fork / judge /
+                                                          # label / stop on debian:bookworm-slim without a model, and
+                                                          # the minimal plugin of `ooz help backends`
 python3 plugins/conformance.py --recipe '{"image":"debian:bookworm-slim"}' -- \
   uv run -q --script plugins/ooz-world-docker/ooz-world-docker.py   # world plugin protocol, needs Docker, ~5 s
 examples/csvsum/check-tests.sh                            # the task's hidden tests: naive 3/8, reference 8/8
 demo/m1.sh docker                                         # end to end with real models: ~15 min, ~$0.20
 ```
 
-More tests worth adding are listed in docs/BACKLOG.md ("Tests worth adding").
+`--help` text is kept in `crates/ooz/tests/help-snapshots/`: after a deliberate change to a command or flag,
+`OOZ_UPDATE_SNAPSHOTS=1 cargo test -p ooz` rewrites the files and the diff shows the change.
 
 ## Build
 

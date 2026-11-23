@@ -1,0 +1,25 @@
+Watch sessions until they end and print the node each one wrote.
+
+`ooz wait` starts nothing and changes nothing. Sessions run in the daemon on their own from the moment `ooz run` or `ooz fork` starts them; `wait` only shows their progress (calls, cost) and returns when every one has its stop record, printing the node it ended on. For a session that has already ended it returns at once, like `docker wait` on an exited container. Ctrl-C stops the watching, not the sessions (`ooz stop` stops a session).
+
+A session ID also works wherever a node is expected (judge, fork, run, lineage, history, label): it stands for the node that session wrote.
+
+Usage: ooz wait [OPTIONS] <SESSIONS>...
+
+Arguments:
+  <SESSIONS>...
+          Session IDs (from `ooz run -d -q` / `ooz fork -d -q`)
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+Global options:
+  -C <DIR>
+          Run as if started in DIR
+
+      --json
+          Print JSON instead of text
+
+  -q, --quiet
+          Print only IDs

@@ -1,0 +1,16 @@
+List records in the order they were written
+
+Usage: ooz log [OPTIONS]
+
+Options:
+      --kind <KIND>    node, entry, session, note, label
+      --by <BY>        Author: user:NAME, session:ID, judge:NAME, daemon
+      --after <AFTER>  Only records after this ID
+  -n <LIMIT>           Last N records
+  -f, --follow         Keep printing new records
+  -h, --help           Print help
+
+Global options:
+  -C <DIR>     Run as if started in DIR
+      --json   Print JSON instead of text
+  -q, --quiet  Print only IDs

@@ -1,0 +1,16 @@
+Show the conversation recorded for a node
+
+Usage: ooz history [OPTIONS] <NODE>
+
+Arguments:
+  <NODE>  
+
+Options:
+      --conv <CONV>  Which conversation, when the node has several (0 = last active) [default: 0]
+      --openai       Print a plain OpenAI messages list
+  -h, --help         Print help
+
+Global options:
+  -C <DIR>     Run as if started in DIR
+      --json   Print JSON instead of text
+  -q, --quiet  Print only IDs

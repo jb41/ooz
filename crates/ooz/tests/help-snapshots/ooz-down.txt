@@ -1,0 +1,11 @@
+Stop what `ooz up` started
+
+Usage: ooz down [OPTIONS]
+
+Options:
+  -h, --help  Print help
+
+Global options:
+  -C <DIR>     Run as if started in DIR
+      --json   Print JSON instead of text
+  -q, --quiet  Print only IDs

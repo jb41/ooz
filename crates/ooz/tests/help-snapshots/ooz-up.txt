@@ -1,0 +1,16 @@
+Start the daemon and the model proxy
+
+Usage: ooz up [OPTIONS] [SERVICES]...
+
+Arguments:
+  [SERVICES]...  Only these services (daemon, proxy); none = both
+
+Options:
+  -d, --detach  Run in the background (logs in .ooz/logs/)
+      --tunnel  Open public addresses for remote machines (on when the default backend is not docker)
+  -h, --help    Print help
+
+Global options:
+  -C <DIR>     Run as if started in DIR
+      --json   Print JSON instead of text
+  -q, --quiet  Print only IDs

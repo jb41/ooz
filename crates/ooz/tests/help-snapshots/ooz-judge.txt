@@ -1,0 +1,15 @@
+Score nodes with a test command run in fresh copies of their machines
+
+Usage: ooz judge [OPTIONS] <NODES>...
+
+Arguments:
+  <NODES>...  
+
+Options:
+      --with <NAME|FILE>  Judge: [judges.NAME] in ooz.toml or a TOML file [default: defaults.judge]
+  -h, --help              Print help
+
+Global options:
+  -C <DIR>     Run as if started in DIR
+      --json   Print JSON instead of text
+  -q, --quiet  Print only IDs

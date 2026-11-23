@@ -424,3 +424,48 @@ fn minimal_plugin_passes_conformance() {
         String::from_utf8_lossy(&out.stderr)
     );
 }
+
+/// Golden files of `ooz --help` and every `ooz <command> --help`, so an interface change is always a visible diff
+/// (agents depend on it). After a deliberate change: `OOZ_UPDATE_SNAPSHOTS=1 cargo test -p ooz`, then read the diff.
+#[test]
+fn cli_help_snapshots() {
+    let dir = format!("{REPO}/crates/ooz/tests/help-snapshots");
+    let update = std::env::var("OOZ_UPDATE_SNAPSHOTS").is_ok_and(|v| v == "1");
+    let mut names = vec![String::new()];
+    names.extend(
+        cli_command()
+            .get_subcommands()
+            .map(|c| c.get_name().to_string()),
+    );
+    let mut changed = Vec::new();
+    for name in &names {
+        let mut args = vec!["ooz"];
+        if !name.is_empty() {
+            args.push(name);
+        }
+        args.push("--help");
+        let text = match cli_command().try_get_matches_from(&args) {
+            Err(e) => e.render().to_string(),
+            Ok(_) => panic!("--help did not print help"),
+        };
+        let file = if name.is_empty() {
+            format!("{dir}/ooz.txt")
+        } else {
+            format!("{dir}/ooz-{name}.txt")
+        };
+        let old = std::fs::read_to_string(&file).unwrap_or_default();
+        if old != text {
+            if update {
+                std::fs::create_dir_all(&dir).unwrap();
+                std::fs::write(&file, &text).unwrap();
+            } else {
+                changed.push(file);
+            }
+        }
+    }
+    assert!(
+        changed.is_empty(),
+        "help text changed (OOZ_UPDATE_SNAPSHOTS=1 cargo test -p ooz rewrites the files):\n{}",
+        changed.join("\n")
+    );
+}

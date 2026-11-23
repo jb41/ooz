@@ -38,6 +38,9 @@ pub async fn serve(
     shutdown: impl std::future::Future<Output = ()> + Send + 'static,
 ) -> anyhow::Result<()> {
     let store = Store::open(&cfg.store)?;
+    for r in store.repairs() {
+        tracing::warn!("store repaired after a crash: {r}");
+    }
     let project_key = ensure_key(&cfg.store, "project", "ooz_p_")?;
     let proxy_key = ensure_key(&cfg.store, "proxy", "ooz_x_")?;
     let (events, _) = tokio::sync::broadcast::channel(4096);

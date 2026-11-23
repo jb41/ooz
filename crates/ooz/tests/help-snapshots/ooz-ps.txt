@@ -1,0 +1,12 @@
+List sessions (running by default)
+
+Usage: ooz ps [OPTIONS]
+
+Options:
+  -a, --all   All sessions
+  -h, --help  Print help
+
+Global options:
+  -C <DIR>     Run as if started in DIR
+      --json   Print JSON instead of text
+  -q, --quiet  Print only IDs

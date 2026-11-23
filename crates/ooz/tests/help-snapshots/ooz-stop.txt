@@ -1,0 +1,14 @@
+Stop running sessions (they still freeze into nodes)
+
+Usage: ooz stop [OPTIONS] <SESSIONS>...
+
+Arguments:
+  <SESSIONS>...  
+
+Options:
+  -h, --help  Print help
+
+Global options:
+  -C <DIR>     Run as if started in DIR
+      --json   Print JSON instead of text
+  -q, --quiet  Print only IDs

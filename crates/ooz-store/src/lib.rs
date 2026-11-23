@@ -8,7 +8,7 @@ use ooz_types::{Entry, Kind, Label, Node, Note, Record, Session};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashMap};
 use std::fs::{self, File, OpenOptions};
-use std::io::{BufRead, BufReader, Write};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, thiserror::Error)]
@@ -47,31 +47,73 @@ pub struct Store {
     labels: HashMap<String, Option<String>>,
     label_order: Vec<String>,
     stops: HashMap<String, String>,
+    /// What `open` repaired (a torn last line after a crash), for the daemon to log.
+    repairs: Vec<String>,
 }
 
 impl Store {
     /// Open (or create) a store directory and load every record.
+    ///
+    /// A crash can leave the last line of a file half written. A last line without a newline that does not parse is
+    /// moved to `<file>.torn` and cut off; one that parses only gets its newline. A broken line anywhere else is an
+    /// error: that is not a torn write.
     pub fn open(dir: impl AsRef<Path>) -> Result<Store> {
         let dir = dir.as_ref().to_path_buf();
         fs::create_dir_all(dir.join("blobs"))?;
         let mut loaded: Vec<Record> = Vec::new();
         let mut files = HashMap::new();
+        let mut repairs = Vec::new();
         for kind in Kind::ALL {
             let path = dir.join(kind.file_name());
             if path.exists() {
-                let reader = BufReader::new(File::open(&path)?);
-                for (i, line) in reader.lines().enumerate() {
-                    let line = line?;
+                let bytes = fs::read(&path)?;
+                let torn_from = match bytes.last() {
+                    Some(b'\n') | None => None,
+                    Some(_) => Some(bytes.iter().rposition(|b| *b == b'\n').map_or(0, |i| i + 1)),
+                };
+                let text = String::from_utf8_lossy(&bytes);
+                let lines: Vec<&str> = text.split('\n').collect();
+                for (i, line) in lines.iter().enumerate() {
                     if line.trim().is_empty() {
                         continue;
                     }
-                    let rec =
-                        Record::from_line(kind, &line).map_err(|source| StoreError::Parse {
-                            file: kind.file_name().to_string(),
-                            line: i + 1,
-                            source,
-                        })?;
-                    loaded.push(rec);
+                    let last = i + 1 == lines.len();
+                    match Record::from_line(kind, line) {
+                        Ok(rec) => {
+                            if last {
+                                // Written, but the crash came before its newline.
+                                OpenOptions::new()
+                                    .append(true)
+                                    .open(&path)?
+                                    .write_all(b"\n")?;
+                                repairs
+                                    .push(format!("{}: completed the last line", kind.file_name()));
+                            }
+                            loaded.push(rec);
+                        }
+                        Err(_) if last && torn_from.is_some() => {
+                            let at = torn_from.unwrap_or(0);
+                            let torn = dir.join(format!("{}.torn", kind.file_name()));
+                            fs::write(&torn, &bytes[at..])?;
+                            OpenOptions::new()
+                                .write(true)
+                                .open(&path)?
+                                .set_len(at as u64)?;
+                            repairs.push(format!(
+                                "{}: cut a half-written last line ({} bytes, kept in {})",
+                                kind.file_name(),
+                                bytes.len() - at,
+                                torn.display()
+                            ));
+                        }
+                        Err(source) => {
+                            return Err(StoreError::Parse {
+                                file: kind.file_name().to_string(),
+                                line: i + 1,
+                                source,
+                            });
+                        }
+                    }
                 }
             }
             let f = OpenOptions::new().create(true).append(true).open(&path)?;
@@ -91,11 +133,17 @@ impl Store {
             labels: HashMap::new(),
             label_order: Vec::new(),
             stops: HashMap::new(),
+            repairs,
         };
         for rec in loaded {
             store.index(rec)?;
         }
         Ok(store)
+    }
+
+    /// What `open` repaired, one line each (empty for a clean store).
+    pub fn repairs(&self) -> &[String] {
+        &self.repairs
     }
 
     /// Skip fsync after each append (tests, bulk imports).
@@ -509,6 +557,59 @@ mod tests {
             msg: json!({"role": "user", "content": text}),
             data: Data::new(),
         })
+    }
+
+    #[test]
+    fn torn_last_line_after_a_crash() {
+        let dir = tmpdir("torn");
+        let (n0, n1);
+        {
+            let mut st = Store::open(&dir).unwrap();
+            st.set_durable(false);
+            let r = node(vec![], NodeOp::Create, vec![]);
+            n0 = r.id().to_string();
+            st.append(r).unwrap();
+            let r = node(vec![n0.clone()], NodeOp::Fork, vec![]);
+            n1 = r.id().to_string();
+            st.append(r).unwrap();
+        }
+        let path = dir.join(Kind::Node.file_name());
+        let full = fs::read_to_string(&path).unwrap();
+        // A crash in the middle of the second line.
+        let cut = full.len() - 40;
+        fs::write(&path, &full[..cut]).unwrap();
+        let st = Store::open(&dir).unwrap();
+        assert_eq!(st.len(), 1);
+        assert!(st.node(&n0).is_some() && st.node(&n1).is_none());
+        assert_eq!(st.repairs().len(), 1, "{:?}", st.repairs());
+        let torn =
+            fs::read_to_string(dir.join(format!("{}.torn", Kind::Node.file_name()))).unwrap();
+        assert!(full.ends_with(&format!("{torn}{}", &full[cut..])));
+        drop(st);
+        // Appends after the repair start on a fresh line, and the store reopens clean.
+        {
+            let mut st = Store::open(&dir).unwrap();
+            assert!(st.repairs().is_empty());
+            st.append(node(vec![n0.clone()], NodeOp::Fork, vec![]))
+                .unwrap();
+        }
+        assert_eq!(Store::open(&dir).unwrap().len(), 2);
+
+        // A complete last line without its newline is kept.
+        let full = fs::read_to_string(&path).unwrap();
+        fs::write(&path, full.trim_end()).unwrap();
+        let st = Store::open(&dir).unwrap();
+        assert_eq!((st.len(), st.repairs().len()), (2, 1));
+        assert!(fs::read_to_string(&path).unwrap().ends_with('\n'));
+        drop(st);
+
+        // A broken line in the middle is an error, not a repair.
+        let full = fs::read_to_string(&path).unwrap();
+        fs::write(&path, full.replacen("{", "{oops", 1)).unwrap();
+        assert!(matches!(
+            Store::open(&dir),
+            Err(StoreError::Parse { line: 1, .. })
+        ));
     }
 
     #[test]

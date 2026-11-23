@@ -1,0 +1,16 @@
+Show daemon and proxy logs
+
+Usage: ooz logs [OPTIONS] [SERVICE]
+
+Arguments:
+  [SERVICE]  daemon or proxy; none = both
+
+Options:
+  -f, --follow  Keep printing new lines
+  -n <LINES>    Lines to show [default: 50]
+  -h, --help    Print help
+
+Global options:
+  -C <DIR>     Run as if started in DIR
+      --json   Print JSON instead of text
+  -q, --quiet  Print only IDs

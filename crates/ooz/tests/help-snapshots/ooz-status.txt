@@ -1,0 +1,11 @@
+Show services, addresses and the store
+
+Usage: ooz status [OPTIONS]
+
+Options:
+  -h, --help  Print help
+
+Global options:
+  -C <DIR>     Run as if started in DIR
+      --json   Print JSON instead of text
+  -q, --quiet  Print only IDs

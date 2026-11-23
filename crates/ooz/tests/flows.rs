@@ -1,0 +1,975 @@
+//! Daemon flows without Docker, in seconds: the real `ooz` binary (`ooz up -d`, daemon and proxy) against a fake world
+//! plugin and a fake model provider, both in this file.
+//!
+//! - The fake world plugin is this test binary started with `--fake-world`: a machine is a directory, a snapshot is a
+//!   copy of it, commands run on the host with `sh` in the machine's directory (`$ROOT` is the machine root).
+//! - The fake provider is a small HTTP server: every chat call costs $0.20 and answers "hi from fake" (or streams
+//!   "Hello there").
+//! - One node runs `sh -c "$OOZ_TASK"`, so each session's task is the behavior under test.
+//!
+//! Covered: create (setup, install, files) → run (label moves) → fork → judge → label, the stop reasons (exit, budget,
+//! wall time, `ooz stop`, harness fails to start), the proxy (streaming and plain calls reach the provider with the
+//! real key and the route's model name, entries are recorded, 401 for a missing key, 402 past the budget), many
+//! sessions recording calls while `ps`, `show` and `log` poll, and the refusal when the proxy is down.
+//!
+//! `cargo test -p ooz --test flows`; a watchdog fails the run after 180 s (a deadlock shows up as that).
+
+use serde_json::{Value, json};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::path::PathBuf;
+use std::process::{Command, Output, Stdio};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+const OOZ: &str = env!("CARGO_BIN_EXE_ooz");
+const COST: f64 = 0.2;
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().map(String::as_str) == Some("--fake-world") {
+        fake_world::serve();
+        return;
+    }
+    // Behave like a libtest binary: `cargo test <filter>` skips unless the filter matches, `cargo test -- --ignored`
+    // runs the Docker smoke test instead (it needs Docker, like the other ignored tests).
+    let filters: Vec<&String> = args.iter().filter(|a| !a.starts_with('-')).collect();
+    let wanted =
+        |name: &str| filters.is_empty() || filters.iter().any(|f| name.contains(f.as_str()));
+    if args.iter().any(|a| a == "--ignored") {
+        if wanted("docker_smoke") {
+            docker_smoke();
+        }
+        return;
+    }
+    if !wanted("flows") {
+        println!("flows: skipped");
+        return;
+    }
+    let t0 = Instant::now();
+    let up = Upstream::start();
+    let p = Project::new(up.port);
+    let guard = Down(p.root.clone());
+    watchdog(p.root.clone(), Duration::from_secs(180));
+
+    p.ok(&["up", "-d"]);
+    assert!(
+        p.root.join(".ooz/plugins/conformance.py").is_file(),
+        "ooz up writes the conformance check next to the plugins"
+    );
+    let n0 = create(&p);
+    stop_reasons_and_proxy(&p, &up, &n0);
+    fork_judge_label(&p);
+    concurrency(&p, &n0);
+    proxy_down(&p, &n0);
+    drop(guard);
+    let _ = std::fs::remove_dir_all(&p.root);
+    println!("flows: all passed in {:.1}s", t0.elapsed().as_secs_f64());
+}
+
+/// create with setup, install and a file; the label points at the new node.
+fn create(p: &Project) -> String {
+    let node = p.json(&[
+        "create",
+        "--image",
+        "fake-image",
+        "--setup",
+        "echo built > built.txt",
+        "--install",
+        "echo installed > installed.txt",
+        "--command",
+        "sh -c \"$OOZ_TASK\"",
+        "--file",
+        "call.sh:/work/call.sh",
+        "--label",
+        "base",
+    ]);
+    let n0 = node["id"].as_str().expect("node id").to_string();
+    assert_eq!(p.ok(&["show", "base", "-q"]).trim(), n0);
+    println!("ok   create: node {n0} with setup, install and files, label base");
+    n0
+}
+
+fn stop_reasons_and_proxy(p: &Project, up: &Upstream, n0: &str) {
+    let start = |args: &[&str]| -> String {
+        let mut a = args.to_vec();
+        a.extend(["-d", "-q"]);
+        p.ok(&a).trim().to_string()
+    };
+    // Running from the label moves it to the new node when the session ends.
+    let s_exit = start(&[
+        "run",
+        "base",
+        "--task",
+        "cat ../built.txt ../installed.txt call.sh > seen.txt; echo out; echo err >&2; exit 3",
+    ]);
+    let s_calls = start(&["fork", n0, "--task", "sh call.sh && sh call.sh stream"]);
+    let s_budget = start(&[
+        "fork",
+        n0,
+        "--task",
+        "for i in 1 2 3 4 5 6; do sh call.sh; sleep 0.2; done; sleep 30",
+    ]);
+    let s_timeout = start(&["fork", n0, "--timeout", "2s", "--task", "sleep 30"]);
+    let s_stop = start(&["fork", n0, "--task", "sleep 30"]);
+    let s_nokey = start(&["fork", n0, "--model", "nokey/m", "--task", "sh call.sh"]);
+    let s_fail = start(&["fork", n0, "--harness", "broken"]);
+    std::thread::sleep(Duration::from_millis(1500));
+    p.ok(&["stop", &s_stop]);
+    let all = [
+        &s_exit, &s_calls, &s_budget, &s_timeout, &s_stop, &s_nokey, &s_fail,
+    ];
+    let mut args = vec!["wait", "--json"];
+    args.extend(all.iter().map(|s| s.as_str()));
+    let res = p.json(&args);
+    let by: std::collections::HashMap<&str, &Value> = res
+        .as_array()
+        .expect("wait results")
+        .iter()
+        .map(|r| (r["session"].as_str().unwrap_or(""), r))
+        .collect();
+    let r = |s: &str| {
+        (*by.get(s)
+            .unwrap_or_else(|| panic!("no result for {s}: {res}")))
+        .clone()
+    };
+
+    let e = r(&s_exit);
+    assert_eq!(
+        (e["reason"].as_str(), e["exit_code"].as_i64()),
+        (Some("exit"), Some(3)),
+        "{e}"
+    );
+    let node = e["node"].as_str().expect("exit froze a node").to_string();
+    assert_eq!(
+        p.ok(&["show", "base", "-q"]).trim(),
+        node,
+        "label base moved"
+    );
+    let show = p.json(&["show", &node]);
+    let stdout = p.ok(&[
+        "cat",
+        show["made_by"]["stop"]["data"]["stdout"]
+            .as_str()
+            .unwrap_or(""),
+    ]);
+    assert_eq!(stdout, "out\n");
+    println!("ok   stop reason exit: exit code 3, stdout kept, label moved to {node}");
+
+    let c = r(&s_calls);
+    assert_eq!(
+        (c["reason"].as_str(), c["calls"].as_u64()),
+        (Some("exit"), Some(2)),
+        "{c}"
+    );
+    // Two calls with different first messages are two conversations: read every entry the session wrote.
+    let by = format!("session:{s_calls}");
+    let hist = p.ok(&["log", "--kind", "entry", "--by", &by, "--json"]);
+    assert!(
+        hist.contains("hi from fake"),
+        "plain answer recorded: {hist}"
+    );
+    assert!(
+        hist.contains("Hello there"),
+        "streamed answer assembled and recorded: {hist}"
+    );
+    let reqs = up.requests.lock().unwrap().clone();
+    assert!(!reqs.is_empty());
+    for q in &reqs {
+        assert_eq!(
+            q["auth"], "Bearer fk-test-123",
+            "the proxy sends the real key"
+        );
+        assert_eq!(
+            q["body"]["model"], "fake-model",
+            "the route's model name, not the harness's"
+        );
+    }
+    println!(
+        "ok   proxy: plain and streamed calls reach the provider with the real key, entries recorded"
+    );
+
+    let b = r(&s_budget);
+    assert_eq!(b["reason"], "limit", "{b}");
+    assert!(b["error"].as_str().unwrap_or("").contains("budget"), "{b}");
+    assert_eq!(
+        b["calls"].as_u64(),
+        Some(3),
+        "$0.50 budget, $0.20 per call: {b}"
+    );
+    println!("ok   stop reason limit: budget spent after 3 calls");
+
+    let t = r(&s_timeout);
+    assert_eq!(t["reason"], "limit", "{t}");
+    assert!(
+        t["error"].as_str().unwrap_or("").contains("wall time"),
+        "{t}"
+    );
+    assert!(
+        t["node"].is_string(),
+        "a timed-out session still freezes: {t}"
+    );
+    println!("ok   stop reason limit: wall time");
+
+    let k = r(&s_stop);
+    assert_eq!(k["reason"], "killed", "{k}");
+    assert!(k["node"].is_string(), "{k}");
+    println!("ok   stop reason killed: ooz stop, still frozen into a node");
+
+    let n = r(&s_nokey);
+    let out = p.ok(&[
+        "cat",
+        p.json(&["show", n["node"].as_str().unwrap_or("")])["made_by"]["stop"]["data"]["stdout"]
+            .as_str()
+            .unwrap_or(""),
+    ]);
+    assert!(
+        out.contains("upstream_key_missing") && out.contains("HTTP 401"),
+        "{out}"
+    );
+    println!("ok   proxy: 401 upstream_key_missing when the key is not in .env");
+
+    let f = r(&s_fail);
+    assert_eq!(f["reason"], "error", "{f}");
+    println!("ok   stop reason error: the harness did not start");
+}
+
+fn fork_judge_label(p: &Project) {
+    let ids = p.ok(&[
+        "fork",
+        "base",
+        "-n",
+        "2",
+        "--task",
+        "echo child > child.txt",
+        "-d",
+        "-q",
+    ]);
+    let mut args = vec!["wait", "-q"];
+    args.extend(ids.split_whitespace());
+    p.ok(&args);
+    let tips = p.ok(&["ls", "-q", "--under", "base"]);
+    let tips: Vec<&str> = tips.split_whitespace().collect();
+    assert_eq!(tips.len(), 2, "two forks under base: {tips:?}");
+    let mut args = vec!["judge", "--with", "j", "--json"];
+    args.extend(&tips);
+    let verdicts = p.json(&args);
+    for v in verdicts.as_array().expect("verdicts") {
+        assert_eq!(v["data"]["score"], 0.75, "{v}");
+        assert_eq!(v["data"]["result"]["n"], 4, "{v}");
+        let out = p.ok(&["cat", v["data"]["output"].as_str().unwrap_or("")]);
+        assert!(
+            out.contains("built") && out.contains("child"),
+            "the judge sees the node's disk: {out}"
+        );
+    }
+    p.ok(&["label", "best", tips[0]]);
+    assert_eq!(p.json(&["label"])["best"], tips[0]);
+    let lineage = p.ok(&["lineage", "best", "-q"]);
+    assert!(lineage.lines().count() >= 3, "{lineage}");
+    println!("ok   fork -n 2, judge (score from the last JSON line), label, lineage");
+}
+
+/// Many sessions recording calls while ps, show and log poll (the 2026-11-20 deadlock froze exactly this).
+fn concurrency(p: &Project, n0: &str) {
+    let ids = p.ok(&[
+        "fork",
+        n0,
+        "-n",
+        "8",
+        "--budget",
+        "5",
+        "--task",
+        "sh call.sh; sleep 0.3; sh call.sh stream; sleep 0.3; sh call.sh",
+        "-d",
+        "-q",
+    ]);
+    let ids: Vec<String> = ids.split_whitespace().map(String::from).collect();
+    assert_eq!(ids.len(), 8);
+    let done = Arc::new(Mutex::new(false));
+    let errors = Arc::new(Mutex::new(Vec::<String>::new()));
+    let mut pollers = Vec::new();
+    for i in 0..3 {
+        let (p, ids, done, errors) = (p.clone(), ids.clone(), done.clone(), errors.clone());
+        pollers.push(std::thread::spawn(move || {
+            let mut n = 0;
+            while !*done.lock().unwrap() {
+                let args: Vec<&str> = match i {
+                    0 => vec!["ps", "--json"],
+                    1 => vec!["show", &ids[n % ids.len()], "--json"],
+                    _ => vec!["log", "-n", "5", "--json"],
+                };
+                let o = p.run(&args);
+                if !o.status.success() {
+                    errors
+                        .lock()
+                        .unwrap()
+                        .push(String::from_utf8_lossy(&o.stderr).into());
+                }
+                n += 1;
+            }
+            n
+        }));
+    }
+    let mut args = vec!["wait", "--json"];
+    args.extend(ids.iter().map(String::as_str));
+    let res = p.json(&args);
+    *done.lock().unwrap() = true;
+    let polls: usize = pollers.into_iter().map(|t| t.join().unwrap()).sum();
+    let errors = errors.lock().unwrap();
+    assert!(errors.is_empty(), "polls failed: {errors:?}");
+    for r in res.as_array().expect("results") {
+        assert_eq!(
+            (r["reason"].as_str(), r["calls"].as_u64()),
+            (Some("exit"), Some(3)),
+            "{r}"
+        );
+    }
+    println!("ok   concurrency: 8 sessions × 3 calls while {polls} ps/show/log polls ran");
+}
+
+fn proxy_down(p: &Project, n0: &str) {
+    p.ok(&["down"]);
+    p.ok(&["up", "daemon", "-d"]);
+    let o = p.run(&["run", n0, "--task", "true"]);
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert!(
+        !o.status.success(),
+        "a session must not start without the proxy"
+    );
+    assert!(
+        err.contains("proxy is not reachable") && err.contains("→ ooz help up"),
+        "{err}"
+    );
+    p.ok(&["down"]);
+    println!("ok   proxy down: the daemon refuses to start a session");
+}
+
+/// The same main path on local Docker, without a model (free, about 30 s): create on debian:bookworm-slim with
+/// setup → run (label moves) → fork -n 2 → judge → label → stop. `cargo test -p ooz -- --ignored`.
+fn docker_smoke() {
+    let t0 = Instant::now();
+    let p = Project::new(free_port());
+    let toml = std::fs::read_to_string(p.root.join("ooz.toml")).unwrap();
+    let toml = toml
+        .replace("backend = \"fake\"", "backend = \"docker\"")
+        .replace(
+            "command = 'sh \"$ROOT/judge/score.sh\"'",
+            "command = 'sh /judge/score.sh'",
+        );
+    std::fs::write(p.root.join("ooz.toml"), toml).unwrap();
+    std::fs::write(
+        p.root.join("score.sh"),
+        "cat /work/seen.txt; n=$(grep -c child /work/child.txt); echo \"{\\\"score\\\": 0.75, \\\"n\\\": $n}\"\n",
+    )
+    .unwrap();
+    let guard = Down(p.root.clone());
+    watchdog(p.root.clone(), Duration::from_secs(300));
+    p.ok(&["up", "-d"]);
+    let node = p.json(&[
+        "create",
+        "--image",
+        "debian:bookworm-slim",
+        "--setup",
+        "echo built > /work/built.txt",
+        "--command",
+        "sh -c \"$OOZ_TASK\"",
+        "--label",
+        "base",
+    ]);
+    let n0 = node["id"].as_str().expect("node").to_string();
+    println!(
+        "ok   docker create: {n0} ({:.0}s)",
+        t0.elapsed().as_secs_f64()
+    );
+    let r = p.json(&[
+        "run",
+        "base",
+        "--task",
+        "cat built.txt > seen.txt; echo done",
+    ]);
+    assert_eq!(r[0]["reason"], "exit", "{r}");
+    assert_ne!(p.ok(&["show", "base", "-q"]).trim(), n0, "label base moved");
+    let ids = p.ok(&[
+        "fork",
+        "base",
+        "-n",
+        "2",
+        "--task",
+        "echo child > child.txt",
+        "-d",
+        "-q",
+    ]);
+    let stop = p.ok(&["fork", "base", "--task", "sleep 120", "-d", "-q"]);
+    let mut args = vec!["wait", "-q"];
+    args.extend(ids.split_whitespace());
+    p.ok(&args);
+    let tips = p.ok(&["ls", "-q", "--under", "base"]);
+    let tips: Vec<&str> = tips.split_whitespace().collect();
+    assert_eq!(tips.len(), 2, "{tips:?}");
+    let mut args = vec!["judge", "--with", "j", "--json"];
+    args.extend(&tips);
+    for v in p.json(&args).as_array().expect("verdicts") {
+        assert_eq!(
+            (
+                v["data"]["score"].as_f64(),
+                v["data"]["result"]["n"].as_i64()
+            ),
+            (Some(0.75), Some(1)),
+            "{v}"
+        );
+    }
+    p.ok(&["label", "best", tips[0]]);
+    p.ok(&["stop", stop.trim()]);
+    let k = p.json(&["wait", stop.trim()]);
+    assert_eq!(k[0]["reason"], "killed", "{k}");
+    println!(
+        "ok   docker run, fork -n 2, judge, label, stop ({:.0}s)",
+        t0.elapsed().as_secs_f64()
+    );
+    // Remove the snapshot images this test made.
+    let nodes = p.json(&["ls", "--all"]);
+    let snaps: Vec<&str> = nodes
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|n| n.pointer("/world/snapshot").and_then(Value::as_str))
+        .collect();
+    drop(guard);
+    let _ = Command::new("docker").arg("rmi").args(&snaps).output();
+    let _ = std::fs::remove_dir_all(&p.root);
+    println!("docker_smoke: passed in {:.1}s", t0.elapsed().as_secs_f64());
+}
+
+// ---------- the project and the CLI ----------
+
+#[derive(Clone)]
+struct Project {
+    root: PathBuf,
+}
+
+fn free_port() -> u16 {
+    TcpListener::bind("127.0.0.1:0")
+        .and_then(|l| l.local_addr())
+        .map(|a| a.port())
+        .expect("free port")
+}
+
+impl Project {
+    fn new(upstream: u16) -> Project {
+        let root = std::env::temp_dir().join(format!(
+            "ooz-flows-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_millis()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        let (d, x) = (free_port(), free_port());
+        let exe = std::env::current_exe().unwrap();
+        let toml = format!(
+            r#"[defaults]
+backend = "fake"
+model = "up/fake-model"
+
+[limits]
+budget = 0.50
+timeout = "1m"
+
+[daemon]
+listen = "127.0.0.1:{d}"
+public_url = "http://127.0.0.1:{d}"
+
+[proxy]
+listen = "127.0.0.1:{x}"
+public_url = "http://127.0.0.1:{x}/v1"
+
+[providers.up]
+url = "http://127.0.0.1:{upstream}/v1"
+key_env = "FAKE_UPSTREAM_KEY"
+
+[providers.nokey]
+url = "https://provider.invalid/v1"
+key_env = "MISSING_KEY"
+
+[backends.fake]
+command = "{exe} --fake-world"
+
+[harnesses.broken]
+command = "FAKE_SPAWN_FAILS"
+
+[judges.j]
+files = ["score.sh"]
+command = 'sh "$ROOT/judge/score.sh"'
+timeout = "30s"
+"#,
+            exe = exe.display()
+        );
+        std::fs::write(root.join("ooz.toml"), toml).unwrap();
+        std::fs::write(root.join(".env"), "FAKE_UPSTREAM_KEY=fk-test-123\n").unwrap();
+        std::fs::write(
+            root.join("call.sh"),
+            r#"#!/bin/sh
+# call.sh [stream]: one chat call through the proxy; prints the body, then the HTTP status
+s=false; [ "$1" = stream ] && s=true
+curl -s -w '\nHTTP %{http_code}\n' "$OPENAI_BASE_URL/chat/completions" \
+  -H "Authorization: Bearer $OPENAI_API_KEY" -H 'Content-Type: application/json' \
+  -d "{\"model\":\"x\",\"stream\":$s,\"messages\":[{\"role\":\"user\",\"content\":\"hi $OOZ_SESSION_ID $$\"}]}"
+"#,
+        )
+        .unwrap();
+        std::fs::write(
+            root.join("score.sh"),
+            "cat seen.txt child.txt; echo '{\"score\": 0.75, \"n\": 4}'\n",
+        )
+        .unwrap();
+        Project { root }
+    }
+
+    fn run(&self, args: &[&str]) -> Output {
+        Command::new(OOZ)
+            .arg("-C")
+            .arg(&self.root)
+            .args(args)
+            .env_remove("OOZ_URL")
+            .env_remove("OOZ_KEY")
+            .env_remove("OOZ_PROXY_KEY")
+            .env("OOZ_BRIDGE_DIR", self.root.join("no-bridge"))
+            .stdin(Stdio::null())
+            .output()
+            .expect("run ooz")
+    }
+
+    /// stdout of a command that must succeed.
+    fn ok(&self, args: &[&str]) -> String {
+        let o = self.run(args);
+        assert!(
+            o.status.success(),
+            "ooz {} failed:\n{}{}\n--- daemon log ---\n{}",
+            args.join(" "),
+            String::from_utf8_lossy(&o.stdout),
+            String::from_utf8_lossy(&o.stderr),
+            self.log_tail()
+        );
+        String::from_utf8_lossy(&o.stdout).into_owned()
+    }
+
+    fn json(&self, args: &[&str]) -> Value {
+        let mut a = args.to_vec();
+        if !a.contains(&"--json") {
+            a.push("--json");
+        }
+        let out = self.ok(&a);
+        serde_json::from_str(&out).unwrap_or_else(|e| panic!("ooz {}: {e}: {out}", a.join(" ")))
+    }
+
+    fn log_tail(&self) -> String {
+        let t = std::fs::read_to_string(self.root.join(".ooz/logs/daemon.log")).unwrap_or_default();
+        let lines: Vec<&str> = t.lines().collect();
+        lines[lines.len().saturating_sub(30)..].join("\n")
+    }
+}
+
+/// `ooz down` when the test ends, also on a panic; a daemon that does not stop (a deadlock) and the fake machines'
+/// processes are killed.
+struct Down(PathBuf);
+
+impl Drop for Down {
+    fn drop(&mut self) {
+        let _ = Command::new(OOZ)
+            .arg("-C")
+            .arg(&self.0)
+            .arg("down")
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+        let kill = |pid: i32| unsafe {
+            libc::kill(pid, libc::SIGKILL);
+        };
+        if let Ok(pid) = std::fs::read_to_string(self.0.join(".ooz/up.pid")) {
+            pid.trim().parse().into_iter().for_each(kill);
+        }
+        let machines = self.0.join(".fake-world/machines");
+        for m in std::fs::read_dir(machines).into_iter().flatten().flatten() {
+            let procs = m.path().join("var/lib/ooz/proc");
+            for f in std::fs::read_dir(procs).into_iter().flatten().flatten() {
+                if f.path().extension().is_some_and(|x| x == "pid")
+                    && let Ok(pid) = std::fs::read_to_string(f.path())
+                {
+                    pid.trim().parse::<i32>().into_iter().for_each(|p| kill(-p));
+                }
+            }
+        }
+    }
+}
+
+fn watchdog(root: PathBuf, limit: Duration) {
+    std::thread::spawn(move || {
+        std::thread::sleep(limit);
+        eprintln!("flows: no result after {limit:?} (a deadlock?); stopping");
+        drop(Down(root));
+        std::process::exit(1);
+    });
+}
+
+// ---------- the fake model provider ----------
+
+struct Upstream {
+    port: u16,
+    /// Every chat call: {"auth": header, "body": request JSON}.
+    requests: Arc<Mutex<Vec<Value>>>,
+}
+
+impl Upstream {
+    fn start() -> Upstream {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        let requests = Arc::new(Mutex::new(Vec::new()));
+        let reqs = requests.clone();
+        std::thread::spawn(move || {
+            for s in l.incoming().flatten() {
+                let reqs = reqs.clone();
+                std::thread::spawn(move || answer(s, &reqs));
+            }
+        });
+        Upstream { port, requests }
+    }
+}
+
+fn answer(mut s: TcpStream, reqs: &Mutex<Vec<Value>>) {
+    let mut r = BufReader::new(s.try_clone().unwrap());
+    let (mut len, mut auth, mut line) = (0usize, String::new(), String::new());
+    while r.read_line(&mut line).unwrap_or(0) > 0 && line != "\r\n" {
+        let l = line.to_ascii_lowercase();
+        if let Some(v) = l.strip_prefix("content-length:") {
+            len = v.trim().parse().unwrap_or(0);
+        }
+        if l.starts_with("authorization:") {
+            auth = line["authorization:".len()..].trim().to_string();
+        }
+        line.clear();
+    }
+    let mut body = vec![0; len];
+    let _ = r.read_exact(&mut body);
+    let body: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+    reqs.lock()
+        .unwrap()
+        .push(json!({"auth": auth, "body": body}));
+    let usage = json!({"prompt_tokens": 5, "completion_tokens": 2, "cost": COST});
+    if body["stream"] == true {
+        let mut out = String::new();
+        for (i, t) in ["Hello", " there"].iter().enumerate() {
+            let mut d = json!({"choices": [{"index": 0, "delta": {"content": t}}]});
+            if i == 0 {
+                d["id"] = json!("gen-s");
+                d["model"] = json!("fake-model");
+                d["provider"] = json!("FakeProv");
+                d["choices"][0]["delta"]["role"] = json!("assistant");
+            }
+            out.push_str(&format!("data: {d}\n\n"));
+        }
+        out.push_str(&format!(
+            "data: {}\n\ndata: [DONE]\n\n",
+            json!({"choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}], "usage": usage})
+        ));
+        let _ = write!(
+            s,
+            "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{out}",
+            out.len()
+        );
+    } else {
+        let out = json!({
+            "id": "gen-1", "object": "chat.completion", "model": "fake-model", "provider": "FakeProv",
+            "choices": [{"index": 0, "message": {"role": "assistant", "content": "hi from fake"}, "finish_reason": "stop"}],
+            "usage": usage,
+        })
+        .to_string();
+        let _ = write!(
+            s,
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{out}",
+            out.len()
+        );
+    }
+}
+
+// ---------- the fake world plugin ----------
+
+mod fake_world {
+    use base64::Engine;
+    use base64::engine::general_purpose::STANDARD as B64;
+    use serde_json::{Value, json};
+    use std::io::{BufRead, Read, Write};
+    use std::os::unix::process::CommandExt;
+    use std::path::{Path, PathBuf};
+    use std::process::{Command, Stdio};
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::time::{Duration, Instant};
+
+    type R = Result<Value, (i64, String)>;
+    const NOT_FOUND: i64 = -32001;
+
+    /// State lives on disk under the plugin's working directory (the project root), because the daemon may run
+    /// several copies of a plugin.
+    pub fn serve() {
+        let base = std::env::current_dir().unwrap().join(".fake-world");
+        std::fs::create_dir_all(base.join("machines")).unwrap();
+        std::fs::create_dir_all(base.join("snapshots")).unwrap();
+        let stdin = std::io::stdin();
+        for line in stdin.lock().lines() {
+            let Ok(line) = line else { break };
+            if line.trim().is_empty() {
+                continue;
+            }
+            let req: Value = serde_json::from_str(&line).unwrap_or(Value::Null);
+            let resp = match handle(&base, req["method"].as_str().unwrap_or(""), &req["params"]) {
+                Ok(v) => json!({"jsonrpc": "2.0", "id": req["id"], "result": v}),
+                Err((code, message)) => {
+                    json!({"jsonrpc": "2.0", "id": req["id"], "error": {"code": code, "message": message}})
+                }
+            };
+            let mut out = std::io::stdout().lock();
+            let _ = writeln!(out, "{resp}");
+            let _ = out.flush();
+        }
+    }
+
+    fn new_id(prefix: &str) -> String {
+        static N: AtomicU64 = AtomicU64::new(0);
+        let t = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        format!(
+            "{prefix}{t:x}{:x}{}",
+            std::process::id(),
+            N.fetch_add(1, Ordering::Relaxed)
+        )
+    }
+
+    fn machine(base: &Path, p: &Value) -> Result<PathBuf, (i64, String)> {
+        let live = p["live"].as_str().unwrap_or("");
+        let d = base.join("machines").join(live);
+        if live.is_empty() || !d.is_dir() {
+            return Err((NOT_FOUND, format!("no such machine: {live}")));
+        }
+        Ok(d)
+    }
+
+    /// A path in the machine → the same path under its directory.
+    fn at(root: &Path, path: &str) -> PathBuf {
+        root.join(path.trim_start_matches('/'))
+    }
+
+    fn sh(root: &Path, cmd: &str, p: &Value) -> Command {
+        let wd = at(root, p["workdir"].as_str().unwrap_or("/"));
+        let _ = std::fs::create_dir_all(&wd);
+        let mut c = Command::new("sh");
+        c.arg("-c").arg(cmd).current_dir(wd).env("ROOT", root);
+        for (k, v) in p["env"].as_object().into_iter().flatten() {
+            c.env(k, v.as_str().unwrap_or(""));
+        }
+        c
+    }
+
+    fn copy(from: &Path, to: &Path) -> Result<(), (i64, String)> {
+        let ok = Command::new("cp")
+            .arg("-Rp")
+            .arg(from)
+            .arg(to)
+            .status()
+            .is_ok_and(|s| s.success());
+        if ok {
+            Ok(())
+        } else {
+            Err((-32003, format!("cannot copy {}", from.display())))
+        }
+    }
+
+    fn handle(base: &Path, method: &str, p: &Value) -> R {
+        match method {
+            "caps" => Ok(
+                json!({"backend": "fake", "disk_snapshot": true, "ram_snapshot": false, "fork_max": 64,
+                               "screen": false, "gpu": false, "os": ["linux"], "arch": "fake"}),
+            ),
+            "create" => {
+                let live = new_id("m");
+                std::fs::create_dir_all(base.join("machines").join(&live)).unwrap();
+                Ok(json!({"live": live}))
+            }
+            "exec" => {
+                let root = machine(base, p)?;
+                let cmd = p["cmd"].as_str().unwrap_or("");
+                // The daemon creates the workdir with an absolute path; make it inside the machine.
+                if let Some(dir) = cmd
+                    .strip_prefix("mkdir -p '")
+                    .and_then(|r| r.strip_suffix('\''))
+                {
+                    std::fs::create_dir_all(at(&root, dir)).unwrap();
+                    return Ok(json!({"exit": 0, "stdout": "", "stderr": ""}));
+                }
+                let mut child = sh(&root, cmd, p)
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::piped())
+                    .stderr(Stdio::piped())
+                    .spawn()
+                    .map_err(|e| (-32003, e.to_string()))?;
+                let read = |mut r: Box<dyn Read + Send>| {
+                    std::thread::spawn(move || {
+                        let mut s = String::new();
+                        let _ = r.read_to_string(&mut s);
+                        s
+                    })
+                };
+                let out = read(Box::new(child.stdout.take().unwrap()));
+                let err = read(Box::new(child.stderr.take().unwrap()));
+                let deadline =
+                    Instant::now() + Duration::from_secs(p["timeout"].as_u64().unwrap_or(3600));
+                let code = loop {
+                    if let Some(s) = child.try_wait().unwrap() {
+                        break s.code().unwrap_or(-1);
+                    }
+                    if Instant::now() > deadline {
+                        let _ = child.kill();
+                        break 124;
+                    }
+                    std::thread::sleep(Duration::from_millis(10));
+                };
+                Ok(
+                    json!({"exit": code, "stdout": out.join().unwrap(), "stderr": err.join().unwrap()}),
+                )
+            }
+            "spawn" => {
+                let root = machine(base, p)?;
+                let cmd = p["cmd"].as_str().unwrap_or("");
+                if cmd.contains("FAKE_SPAWN_FAILS") {
+                    return Err((-32003, "fake: the harness cannot start".into()));
+                }
+                let proc = new_id("p");
+                let dir = at(&root, "/var/lib/ooz/proc");
+                std::fs::create_dir_all(&dir).unwrap();
+                let b = dir.join(&proc);
+                let f = |ext: &str| format!("{}.{ext}", b.display());
+                std::fs::write(f("in"), p["stdin"].as_str().unwrap_or("")).unwrap();
+                std::fs::write(f("out"), "").unwrap();
+                std::fs::write(f("err"), "").unwrap();
+                let q = |s: &str| format!("'{}'", s.replace('\'', "'\\''"));
+                let wrapper = format!(
+                    "sh -c {} < {} > {} 2> {}; echo $? > {}",
+                    q(cmd),
+                    q(&f("in")),
+                    q(&f("out")),
+                    q(&f("err")),
+                    q(&f("exit"))
+                );
+                let mut child = sh(&root, &wrapper, p)
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .process_group(0)
+                    .spawn()
+                    .map_err(|e| (-32003, e.to_string()))?;
+                std::fs::write(f("pid"), child.id().to_string()).unwrap();
+                std::thread::spawn(move || child.wait());
+                Ok(json!({"proc": proc}))
+            }
+            "proc_status" => {
+                let root = machine(base, p)?;
+                let b = at(&root, "/var/lib/ooz/proc").join(p["proc"].as_str().unwrap_or(""));
+                let exit = std::fs::read_to_string(b.with_extension("exit")).unwrap_or_default();
+                if let Ok(code) = exit.trim().parse::<i64>() {
+                    return Ok(json!({"running": false, "exit": code}));
+                }
+                if !b.with_extension("out").exists() {
+                    return Err((NOT_FOUND, "no such process".into()));
+                }
+                Ok(json!({"running": true, "exit": null}))
+            }
+            "proc_output" => {
+                let root = machine(base, p)?;
+                let b = at(&root, "/var/lib/ooz/proc").join(p["proc"].as_str().unwrap_or(""));
+                let r = |e: &str| std::fs::read_to_string(b.with_extension(e)).unwrap_or_default();
+                Ok(json!({"stdout": r("out"), "stderr": r("err")}))
+            }
+            "files_write" => {
+                let root = machine(base, p)?;
+                let path = at(&root, p["path"].as_str().unwrap_or(""));
+                let bytes = B64
+                    .decode(p["content_b64"].as_str().unwrap_or(""))
+                    .map_err(|e| (-32602, e.to_string()))?;
+                std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+                std::fs::write(&path, bytes).map_err(|e| (-32003, e.to_string()))?;
+                if let Some(m) = p["mode"].as_str() {
+                    use std::os::unix::fs::PermissionsExt;
+                    let mode = u32::from_str_radix(m, 8).unwrap_or(0o644);
+                    let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode));
+                }
+                Ok(json!({}))
+            }
+            "files_read" => {
+                let root = machine(base, p)?;
+                let path = at(&root, p["path"].as_str().unwrap_or(""));
+                let bytes = std::fs::read(&path)
+                    .map_err(|_| (NOT_FOUND, format!("cannot read {}", path.display())))?;
+                Ok(json!({"content_b64": B64.encode(bytes)}))
+            }
+            "freeze" => {
+                let root = machine(base, p)?;
+                if p["holds"]
+                    .as_array()
+                    .is_some_and(|h| h.iter().any(|x| x == "ram"))
+                {
+                    return Err((-32002, "fake world keeps only the disk".into()));
+                }
+                let snap = new_id("s");
+                copy(&root, &base.join("snapshots").join(&snap))?;
+                Ok(json!({"snapshot": snap, "holds": ["disk"]}))
+            }
+            "restore" => {
+                let snap = base
+                    .join("snapshots")
+                    .join(p["snapshot"].as_str().unwrap_or(""));
+                if !snap.is_dir() {
+                    return Err((NOT_FOUND, "no such snapshot".into()));
+                }
+                let mut lives = Vec::new();
+                for _ in 0..p["n"].as_u64().unwrap_or(1) {
+                    let live = new_id("m");
+                    copy(&snap, &base.join("machines").join(&live))?;
+                    lives.push(live);
+                }
+                Ok(json!({"lives": lives}))
+            }
+            "destroy" => {
+                let root = machine(base, p)?;
+                // Stop the machine's processes (each runs in its own process group).
+                for e in std::fs::read_dir(at(&root, "/var/lib/ooz/proc"))
+                    .into_iter()
+                    .flatten()
+                    .flatten()
+                {
+                    if e.path().extension().is_some_and(|x| x == "pid")
+                        && let Ok(pid) = std::fs::read_to_string(e.path())
+                            .unwrap_or_default()
+                            .trim()
+                            .parse::<i32>()
+                    {
+                        unsafe {
+                            libc::kill(-pid, libc::SIGKILL);
+                        }
+                    }
+                }
+                let _ = std::fs::remove_dir_all(&root);
+                Ok(json!({}))
+            }
+            "delete_snapshot" => {
+                let _ = std::fs::remove_dir_all(
+                    base.join("snapshots")
+                        .join(p["snapshot"].as_str().unwrap_or("")),
+                );
+                Ok(json!({}))
+            }
+            m => Err((-32601, format!("unknown method: {m}"))),
+        }
+    }
+}

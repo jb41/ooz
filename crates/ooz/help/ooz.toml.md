@@ -1,7 +1,8 @@
 # ooz.toml: the project file
 
 One project is one directory with `ooz.toml`. Every `ooz` command finds it by walking up from the current directory
-(or from `-C DIR`), like git and cargo. `ooz init` writes a commented one. Next to it:
+(or from `-C DIR`, which works like `git -C`: relative paths in arguments are relative to DIR too), like git and
+cargo. `ooz init` writes a commented one. Next to it:
 
 | path | who writes it | what it is |
 |---|---|---|

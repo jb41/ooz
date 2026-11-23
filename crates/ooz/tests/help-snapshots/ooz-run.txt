@@ -1,0 +1,52 @@
+Run the harness from a node; prints the new node when it ends.
+
+Run from a label and the label moves to the new node when the session ends, like a commit moves a git branch. Run from a node ID and no label moves.
+
+The session runs in the daemon; `ooz run` only watches it, like `ooz wait`. Ctrl-C stops the watching, not the session (`ooz stop` stops it). With -d it prints the session ID and returns at once.
+
+Usage: ooz run [OPTIONS] <NODE>
+
+Arguments:
+  <NODE>
+          Node ID, label, or the ID of an ended session (its node)
+
+Options:
+      --task <TASK>
+          Instructions for this session ($OOZ_TASK in the machine)
+
+      --task-file <FILE>
+          The same, from a file
+
+  -e, --env <K=V>
+          Extra environment for the harness (repeatable)
+
+      --file <LOCAL:PATH>
+          Copy a local file into the machine before the harness starts (repeatable); it stays on the new node's disk. E.g. give a fork its parent's judge report: --file report.md:/work/REPORT.md
+
+      --budget <BUDGET>
+          Model budget in USD [default: limits.budget]
+
+      --timeout <TIMEOUT>
+          Wall time, e.g. 30m [default: limits.timeout]
+
+  -d, --detach
+          Print the session IDs and return at once; the sessions keep running (`ooz wait` to watch them)
+
+      --label <LABEL>
+          Put this label on the new node instead of moving the one you ran from
+
+      --no-label
+          Leave every label where it is
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Global options:
+  -C <DIR>
+          Run as if started in DIR
+
+      --json
+          Print JSON instead of text
+
+  -q, --quiet
+          Print only IDs

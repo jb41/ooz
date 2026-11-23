@@ -1,0 +1,29 @@
+Build a machine, install a harness, freeze it into a node
+
+Usage: ooz create [OPTIONS]
+
+Options:
+      --label <LABEL>  Name the new node
+      --why <WHY>      Why, stored on the node
+  -h, --help           Print help
+
+World:
+      --recipe <NAME|FILE>  Recipe: [recipes.NAME] in ooz.toml or a TOML file [default: defaults.recipe]
+      --image <IMAGE>       Container image [default: python:3.12-slim-bookworm]
+      --setup <CMD>         Run once while building, as root (repeatable)
+      --file <LOCAL:PATH>   Copy a local file into the machine (repeatable)
+      --workdir <WORKDIR>   Where the harness and the judge run [default: /work]
+      --backend <BACKEND>   Where machines run: docker, e2b [default: defaults.backend]
+
+Harness:
+      --harness <NAME|FILE>  Harness: built-in (mini-swe-agent), [harnesses.NAME] or a TOML file [default: defaults.harness]
+      --install <CMD>        Install command, instead of --harness
+      --command <CMD>        What each session runs, instead of --harness
+
+Model:
+      --model <MODEL>  provider/name, e.g. openrouter/deepseek/deepseek-v4.1-flash-1017 [default: defaults.model]
+
+Global options:
+  -C <DIR>     Run as if started in DIR
+      --json   Print JSON instead of text
+  -q, --quiet  Print only IDs

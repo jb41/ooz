@@ -1,0 +1,16 @@
+Pin a note to a node
+
+Usage: ooz note [OPTIONS] <NODE> <TEXT>
+
+Arguments:
+  <NODE>  
+  <TEXT>  
+
+Options:
+      --kind <KIND>  lesson, status, … [default: lesson]
+  -h, --help         Print help
+
+Global options:
+  -C <DIR>     Run as if started in DIR
+      --json   Print JSON instead of text
+  -q, --quiet  Print only IDs

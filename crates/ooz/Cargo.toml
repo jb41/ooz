@@ -24,3 +24,11 @@ tokio = { version = "1", features = ["full"] }
 toml = "0.8"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt", "registry"] }
+
+[dev-dependencies]
+base64 = "0.22"
+
+# Daemon flows without Docker: the test binary is also the fake world plugin, so it has its own main.
+[[test]]
+name = "flows"
+harness = false

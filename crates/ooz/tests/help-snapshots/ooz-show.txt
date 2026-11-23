@@ -1,0 +1,14 @@
+Show a node, session, entry or note and what is linked to it
+
+Usage: ooz show [OPTIONS] <ID>
+
+Arguments:
+  <ID>  
+
+Options:
+  -h, --help  Print help
+
+Global options:
+  -C <DIR>     Run as if started in DIR
+      --json   Print JSON instead of text
+  -q, --quiet  Print only IDs
