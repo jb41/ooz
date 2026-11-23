@@ -4,7 +4,7 @@
 # ///
 """ooz-world-e2b: world plugin for E2B sandboxes, on the official E2B Python SDK.
 
-Speaks JSON-RPC 2.0 over stdin/stdout (docs/PLUGIN_PROTOCOL.md). A machine is an E2B sandbox; a frozen world is an
+Speaks JSON-RPC 2.0 over stdin/stdout (`ooz help backends`). A machine is an E2B sandbox; a frozen world is an
 E2B snapshot (`create_snapshot(mode="filesystem")` for the disk, the default mode for disk and memory). Everything
 runs as root inside the sandbox. The key comes from E2B_API_KEY in the environment (the daemon passes the .env).
 

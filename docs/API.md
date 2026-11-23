@@ -203,7 +203,7 @@ starts it as a child process and speaks JSON-RPC to it over stdin/stdout; the pl
 provider's API and holds that provider's key. One plugin per provider (`ooz-world-e2b`, `ooz-world-docker`), like
 Terraform providers or language servers in LSP. This way the daemon knows no provider, and a plugin can be written in
 any language, e.g. in Python on top of sandbox-router. Our plugins are Python scripts embedded in the `ooz` binary and
-written to `.ooz/plugins/` at `ooz up`. Protocol details: [PLUGIN_PROTOCOL.md](PLUGIN_PROTOCOL.md).
+written to `.ooz/plugins/` at `ooz up`. Protocol details: `ooz help backends`.
 
 | method | result |
 |---|---|

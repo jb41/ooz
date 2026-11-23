@@ -1,4 +1,4 @@
-//! World plugins: external processes speaking JSON-RPC 2.0 over stdio (docs/PLUGIN_PROTOCOL.md).
+//! World plugins: external processes speaking JSON-RPC 2.0 over stdio (`ooz help backends`).
 //!
 //! A plugin process handles one call at a time, so each backend has a small pool: a call takes an idle process or
 //! starts a new one, and puts it back when done. A process that breaks (I/O error, exit) is dropped and killed.
@@ -39,11 +39,19 @@ struct Proc {
 }
 
 impl Proc {
-    fn spawn(cmd: &[String], env: &HashMap<String, String>) -> Result<Proc, PluginError> {
+    fn spawn(
+        cmd: &[String],
+        env: &HashMap<String, String>,
+        cwd: Option<&std::path::Path>,
+    ) -> Result<Proc, PluginError> {
         let (prog, args) = cmd
             .split_first()
             .ok_or_else(|| PluginError::Io("empty plugin command".into()))?;
-        let mut child = Command::new(prog)
+        let mut command = Command::new(prog);
+        if let Some(d) = cwd {
+            command.current_dir(d);
+        }
+        let mut child = command
             .args(args)
             .envs(env)
             .stdin(Stdio::piped())
@@ -107,16 +115,23 @@ pub struct Pool {
     backend: String,
     cmd: Vec<String>,
     env: HashMap<String, String>,
+    cwd: Option<std::path::PathBuf>,
     idle: Mutex<Vec<Proc>>,
     caps: tokio::sync::OnceCell<Value>,
 }
 
 impl Pool {
-    pub fn new(backend: &str, cmd: Vec<String>, env: HashMap<String, String>) -> Pool {
+    pub fn new(
+        backend: &str,
+        cmd: Vec<String>,
+        env: HashMap<String, String>,
+        cwd: Option<std::path::PathBuf>,
+    ) -> Pool {
         Pool {
             backend: backend.to_string(),
             cmd,
             env,
+            cwd,
             idle: Mutex::new(Vec::new()),
             caps: tokio::sync::OnceCell::new(),
         }
@@ -132,7 +147,7 @@ impl Pool {
                     self.backend,
                     self.cmd.join(" ")
                 );
-                Proc::spawn(&self.cmd, &self.env)?
+                Proc::spawn(&self.cmd, &self.env, self.cwd.as_deref())?
             }
         };
         let t0 = std::time::Instant::now();

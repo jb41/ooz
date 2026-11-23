@@ -315,7 +315,7 @@ impl Project {
             }
             if !dir.pop() {
                 bail!(
-                    "no {FILE} in {} or any parent directory; run `ooz init` to create one",
+                    "no {FILE} in {} or any parent directory; run `ooz init` to create one\n→ ooz help ooz.toml",
                     start.display()
                 );
             }
@@ -360,7 +360,7 @@ impl Project {
             .or_else(|| ooz_types::local::read_key(&self.store, "project"))
             .ok_or_else(|| {
                 anyhow!(
-                    "no project key in {}/keys; start the daemon once with `ooz up`",
+                    "no project key in {}/keys; start the daemon once with `ooz up`\n→ ooz help up",
                     self.store.display()
                 )
             })
@@ -378,16 +378,18 @@ impl Project {
             .map(String::from)
             .or_else(|| self.cfg.defaults.model.clone())
             .ok_or_else(|| {
-                anyhow!("no model: pass --model provider/name or set defaults.model in {FILE}")
+                anyhow!(
+                    "no model: pass --model provider/name or set defaults.model in {FILE}\n→ ooz help providers"
+                )
             })?;
         let (provider, name) = spec
             .split_once('/')
             .filter(|(p, n)| !p.is_empty() && !n.is_empty())
-            .ok_or_else(|| anyhow!("model {spec:?} must be provider/name, e.g. openrouter/deepseek/deepseek-v4.1-flash-1017"))?;
+            .ok_or_else(|| anyhow!("model {spec:?} must be provider/name, e.g. openrouter/deepseek/deepseek-v4.1-flash-1017\n→ ooz help providers"))?;
         let p = self.cfg.providers.get(provider).cloned().or_else(|| builtin_provider(provider)).ok_or_else(|| {
             anyhow!(
                 "unknown provider {provider:?}: built in are openrouter, openai, anthropic, together; \
-                 add [providers.{provider}] with url and key_env to {FILE}"
+                 add [providers.{provider}] with url and key_env to {FILE}\n→ ooz help providers"
             )
         })?;
         Ok(serde_json::json!({
@@ -429,7 +431,7 @@ impl Project {
             }
             Some(n) => (
                 self.cfg.recipes.get(n).cloned().ok_or_else(|| {
-                    anyhow!("no recipe {n:?}: add [recipes.{n}] to {FILE} or pass a .toml file")
+                    anyhow!("no recipe {n:?}: add [recipes.{n}] to {FILE} or pass a .toml file\n→ ooz help recipes")
                 })?,
                 self.root.clone(),
                 format!("recipes.{n}"),
@@ -530,7 +532,7 @@ impl Project {
             }
             Some(n) => {
                 let h = self.cfg.harnesses.get(n).cloned().ok_or_else(|| {
-                    anyhow!("no harness {n:?}: built in is {DEFAULT_HARNESS}; add [harnesses.{n}] to {FILE} or pass a .toml file")
+                    anyhow!("no harness {n:?}: built in is {DEFAULT_HARNESS}; add [harnesses.{n}] to {FILE} or pass a .toml file\n→ ooz help harnesses")
                 })?;
                 let files = h
                     .files
@@ -543,10 +545,12 @@ impl Project {
         let command = command
             .map(String::from)
             .or(h.command.clone())
-            .ok_or_else(|| anyhow!("harness {label} has no command"))?;
+            .ok_or_else(|| anyhow!("harness {label} has no command\n→ ooz help harnesses"))?;
         for k in h.env.keys() {
             if k.starts_with("OOZ_") {
-                bail!("{k} in harness {label}: OOZ_* variables are set by the daemon");
+                bail!(
+                    "{k} in harness {label}: OOZ_* variables are set by the daemon\n→ ooz help variables"
+                );
             }
         }
         Ok(HarnessSpec {
@@ -567,28 +571,28 @@ impl Project {
             .map(String::from)
             .or_else(|| self.cfg.defaults.judge.clone())
             .ok_or_else(|| {
-                anyhow!("no judge: pass --with NAME|FILE or set defaults.judge in {FILE}")
-            })?;
-        let (j, base, label) =
-            if is_path(&name) {
-                let p = PathBuf::from(&name);
-                let stem = p
-                    .file_stem()
-                    .and_then(|s| s.to_str())
-                    .unwrap_or("judge")
-                    .to_string();
-                (
-                    load_toml::<JudgeCfg>(&p)?,
-                    p.parent().map(Path::to_path_buf).unwrap_or_default(),
-                    stem,
+                anyhow!(
+                    "no judge: pass --with NAME|FILE or set defaults.judge in {FILE}\n→ ooz help judges"
                 )
-            } else {
-                let j =
-                    self.cfg.judges.get(&name).cloned().ok_or_else(|| {
-                        anyhow!("no judge {name:?}: add [judges.{name}] to {FILE}")
-                    })?;
-                (j, self.root.clone(), name.clone())
-            };
+            })?;
+        let (j, base, label) = if is_path(&name) {
+            let p = PathBuf::from(&name);
+            let stem = p
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("judge")
+                .to_string();
+            (
+                load_toml::<JudgeCfg>(&p)?,
+                p.parent().map(Path::to_path_buf).unwrap_or_default(),
+                stem,
+            )
+        } else {
+            let j = self.cfg.judges.get(&name).cloned().ok_or_else(|| {
+                anyhow!("no judge {name:?}: add [judges.{name}] to {FILE}\n→ ooz help judges")
+            })?;
+            (j, self.root.clone(), name.clone())
+        };
         let mut files = Vec::new();
         for f in &j.files {
             let full = base.join(f);
@@ -672,3 +676,48 @@ listen = "127.0.0.1:7778"
 # command = "sh /judge/tests.sh"                      # last stdout line: {"score": 0..1, ...}
 # timeout = "10m"
 "#;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn project() -> Project {
+        Project {
+            root: PathBuf::from("/nonexistent"),
+            store: PathBuf::from("/nonexistent/.ooz"),
+            cfg: Config::default(),
+            env: HashMap::new(),
+        }
+    }
+
+    fn err<T>(r: Result<T>) -> String {
+        match r {
+            Ok(_) => panic!("expected an error"),
+            Err(e) => format!("{e:#}"),
+        }
+    }
+
+    /// Errors about something missing end with the help topic to read.
+    #[test]
+    fn missing_things_point_at_a_help_topic() {
+        let p = project();
+        for (e, topic) in [
+            (err(p.model_route(None)), "providers"),
+            (err(p.model_route(Some("nope/m"))), "providers"),
+            (err(p.model_route(Some("noslash"))), "providers"),
+            (
+                err(p.world(None, Some("nope"), None, &[], &[], None)),
+                "recipes",
+            ),
+            (err(p.harness(Some("nope"), None, None, true)), "harnesses"),
+            (err(p.judge(None)), "judges"),
+            (err(p.judge(Some("nope"))), "judges"),
+            (err(p.project_key()), "up"),
+        ] {
+            assert!(
+                e.ends_with(&format!("→ ooz help {topic}")),
+                "{e:?} should end with → ooz help {topic}"
+            );
+        }
+    }
+}

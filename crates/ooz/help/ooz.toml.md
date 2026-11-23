@@ -1,0 +1,103 @@
+# ooz.toml: the project file
+
+One project is one directory with `ooz.toml`. Every `ooz` command finds it by walking up from the current directory
+(or from `-C DIR`), like git and cargo. `ooz init` writes a commented one. Next to it:
+
+| path | who writes it | what it is |
+|---|---|---|
+| `ooz.toml` | you | defaults, limits, addresses, model providers, backends, recipes, harnesses, judges |
+| `.env` | you | secrets: `OPENROUTER_API_KEY`, `E2B_API_KEY`, … Read by `ooz up`, never sent to a machine |
+| `.ooz/` | ooz | the store (records, blobs), keys, logs, plugin scripts, tunnel URLs. Do not edit |
+
+Every key is optional; the values shown are the defaults. Unknown keys are an error, so a typo never passes silently.
+
+```toml
+env_file = ".env"                     # secrets file, relative to ooz.toml
+
+[defaults]                            # used when a command does not say
+backend = "docker"                    # where machines run: docker, e2b, or a [backends.NAME]
+model = "openrouter/deepseek/deepseek-v4.1-flash-1017"   # provider/name; no default: set it or pass --model
+harness = "mini-swe-agent"            # built in, or a [harnesses.NAME]
+recipe = "csvsum"                     # a [recipes.NAME]; without it, create uses only the image default
+judge = "hidden"                      # a [judges.NAME]
+
+[limits]                              # per session; ooz run --budget / --timeout override
+budget = 0.50                         # USD of model calls
+timeout = "30m"                       # 90s, 30m, 1h, 1h30m
+
+[daemon]
+listen = "127.0.0.1:7777"
+# public_url = "https://ooz.example.com"     # how remote machines reach the daemon; without it `ooz up` opens a tunnel
+
+[proxy]
+listen = "127.0.0.1:7778"
+# public_url = "https://proxy.example.com/v1"  # how remote machines reach the proxy; without it, a tunnel
+# daemon_url = "https://ooz.example.com"       # when the proxy runs on another host than the daemon
+
+[providers.local]                     # an OpenAI-compatible endpoint, then --model local/<model>
+url = "http://127.0.0.1:8080/v1"
+key_env = ""                          # variable in .env with its key ("" = no key, only for 127.0.0.1 / localhost)
+api = "openai-chat"
+params = {}                           # extra request fields, e.g. OpenRouter routing
+
+[backends.e2b]                        # free table, passed to that backend's world plugin as it is
+cpu = 2                               # e2b: template, cpu, memory_mb, timeout_s
+# command = "python3 plugins/my-world.py"    # any backend: run this plugin (relative to ooz.toml)
+
+[recipes.csvsum]                      # the machine, like a Dockerfile
+image = "python:3.12-slim-bookworm"   # container image; E2B builds a template from it on first use
+workdir = "/work"                     # created before anything else; the harness and the judge run here
+setup = []                            # commands run once while building, as root, from /
+env = {}                              # environment of the setup commands
+files = {}                            # "/path/in/machine" = "local file", or { path = "…", mode = "755" }
+
+[harnesses.ping]                      # the agent program
+install = ""                          # once, the last step of create
+command = "python3 /opt/ooz/ping.py"  # required: what each session runs (sh -c)
+# workdir = "/work"                   # default: the recipe's workdir
+env = {}                              # extra variables; OOZ_* are reserved; may override OPENAI_BASE_URL / OPENAI_API_KEY
+files = {}                            # copied at every session; ${OOZ_…} inside is filled
+source = ""                           # informational: where it comes from
+version = ""                          # informational
+api = "openai-chat"                   # the format it speaks to the proxy
+
+[judges.hidden]                       # scores a node with a test command, no AI
+files = []                            # local files, copied to /judge/<file name>
+command = "sh /judge/score.sh"        # required; the last stdout line with a JSON object holding "score" is the verdict
+timeout = "10m"
+```
+
+Each table has its own topic with examples: `ooz help providers`, `ooz help backends`, `ooz help recipes`,
+`ooz help harnesses`, `ooz help judges`. What the machine sees: `ooz help variables`.
+
+## Names and files
+
+A recipe, harness or judge can also live in its own TOML file, without the `[recipes.NAME]` header:
+`--recipe path.toml`, `--harness path.toml`, `--with path.toml`. Paths inside such a file are relative to that file;
+paths in `ooz.toml` are relative to `ooz.toml`. A value that ends in `.toml` or contains `/` is a file; otherwise it
+is a name.
+
+```toml harness
+# harness.toml, used as: ooz create --harness harness.toml
+command = "python3 /opt/ooz/agent.py"
+files = { "/opt/ooz/agent.py" = "agent.py" }
+```
+
+Spec files are read by the CLI at `create` (and at `fork --model` / `fork --harness`); their content goes into the
+node, so a node never changes when you edit a file later. To use an edited harness on an existing node:
+`ooz fork <node> --harness NAME`.
+
+## Built in
+
+| what | names | more |
+|---|---|---|
+| providers | `openrouter`, `openai`, `anthropic`, `together` | `ooz help providers` |
+| harness | `mini-swe-agent` | `ooz help harnesses` |
+| backends | `docker`, `e2b` | `ooz help backends` |
+
+## When ooz reads what
+
+- `ooz.toml` and `.env` are read by every command; `ooz up` reads them once for the daemon and the proxy. After you
+  add a `[backends.NAME]` or a key in `.env`, restart `ooz up`. A new `[providers.NAME]`, recipe, harness or judge
+  needs no restart: the CLI sends them with each command.
+- Two projects on one computer need different `[daemon] listen` and `[proxy] listen` ports.

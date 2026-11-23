@@ -1,0 +1,113 @@
+# Model providers
+
+A model is named `provider/name`: the first segment is the provider, the rest is the model's name at that provider.
+`--model` on `ooz create` picks the model a node runs with; `ooz fork --model` swaps it for the copies;
+`defaults.model` in `ooz.toml` is used when neither says.
+
+```sh
+ooz create --model openrouter/deepseek/deepseek-v4.1-flash-1017 --label a
+ooz fork a -n 2 --model openrouter/qwen/qwen3.8-27b --why "same moment, another model"
+```
+
+Every model call from a machine goes to the ooz proxy with the session token. The proxy swaps the token for the
+provider's key, sends the call to the provider's URL with the route's model name, records the call and its cost, and
+stops the session when its budget is spent. The key never enters a machine or a record.
+
+## Built in
+
+| provider | URL | key variable in `.env` |
+|---|---|---|
+| `openrouter` | `https://openrouter.ai/api/v1` | `OPENROUTER_API_KEY` |
+| `openai` | `https://api.openai.com/v1` | `OPENAI_API_KEY` |
+| `anthropic` | `https://api.anthropic.com/v1` (Anthropic's OpenAI-compatible endpoint) | `ANTHROPIC_API_KEY` |
+| `together` | `https://api.together.xyz/v1` | `TOGETHER_API_KEY` |
+
+A built-in provider needs only its key in `.env` next to `ooz.toml`:
+
+```sh
+echo 'OPENROUTER_API_KEY=sk-or-…' >> .env      # then restart `ooz up`: the proxy reads .env at start
+```
+
+## Another provider: `[providers.NAME]`
+
+Any endpoint that speaks OpenAI Chat Completions (`POST <url>/chat/completions`) works. Add a table, put its key in
+`.env`, use `--model NAME/<model name at that provider>`.
+
+```toml
+[providers.groq]
+url = "https://api.groq.com/openai/v1"
+key_env = "GROQ_API_KEY"
+
+[providers.deepinfra]
+url = "https://api.deepinfra.com/v1/openai"
+key_env = "DEEPINFRA_API_KEY"
+
+[providers.fireworks]
+url = "https://api.fireworks.ai/inference/v1"
+key_env = "FIREWORKS_API_KEY"
+```
+
+Check the provider's docs for its current URL and model names. Keys:
+
+| key | default | what |
+|---|---|---|
+| `url` | required | the base URL; the proxy appends `/chat/completions` |
+| `key_env` | `""` | the variable in `.env` that holds the key; `""` = no key (allowed only for `http://127.0.0.1…` and `http://localhost…`) |
+| `api` | `"openai-chat"` | the format the provider speaks; only `openai-chat` today |
+| `params` | `{}` | fields added to every request body when the harness did not set them |
+
+A `[providers.NAME]` with a built-in name replaces the built-in one.
+
+## A model on your computer
+
+llama.cpp (`llama-server`), vLLM, Ollama and LM Studio serve the same API. The proxy runs on your computer, so
+`127.0.0.1` here is your computer even when the machines run in Docker or E2B.
+
+```toml
+[providers.local]
+url = "http://127.0.0.1:8080/v1"      # llama-server; Ollama: http://127.0.0.1:11434/v1, vLLM: http://127.0.0.1:8000/v1
+key_env = ""
+```
+
+```sh
+ooz create --model local/qwen3-8b --label local-1
+```
+
+## Routing and other request fields: `params`
+
+`params` goes into every request body. The main use is OpenRouter's provider routing: which upstream endpoints may
+serve the model, in which order, and whether others may stand in. Make a second provider for the same URL with its
+own routing, and pick it per node:
+
+```toml
+[providers.or-pinned]
+url = "https://openrouter.ai/api/v1"
+key_env = "OPENROUTER_API_KEY"
+params = { provider = { order = ["deepinfra", "groq"], allow_fallbacks = false } }
+```
+
+```sh
+ooz create --model or-pinned/openai/gpt-oss-120b --label pinned
+```
+
+Each call record keeps the provider that served it (`ooz show <entry>`, `served.provider`). The node stores the
+resolved route (provider, URL, model name, name of the key variable, params), never the key.
+
+## Budget and cost
+
+`--budget` (default `limits.budget`, $0.50) caps the model spend of one session. The proxy counts the cost each
+response reports in `usage.cost`; OpenRouter reports it for every call. A provider that reports no cost counts as
+$0, so for it only the call limit (300 calls per session) and `--timeout` stop a session. When a session's budget or
+call limit is spent, the proxy answers 402 and the daemon stops the session and freezes it into a node.
+
+## When a call fails
+
+| the harness sees | why | fix |
+|---|---|---|
+| 401 `upstream_key_missing`, "X is not set on the proxy" | the key variable is not in `.env`, or `ooz up` started before you added it | add it to `.env`, restart `ooz up` |
+| 401 `invalid_api_key`, "unknown or expired session token" | the session ended; tokens die with their session | – |
+| 402 `budget_exceeded` | the session spent its budget or 300 calls | a larger `--budget` on the next run |
+| 502 `upstream_unreachable` | the provider's URL does not answer | check `url` |
+| 4xx/5xx from the provider | passed through as the provider sent it | the proxy log (`ooz logs proxy`) shows the first 300 characters |
+
+`ooz create` refuses an unknown provider before anything starts: add `[providers.NAME]` or use a built-in one.

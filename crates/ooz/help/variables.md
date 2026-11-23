@@ -1,0 +1,62 @@
+# Variables in the machine
+
+The daemon sets these for the harness process at the start of every session. `OOZ_*` names are reserved: harness
+`env` and `ooz run -e K=V` cannot set them, so their origin is always the daemon.
+
+| variable | value | you influence it by |
+|---|---|---|
+| `OOZ_PROXY_URL` | the proxy as seen from the machine, ends in `/v1` | `[proxy]` listen / public_url, or the tunnel |
+| `OOZ_URL` | the daemon as seen from the machine | `[daemon]` listen / public_url, or the tunnel |
+| `OOZ_MODEL_NAME` | the node's model name (without the provider) | `--model` at create, `fork --model` |
+| `OOZ_TASK` | instructions for this session; unset without `--task` | `ooz run --task` / `--task-file` |
+| `OOZ_SESSION_TOKEN` | this session's token, dead after the stop | nothing: made by the daemon |
+| `OOZ_SESSION_ID` | ULID of the session | nothing |
+| `OOZ_NODE_ID` | the node the session started from | nothing |
+| `OPENAI_BASE_URL`, `OPENAI_API_KEY` | defaults: `OOZ_PROXY_URL` and `OOZ_SESSION_TOKEN` | harness `env` may override them |
+| anything else | from harness `env` and `ooz run -e K=V` (`-e` wins) | |
+
+```sh
+ooz run a --task "Fix the failing test" -e DEBUG=1
+ooz run a --task-file task.md
+```
+
+## Filling `${…}`
+
+- In harness `files`: `${OOZ_…}`, `${OPENAI_BASE_URL}` and `${OPENAI_API_KEY}` are filled at every session.
+- In harness `env` values: `${OOZ_…}` is filled.
+- Any other `${…}` stays as it is, so shell scripts keep `${HOME}`.
+- In `command`, the shell expands `$OOZ_…` itself.
+- Session files (`ooz run --file LOCAL:PATH`) are copied as they are.
+
+```toml
+[harnesses.my-agent]
+command = "my-agent --config /opt/ooz/agent.yaml"
+files = { "/opt/ooz/agent.yaml" = "agent.yaml" }    # inside: base_url: ${OPENAI_BASE_URL}  model: ${OOZ_MODEL_NAME}
+```
+
+`/run/ooz/session.json` holds `daemon_url`, `session_token`, `session_id`, `node_id` and `agent` (the label the
+session moves, if any) for processes that did not inherit the environment; `ooz-bridge` falls back to it.
+
+## Where the addresses point
+
+| machine runs in | `OOZ_PROXY_URL` | `OOZ_URL` |
+|---|---|---|
+| local Docker | `http://host.docker.internal:7778/v1` (Docker's name for the host) | `http://host.docker.internal:7777` |
+| E2B, any other backend | `[proxy] public_url`, else the quick tunnel `https://<random>.trycloudflare.com/v1` | `[daemon] public_url`, else the tunnel |
+
+## Who talks to whom
+
+| # | from → to | address | credential |
+|---|---|---|---|
+| 1 | `ooz` CLI → daemon | `[daemon] listen` (or `OOZ_URL`) | project key `.ooz/keys/project.key` (or `OOZ_KEY`) |
+| 2 | proxy → daemon | `[daemon] listen`, or `[proxy] daemon_url` | proxy key `.ooz/keys/proxy.key` (or `OOZ_PROXY_KEY`) |
+| 3 | proxy → model provider | the route's URL | the variable named in the route's `key_env`, from `.env` |
+| 4 | daemon → world plugin | stdin/stdout of a child process | – (the plugin gets `.env` in its environment) |
+| 5 | world plugin → provider API | Docker socket; E2B's API | Docker: none; E2B: `E2B_API_KEY` |
+| 6 | harness in the machine → proxy | `OOZ_PROXY_URL` (= `OPENAI_BASE_URL`) | `OOZ_SESSION_TOKEN` (= `OPENAI_API_KEY`) |
+| 7 | `ooz-bridge` in the machine → daemon | `OOZ_URL` | `OOZ_SESSION_TOKEN` |
+
+The machine knows only 6 and 7 and holds one secret, its session token. Before a session starts, the daemon checks
+the proxy's `/health` and refuses with a clear error when the proxy is down.
+
+On your computer, `OOZ_URL` and `OOZ_KEY` point the CLI at another daemon (row 1), e.g. one on a server.

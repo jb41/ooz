@@ -1,0 +1,125 @@
+# Backends: where machines run
+
+A backend is a sandbox provider: local Docker, E2B, or anything else that can start Linux machines, run commands in
+them and snapshot their disks. `defaults.backend` in `ooz.toml` (default `docker`) or `ooz create --backend NAME`
+picks it; the node remembers its backend, so forks run where their parent ran.
+
+The daemon knows no provider. For each backend it runs a world plugin: a separate program that turns a dozen JSON-RPC
+calls into the provider's API. Adding a provider means writing one plugin; nothing in ooz changes.
+
+## Built in
+
+| backend | needs | settings in `[backends.NAME]` |
+|---|---|---|
+| `docker` | Docker running on this computer | – |
+| `e2b` | `E2B_API_KEY` in `.env` | `template` (a ready E2B template instead of building one from the image), `cpu`, `memory_mb`, `timeout_s` (sandbox lifetime, default 3600) |
+
+Both are Python scripts embedded in `ooz`; `ooz up` writes them to `.ooz/plugins/` and runs them with
+`uv run --script`. `.ooz/plugins/ooz-world-docker.py` (about 200 lines, Docker SDK) is a complete working plugin to
+read.
+
+```toml
+[defaults]
+backend = "e2b"
+
+[backends.e2b]
+cpu = 2
+memory_mb = 4096
+```
+
+Machines on any backend other than `docker` are remote: they reach the daemon and the proxy through
+`[daemon] public_url` and `[proxy] public_url`, or, without them, through Cloudflare quick tunnels that `ooz up`
+opens (needs `cloudflared`). `ooz up --tunnel` opens them for a docker default too.
+
+## Add a backend
+
+1. Write a plugin (the protocol and a complete minimal plugin are below).
+2. Register it in `ooz.toml`; the command is split on spaces (no shell quoting) and runs in the directory of
+   `ooz.toml`:
+
+   ```toml
+   [backends.my-world]
+   command = "python3 plugins/my-world.py"
+   region = "eu"                     # any other keys reach the plugin as recipe.config
+   ```
+
+3. Check it with the conformance script `ooz up` writes next to the built-in plugins. It creates a machine, writes
+   and reads files, runs a background process, freezes the disk, restores two copies and checks they diverge, then
+   destroys everything (about 5 s on Docker):
+
+   ```sh
+   python3 .ooz/plugins/conformance.py --recipe '{"image":"debian:bookworm-slim"}' -- python3 plugins/my-world.py
+   ```
+
+4. Restart `ooz up` (the daemon reads the backend list at start), then
+   `ooz create --backend my-world --image python:3.12-slim-bookworm --label w`.
+
+## What a provider must offer
+
+- Start a Linux machine from a container image, as root, with `sh` inside.
+- Run a command and get its exit code, stdout and stderr; keep a process running in the background.
+- Write and read files.
+- Snapshot the disk of a running machine, and start many machines from one snapshot. This is what makes `fork` work:
+  every session restores a node's snapshot into a new machine.
+- Reach out to the internet (the harness calls the proxy; setup steps install packages).
+
+## Protocol
+
+The daemon starts the plugin as a child process and speaks JSON-RPC 2.0 over its stdin/stdout, one JSON message per
+line. stderr is the plugin's log (it shows in `ooz logs daemon`). The plugin gets the variables from `.env` in its
+environment, so it reads its provider key there.
+
+```
+→ {"jsonrpc":"2.0","id":1,"method":"create","params":{"recipe":{"image":"python:3.12-slim-bookworm","workdir":"/work","config":{}},"meta":{"purpose":"create","name":"csv-1"}}}
+← {"jsonrpc":"2.0","id":1,"result":{"live":"3f2a…"}}
+← {"jsonrpc":"2.0","id":2,"error":{"code":-32001,"message":"no such machine: 3f2a…"}}
+```
+
+| method | params | result |
+|---|---|---|
+| `caps` | – | `{backend, disk_snapshot, ram_snapshot, fork_max, screen, gpu, os, arch}` |
+| `create` | `recipe` (`image`, `workdir`, `setup`, `env`, `files`, `config`), `env?`, `meta?` | `{live}` |
+| `exec` | `live`, `cmd` (a string for `sh -c`), `env?`, `workdir?`, `timeout?` (s) | `{exit, stdout, stderr}` |
+| `spawn` | `live`, `cmd`, `env?`, `workdir?`, `stdin?` (text) | `{proc}` |
+| `proc_status` | `live`, `proc` | `{running, exit}` (`exit` = null while the process runs) |
+| `proc_output` | `live`, `proc` | `{stdout, stderr}` |
+| `files_write` | `live`, `path`, `content_b64`, `mode?` (e.g. `"755"`) | `{}` |
+| `files_read` | `live`, `path` | `{content_b64}` |
+| `freeze` | `live`, `holds` (`["disk"]`) | `{snapshot, holds}` |
+| `restore` | `snapshot`, `n`, `meta?` | `{lives: [...]}` |
+| `destroy` | `live` | `{}` |
+| `delete_snapshot` | `snapshot` | `{}` |
+
+| error code | meaning |
+|---|---|
+| -32601 | unknown method |
+| -32602 | invalid params |
+| -32001 | no such machine, process, file or snapshot |
+| -32002 | the provider cannot do this (e.g. `ram` in `holds`) |
+| -32003 | provider error (details in `message`) |
+
+Rules:
+- `live` and `snapshot` are the plugin's own IDs (strings); the daemon only stores and passes them back.
+- `caps.arch` is the machines' CPU (`x86_64` or `aarch64`): the daemon uploads the `ooz-bridge` binary built for it.
+- `create` needs only `image` and `config` (the `[backends.NAME]` table). The daemon itself creates `workdir`,
+  writes `files` and runs `setup` through `exec` and `files_write`. `recipe` has no provider-specific keys.
+- `exec` returns a non-zero exit as a result, not an error; errors are for the call itself failing.
+- `spawn` starts the harness in the background. Write its output and exit code to files in the machine,
+  `/var/lib/ooz/proc/<proc>.{out,err,exit}`, so they survive a disk freeze and look the same at every provider.
+- `freeze` with `holds: ["disk"]` saves the disk; the machine may keep running (the daemon destroys it next). Answer
+  -32002 for `"ram"` unless the provider can snapshot memory.
+- `meta` (`purpose`: create, session or judge; `session`; `node`; `name`) only helps people find machines at the
+  provider (names, labels). Never depend on it.
+- The daemon may run several copies of the plugin at once, one per call in flight, and sends each copy one call at a
+  time. Keep no state in the plugin's memory: the provider is the state.
+- stdout and stderr are UTF-8 text (invalid bytes replaced); file contents travel as base64.
+
+## A complete minimal plugin
+
+Machines are local Docker containers driven through the `docker` CLI, standard library only, so every method is a
+few lines. It passes the conformance check. Copy it and replace each `docker …` call with your provider's API or
+CLI.
+
+```python
+{{my-world.py}}
+```

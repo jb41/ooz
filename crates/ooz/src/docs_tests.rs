@@ -1,0 +1,426 @@
+//! Docs tests (docs/DECISIONS.md, "Documentation lives in the binary"): every `ooz …` example in the help topics and
+//! the docs parses with the CLI definition, every TOML example parses as ooz.toml / recipe / harness / judge, every
+//! ooz.toml key is documented, and the example projects load.
+
+use crate::help::{self, TOPICS};
+use crate::project::{
+    Config, DaemonCfg, Defaults, HarnessCfg, JudgeCfg, LimitsCfg, ProviderCfg, ProxyCfg, RecipeCfg,
+};
+use crate::{Cli, Cmd, cli_command};
+use clap::Parser;
+use serde::de::{self, DeserializeOwned, Visitor};
+
+const REPO: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
+
+/// Docs outside the binary whose `ooz …` examples must stay true too.
+const DOCS: &[&str] = &[
+    "README.md",
+    "docs/WALKTHROUGH.md",
+    "docs/SPECS.md",
+    "examples/c4/README.md",
+];
+
+fn read(rel: &str) -> String {
+    std::fs::read_to_string(format!("{REPO}/{rel}")).unwrap_or_else(|e| panic!("{rel}: {e}"))
+}
+
+/// (source name, text) of every help topic and every doc in DOCS.
+fn sources() -> Vec<(String, String)> {
+    let mut v: Vec<(String, String)> = TOPICS
+        .iter()
+        .map(|t| (format!("ooz help {}", t.name), t.text()))
+        .collect();
+    for d in DOCS {
+        v.push((d.to_string(), read(d)));
+    }
+    v
+}
+
+/// Fenced code blocks: (info string, body).
+fn blocks(md: &str) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    let mut cur: Option<(String, String)> = None;
+    for line in md.lines() {
+        let t = line.trim_start();
+        if let Some(rest) = t.strip_prefix("```") {
+            match cur.take() {
+                Some(b) => out.push(b),
+                None => cur = Some((rest.trim().to_string(), String::new())),
+            }
+        } else if let Some((_, body)) = cur.as_mut() {
+            body.push_str(line);
+            body.push('\n');
+        }
+    }
+    out
+}
+
+/// Split a shell line into words the way the CLI would see them, with placeholders: `$(…)`, `$VAR`, `"$VAR"` and
+/// `<thing>` become one word `X`. Stops at an unquoted `|`, `;`, `&`, `>`, `)` or `#` comment.
+fn words(line: &str) -> Vec<String> {
+    let c: Vec<char> = line.chars().collect();
+    let (mut out, mut w, mut i, mut started) = (Vec::new(), String::new(), 0, false);
+    let push = |out: &mut Vec<String>, w: &mut String, started: &mut bool| {
+        if *started {
+            out.push(std::mem::take(w));
+            *started = false;
+        }
+    };
+    while i < c.len() {
+        let ch = c[i];
+        match ch {
+            ' ' | '\t' => push(&mut out, &mut w, &mut started),
+            '|' | ';' | '&' | '>' | ')' => break,
+            '#' if !started => break,
+            '\'' => {
+                started = true;
+                i += 1;
+                while i < c.len() && c[i] != '\'' {
+                    w.push(c[i]);
+                    i += 1;
+                }
+            }
+            '"' => {
+                started = true;
+                i += 1;
+                while i < c.len() && c[i] != '"' {
+                    if c[i] == '$' {
+                        w.push('X');
+                        i += 1;
+                        while i < c.len() && (c[i].is_alphanumeric() || "_{}".contains(c[i])) {
+                            i += 1;
+                        }
+                        continue;
+                    }
+                    w.push(c[i]);
+                    i += 1;
+                }
+            }
+            '$' if c.get(i + 1) == Some(&'(') => {
+                let mut depth = 0;
+                while i < c.len() {
+                    match c[i] {
+                        '(' => depth += 1,
+                        ')' => {
+                            depth -= 1;
+                            if depth == 0 {
+                                break;
+                            }
+                        }
+                        _ => {}
+                    }
+                    i += 1;
+                }
+                w.push('X');
+                started = true;
+            }
+            '$' => {
+                i += 1;
+                while i < c.len() && (c[i].is_alphanumeric() || "_{}".contains(c[i])) {
+                    i += 1;
+                }
+                w.push('X');
+                started = true;
+                continue;
+            }
+            '<' => {
+                while i < c.len() && c[i] != '>' {
+                    i += 1;
+                }
+                w.push('X');
+                started = true;
+            }
+            '\\' if i + 1 == c.len() => {}
+            _ => {
+                w.push(ch);
+                started = true;
+            }
+        }
+        i += 1;
+    }
+    push(&mut out, &mut w, &mut started);
+    out
+}
+
+/// An `ooz …` command found in a text. A command from a shell code block is a complete example; one from an inline
+/// code span in prose may name only a command or a flag (`ooz run --task`), so it must not name unknown ones.
+struct Example {
+    cmd: String,
+    complete: bool,
+}
+
+/// Every `ooz …` command in a text: lines of shell code blocks (also inside `$(…)`) and inline code spans.
+fn commands(md: &str) -> Vec<Example> {
+    let mut out = Vec::new();
+    let mut take = |s: &str, complete: bool| {
+        let mut rest = s;
+        while let Some(i) = rest.find("ooz ") {
+            // `ooz` in command position: at the start, or after `$(`, a pipe, `;`, `&&`, `||`, `do`, `then`.
+            let before = rest[..i].trim_end();
+            let at_command = before.is_empty()
+                || ["(", "|", ";", "&&", "do", "then"]
+                    .iter()
+                    .any(|sep| before.ends_with(sep) && (*sep != "do" || before.ends_with(" do")));
+            if at_command {
+                out.push(Example {
+                    cmd: rest[i..].to_string(),
+                    complete,
+                });
+            }
+            rest = &rest[i + 4..];
+        }
+    };
+    for (info, body) in blocks(md) {
+        if !["sh", "bash", "zsh", "shell", "console"].contains(&info.as_str()) {
+            continue;
+        }
+        for line in body.lines() {
+            // Drop a trailing comment: it may mention commands in prose.
+            let line = line.split(" #").next().unwrap_or("");
+            take(line.trim_start().trim_start_matches("$ "), true);
+        }
+    }
+    let mut in_block = false;
+    for line in md.lines() {
+        if line.trim_start().starts_with("```") {
+            in_block = !in_block;
+            continue;
+        }
+        if in_block {
+            continue;
+        }
+        for (k, span) in line.split('`').enumerate() {
+            if k % 2 == 1 && span.starts_with("ooz ") {
+                take(span, false);
+            }
+        }
+    }
+    out
+}
+
+#[test]
+fn every_ooz_example_parses() {
+    let mut bad = Vec::new();
+    let mut n = 0;
+    for (src, text) in sources() {
+        for Example { cmd, complete } in commands(&text) {
+            let w = words(&cmd);
+            n += 1;
+            match Cli::try_parse_from(&w) {
+                Ok(cli) => {
+                    if let Cmd::Help { what: Some(t) } = &cli.cmd
+                        && t != "X"
+                        && help::topic(t).is_none()
+                        && cli_command().find_subcommand(t).is_none()
+                    {
+                        bad.push(format!("{src}: `{cmd}`: no topic or command {t:?}"));
+                    }
+                }
+                Err(e)
+                    if matches!(
+                        e.kind(),
+                        clap::error::ErrorKind::DisplayHelp
+                            | clap::error::ErrorKind::DisplayVersion
+                    ) => {}
+                // A mention in prose may leave out required arguments and flag values.
+                Err(e)
+                    if !complete
+                        && (e.kind() == clap::error::ErrorKind::MissingRequiredArgument
+                            || e.to_string().contains("a value is required")) => {}
+                Err(e) => bad.push(format!(
+                    "{src}: `{cmd}` → {w:?}: {}",
+                    e.to_string().lines().next().unwrap_or("")
+                )),
+            }
+        }
+    }
+    assert!(
+        n > 100,
+        "only {n} examples found; is the extraction broken?"
+    );
+    assert!(
+        bad.is_empty(),
+        "examples that do not parse:\n{}",
+        bad.join("\n")
+    );
+}
+
+#[test]
+fn every_toml_example_parses() {
+    let mut bad = Vec::new();
+    let mut n = 0;
+    let mut docs = sources();
+    docs.retain(|(s, _)| s.starts_with("ooz help") || s == "docs/SPECS.md");
+    for (src, text) in docs {
+        for (info, body) in blocks(&text) {
+            let kind = match info.split_whitespace().collect::<Vec<_>>()[..] {
+                ["toml"] => "ooz.toml",
+                ["toml", k] => k,
+                _ => continue,
+            };
+            n += 1;
+            let r = match kind {
+                "ooz.toml" => toml::from_str::<Config>(&body).map(|_| ()),
+                "recipe" => toml::from_str::<RecipeCfg>(&body).map(|_| ()),
+                "harness" => toml::from_str::<HarnessCfg>(&body).map(|_| ()),
+                "judge" => toml::from_str::<JudgeCfg>(&body).map(|_| ()),
+                k => {
+                    panic!("{src}: unknown toml block kind {k:?} (toml, toml recipe|harness|judge)")
+                }
+            };
+            if let Err(e) = r {
+                bad.push(format!("{src} ({kind}): {e}\n{body}"));
+            }
+        }
+    }
+    assert!(n >= 10, "only {n} toml blocks found");
+    assert!(bad.is_empty(), "{}", bad.join("\n\n"));
+}
+
+#[test]
+fn example_projects_and_init_template_load() {
+    toml::from_str::<Config>(crate::project::INIT_TOML).expect("ooz init template");
+    for p in ["examples/csvsum/ooz.toml", "examples/c4/ooz.toml"] {
+        toml::from_str::<Config>(&read(p)).unwrap_or_else(|e| panic!("{p}: {e}"));
+    }
+}
+
+/// A deserializer that only records the field names a struct asks for.
+struct Fields<'a>(&'a mut Vec<&'static str>);
+
+impl<'de> de::Deserializer<'de> for Fields<'_> {
+    type Error = de::value::Error;
+    fn deserialize_any<V: Visitor<'de>>(self, _: V) -> Result<V::Value, Self::Error> {
+        Err(de::Error::custom("not a struct"))
+    }
+    fn deserialize_struct<V: Visitor<'de>>(
+        self,
+        _: &'static str,
+        fields: &'static [&'static str],
+        _: V,
+    ) -> Result<V::Value, Self::Error> {
+        self.0.extend_from_slice(fields);
+        Err(de::Error::custom("fields recorded"))
+    }
+    serde::forward_to_deserialize_any! {
+        bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string bytes byte_buf option unit
+        unit_struct newtype_struct seq tuple tuple_struct map enum identifier ignored_any
+    }
+}
+
+fn fields<T: DeserializeOwned>() -> Vec<&'static str> {
+    let mut v = Vec::new();
+    let _ = T::deserialize(Fields(&mut v));
+    assert!(
+        !v.is_empty(),
+        "{} has no fields?",
+        std::any::type_name::<T>()
+    );
+    v
+}
+
+#[test]
+fn every_ooz_toml_key_is_documented() {
+    let tables: &[(&str, Vec<&str>)] = &[
+        ("", fields::<Config>()),
+        ("defaults", fields::<Defaults>()),
+        ("limits", fields::<LimitsCfg>()),
+        ("daemon", fields::<DaemonCfg>()),
+        ("proxy", fields::<ProxyCfg>()),
+        ("providers.NAME", fields::<ProviderCfg>()),
+        ("recipes.NAME", fields::<RecipeCfg>()),
+        ("harnesses.NAME", fields::<HarnessCfg>()),
+        ("judges.NAME", fields::<JudgeCfg>()),
+    ];
+    let docs = [
+        ("ooz help ooz.toml", help::topic("ooz.toml").unwrap().text()),
+        ("docs/SPECS.md", read("docs/SPECS.md")),
+    ];
+    let mut missing = Vec::new();
+    for (src, text) in &docs {
+        for (table, keys) in tables {
+            for k in keys {
+                // A key is documented as `k = …` (maybe commented out), a table as `[k]` or `[k.NAME]`.
+                let found = text.contains(&format!("{k} = "))
+                    || text.contains(&format!("[{k}]"))
+                    || text.contains(&format!("[{k}."));
+                if !found {
+                    missing.push(format!("{src}: [{table}] {k}"));
+                }
+            }
+        }
+    }
+    assert!(
+        missing.is_empty(),
+        "undocumented ooz.toml keys:\n{}",
+        missing.join("\n")
+    );
+}
+
+#[test]
+fn help_shows_every_topic_and_command() {
+    let mut cmd = cli_command();
+    let long = cmd.render_long_help().to_string();
+    for t in TOPICS {
+        assert!(
+            long.contains(t.name),
+            "`ooz --help` does not list topic {}",
+            t.name
+        );
+        assert!(t.text().starts_with("# "), "topic {} has no title", t.name);
+        assert!(
+            !t.text().contains("{{"),
+            "topic {} has an unfilled placeholder",
+            t.name
+        );
+    }
+    for sub in cmd.get_subcommands() {
+        assert!(
+            cli_command().find_subcommand(sub.get_name()).is_some(),
+            "{}",
+            sub.get_name()
+        );
+    }
+    assert!(help::show(cli_command(), Some("no-such-topic")).is_err());
+}
+
+#[test]
+fn shell_words_for_examples() {
+    assert_eq!(
+        words(r#"ooz fork $N1 -n 2 --task "$T" -d -q)"#),
+        ["ooz", "fork", "X", "-n", "2", "--task", "X", "-d", "-q"]
+    );
+    assert_eq!(
+        words("ooz judge $(ooz ls -q --under a) --with j.toml  # comment"),
+        ["ooz", "judge", "X", "--with", "j.toml"]
+    );
+    assert_eq!(
+        words("ooz show <node> --json | jq ."),
+        ["ooz", "show", "X", "--json"]
+    );
+    assert_eq!(words("ooz post '#c4' 'a b'"), ["ooz", "post", "#c4", "a b"]);
+}
+
+/// The minimal plugin in `ooz help backends` passes the conformance check. Needs Docker and python3:
+/// `cargo test -p ooz -- --ignored`.
+#[test]
+#[ignore]
+fn minimal_plugin_passes_conformance() {
+    let out = std::process::Command::new("python3")
+        .arg(format!("{REPO}/plugins/conformance.py"))
+        .args([
+            "--recipe",
+            r#"{"image":"debian:bookworm-slim"}"#,
+            "--",
+            "python3",
+        ])
+        .arg(format!("{REPO}/crates/ooz/help/my-world.py"))
+        .output()
+        .expect("python3");
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success() && text.contains("all checks passed") && !text.contains("FAIL"),
+        "{text}\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}

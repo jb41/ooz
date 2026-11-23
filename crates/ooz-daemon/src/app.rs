@@ -129,11 +129,18 @@ impl App {
         let cmd = self.cfg.plugins.get(backend).cloned().ok_or_else(|| {
             let known: Vec<&str> = self.cfg.plugins.keys().map(String::as_str).collect();
             ApiError::invalid(format!(
-                "no world plugin for backend {backend:?} (known: {})",
+                "no world plugin for backend {backend:?} (known: {}); add [backends.{backend}] command to ooz.toml \
+                 and restart `ooz up`\n→ ooz help backends",
                 known.join(", ")
             ))
         })?;
-        let p = Arc::new(Pool::new(backend, cmd, self.cfg.plugin_env.clone()));
+        // Plugin commands from ooz.toml run in the project directory, so relative paths mean the same as in ooz.toml.
+        let p = Arc::new(Pool::new(
+            backend,
+            cmd,
+            self.cfg.plugin_env.clone(),
+            self.cfg.store.parent().map(PathBuf::from),
+        ));
         pools.insert(backend.to_string(), p.clone());
         Ok(p)
     }
@@ -185,7 +192,7 @@ impl App {
                 StatusCode::SERVICE_UNAVAILABLE,
                 "proxy_unreachable",
                 format!(
-                    "the ooz proxy is not reachable at {url} ({e}); start it with `ooz up` or `ooz up proxy`"
+                    "the ooz proxy is not reachable at {url} ({e}); start it with `ooz up` or `ooz up proxy`\n→ ooz help up"
                 ),
             )),
         }

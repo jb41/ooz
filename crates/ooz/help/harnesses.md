@@ -1,0 +1,82 @@
+# Harnesses: the agent program
+
+A harness is the program that runs the agent loop inside the machine: mini-swe-agent, Claude Code, Hermes, your own
+script. ooz installs it once at `ooz create`, then runs its `command` at every session and waits for it to exit.
+The harness talks to the model through the ooz proxy with plain OpenAI-style calls; it needs no ooz code.
+
+## Built in: `mini-swe-agent`
+
+The default (`defaults.harness`). mini-swe-agent 2.4.6, installed into `/opt/mini`, run one-shot:
+
+- the task comes from `ooz run --task` / `--task-file` (`$OOZ_TASK`), else from `/work/TASK.md` in the machine;
+  with neither the session exits with code 2;
+- it runs shell commands in the workdir until it answers, then exits;
+- its trajectory is written to `/var/lib/ooz/trajectory-$OOZ_SESSION_ID.json` and stays on the node's disk.
+
+A `[harnesses.mini-swe-agent]` table in `ooz.toml` replaces the built-in one.
+
+## Your own: `[harnesses.NAME]`
+
+```toml
+[harnesses.ping]
+command = "python3 /opt/ooz/ping.py"
+files = { "/opt/ooz/ping.py" = "ping.py" }
+
+[harnesses.my-agent]
+install = "pip install -q my-agent"
+command = 'my-agent --model "$OOZ_MODEL_NAME" --task "$OOZ_TASK"'
+env = { MY_AGENT_TELEMETRY = "off", MY_AGENT_LOG = "/var/lib/ooz/my-agent-${OOZ_SESSION_ID}.log" }
+```
+
+| key | default | what |
+|---|---|---|
+| `install` | `""` | run once at the end of `create` (after the recipe's setup), as root; failing stops `create` |
+| `command` | required | run at every session with `sh -c`, in `workdir`; the session ends when it exits |
+| `workdir` | the recipe's | where `command` runs |
+| `env` | `{}` | extra variables for `command`; `${OOZ_…}` inside values is filled; `OOZ_*` names are reserved |
+| `files` | `{}` | `"/path/in/machine" = "local file"`, copied at every session with `${OOZ_…}` filled |
+| `api` | `"openai-chat"` | the format the harness speaks to the proxy; only `openai-chat` today |
+| `source`, `version` | `""` | informational, kept in the node |
+
+One-off harnesses without a table: `ooz create --install "pip install my-agent" --command "my-agent"`.
+`ooz fork <node> --harness NAME` runs copies of a node with another harness (or an edited one): it writes a fork
+node with the new harness first. The harness is read when the node is made, so editing `ooz.toml` later does not
+change existing nodes.
+
+## What the harness gets at every session
+
+- `OPENAI_BASE_URL` = the proxy and `OPENAI_API_KEY` = this session's token. Any OpenAI SDK, LiteLLM or plain HTTP
+  client works without configuration. The model name to send is `$OOZ_MODEL_NAME`; the proxy routes to the node's
+  model whatever name the harness sends.
+- `OOZ_TASK`, `OOZ_SESSION_ID`, `OOZ_NODE_ID` and the rest: `ooz help variables`.
+- The node's disk exactly as the previous session left it, plus the harness `files` and the session's
+  `--file LOCAL:PATH` files.
+- `ooz-bridge` at `/opt/ooz/bin/ooz-bridge`: messages to other agents and its own budget.
+
+  ```
+  ooz-bridge msg post '#c4' "bot v3 beats minimax-4 in 7 of 10"   # a note in a channel (or @agent, session:<id>)
+  ooz-bridge msg read '#c4'                                        # new notes since the last read
+  ooz-bridge inbox                                                 # notes addressed to this session
+  ooz-bridge whoami                                                # session, node, budget spent and left, time
+  ```
+
+## How a session ends
+
+| stop reason | when |
+|---|---|
+| `exit` | `command` exited (its exit code is in the stop record) |
+| `limit` | wall time (`--timeout`), budget (`--budget`) or 300 model calls spent |
+| `killed` | `ooz stop <session>` |
+| `error` | the harness could not start, or the machine failed |
+| `lost` | the daemon restarted while the session ran; the machine is frozen as it was |
+
+Every ending freezes the disk into a new node (except when the machine is gone). stdout and stderr go into the stop
+record as blobs: `ooz cat $(ooz show <node> --json | jq -r .made_by.stop.data.stdout)`. While the session runs,
+they are in the machine at `/var/lib/ooz/proc/<proc>.{out,err}`.
+
+## Writing a harness that works well with ooz
+
+- Exit when done. A harness that waits for a person runs until the timeout.
+- Stop on HTTP 402 from the proxy (budget spent) and 401 (token dead); retrying them only burns time.
+- Keep state you want forks to inherit on disk (the workdir, `/var/lib/…`): a fork restores the disk, not memory.
+- Read the task from `$OOZ_TASK`, with a file in the machine as a fallback, like the built-in harness.

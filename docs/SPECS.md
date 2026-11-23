@@ -1,5 +1,9 @@
 # ooz.toml, spec files, variables
 
+The same content, with more examples, is built into the binary: `ooz help ooz.toml`, `ooz help providers`,
+`ooz help backends`, `ooz help recipes`, `ooz help harnesses`, `ooz help judges`, `ooz help variables`. A change to a
+key or a variable updates both (the docs tests check that every `ooz.toml` key appears in both).
+
 One project = one directory with `ooz.toml`. Next to it:
 
 | path | who writes it | what it is |
@@ -51,8 +55,9 @@ listen = "127.0.0.1:7778"
 
 [providers.NAME]                      # an OpenAI-compatible endpoint, then --model NAME/<model>
 url = "http://127.0.0.1:8080/v1"
-key_env = "LOCAL_LLM_KEY"             # variable in .env with its key ("" = no key)
+key_env = "LOCAL_LLM_KEY"             # variable in .env with its key ("" = no key, only for 127.0.0.1 / localhost)
 api = "openai-chat"
+params = {}                           # fields added to every request body, e.g. OpenRouter routing (ooz help providers)
 
 [backends.NAME]                       # free table, passed to that backend's world plugin as it is
 # command = "uv run --script my-plugin.py"   # run another plugin for this backend

@@ -168,7 +168,15 @@ with a macOS command (`fm` is taken by the Apple Foundation Models CLI).
 - Every "not found / not configured" error ends with the topic to read, e.g. `→ ooz help providers`.
 - The same source generates the website docs: one text, two outputs, no drift.
 - The docs are rich (examples for every case) and change with the code in the same commit; tests keep the examples
-  true (see BACKLOG.md).
+  true.
+- Built 2026-11-23: `ooz help` is the overview with the topic list (also at the end of `ooz --help`),
+  `ooz help <command>` is `ooz <command> --help`, `ooz help <topic>` prints a topic. Topics: `ooz.toml`, `providers`,
+  `backends` (with the world plugin protocol and a complete minimal plugin that passes the conformance check),
+  `recipes`, `harnesses`, `judges`, `variables`; texts in `crates/ooz/help/*.md`. The docs tests
+  (`crates/ooz/src/docs_tests.rs`) parse every `ooz …` example in the topics, README, WALKTHROUGH, SPECS and the c4
+  README with the CLI definition, every TOML block as ooz.toml (or `toml recipe|harness|judge`), and check that every
+  `ooz.toml` key appears in `ooz help ooz.toml` and in SPECS.md. Errors about something missing end with
+  `→ ooz help <topic>`.
 
 ## `ooz run` moves the label it ran from (Michał, 2026-11-19)
 

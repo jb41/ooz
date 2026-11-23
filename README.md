@@ -18,7 +18,9 @@ ooz judge $(ooz ls -q)                        # hidden tests on every tip
 ooz history csv-1 ; ooz viz --open ; ooz down
 ```
 
-New project: `ooz init` writes a commented `ooz.toml`. `ooz --help` lists every command.
+New project: `ooz init` writes a commented `ooz.toml`. `ooz --help` lists every command and the help topics;
+`ooz help <topic>` explains one part with examples, offline: `ooz.toml`, `providers`, `backends`, `recipes`,
+`harnesses`, `judges`, `variables`.
 
 | document | what it covers |
 |---|---|
@@ -27,7 +29,7 @@ New project: `ooz init` writes a commented `ooz.toml`. `ooz --help` lists every 
 | [docs/DECISIONS.md](docs/DECISIONS.md) | every design decision and why |
 | [docs/MODULES.md](docs/MODULES.md) | binaries and crates: `ooz`, `ooz-bridge`, `ooz-world-*`, the daemon and proxy libraries |
 | [docs/API.md](docs/API.md) | API draft of the interfaces and the scheduler |
-| [docs/PLUGIN_PROTOCOL.md](docs/PLUGIN_PROTOCOL.md) | JSON-RPC protocol between the daemon and world plugins |
+| `ooz help <topic>` ([crates/ooz/help/](crates/ooz/help/)) | the help topics in the binary: every key, provider, backend (the world plugin protocol), harness, judge, variable |
 | [docs/M1.md](docs/M1.md) | milestone 1 plan and build status |
 | [docs/BACKLOG.md](docs/BACKLOG.md) | agreed work waiting for its moment |
 | [docs/map/](docs/map/) | map of what runs where (17.11 design, older names): https://claude.ai/artifact/KWB9sbgXDLcvTF9i3mwXZc |
@@ -39,7 +41,9 @@ No CI yet; run these by hand before a commit that touches the area.
 
 ```sh
 cargo fmt && cargo clippy --all-targets && cargo test     # unit tests: records, store, conversation matching,
-                                                          # proxy stream assembly, .env parsing
+                                                          # proxy stream assembly, .env parsing; docs tests: every
+                                                          # `ooz …` and TOML example in help topics and docs parses
+cargo test -p ooz -- --ignored                            # the minimal plugin of `ooz help backends`, needs Docker
 python3 plugins/conformance.py --recipe '{"image":"debian:bookworm-slim"}' -- \
   uv run -q --script plugins/ooz-world-docker/ooz-world-docker.py   # world plugin protocol, needs Docker, ~5 s
 examples/csvsum/check-tests.sh                            # the task's hidden tests: naive 3/8, reference 8/8

@@ -19,6 +19,8 @@ use tracing_subscriber::util::SubscriberInitExt;
 
 const PLUGIN_DOCKER: &str = include_str!("../../../plugins/ooz-world-docker/ooz-world-docker.py");
 const PLUGIN_E2B: &str = include_str!("../../../plugins/ooz-world-e2b/ooz-world-e2b.py");
+/// Written next to the plugins so a new plugin can be checked without the repository (`ooz help backends`).
+const CONFORMANCE: &str = include_str!("../../../plugins/conformance.py");
 pub const SERVICES: [&str; 2] = ["daemon", "proxy"];
 
 fn logs_dir(p: &Project) -> PathBuf {
@@ -104,6 +106,7 @@ fn init_logging(p: &Project, terminal: bool) -> Result<()> {
 fn plugins(p: &Project) -> Result<HashMap<String, Vec<String>>> {
     let dir = p.store.join("plugins");
     std::fs::create_dir_all(&dir)?;
+    std::fs::write(dir.join("conformance.py"), CONFORMANCE)?;
     let mut out = HashMap::new();
     for (name, src) in [("docker", PLUGIN_DOCKER), ("e2b", PLUGIN_E2B)] {
         let path = dir.join(format!("ooz-world-{name}.py"));
@@ -242,7 +245,7 @@ pub async fn up(p: &Project, services: &[String], detach: bool, tunnel: bool) ->
             key = ooz_types::local::read_key(&p.store, "proxy");
         }
         let key = std::env::var("OOZ_PROXY_KEY").ok().or(key).ok_or_else(|| {
-            anyhow!("no proxy key: start the daemon first in this project, or set OOZ_PROXY_KEY to the daemon's .ooz/keys/proxy.key")
+            anyhow!("no proxy key: start the daemon first in this project, or set OOZ_PROXY_KEY to the daemon's .ooz/keys/proxy.key\n→ ooz help variables")
         })?;
         let cfg = ooz_proxy::ProxyConfig {
             listen: p.cfg.proxy.listen.clone(),

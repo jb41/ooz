@@ -108,24 +108,8 @@ Tests that catch real breakage, not coverage for its own sake:
   `Store::open` would fail on it); repair or skip it, with a test.
 - **CLI help snapshots:** golden files of `ooz --help` and each `ooz <command> --help`, so an interface change is
   always a visible diff (agents depend on it).
-- **Config examples parse:** the `ooz init` template and `examples/csvsum/ooz.toml` load with `deny_unknown_fields`.
 - **Docker smoke without a model:** create / run / fork / judge / label on `debian:bookworm-slim` with `--command`
   (about 30 s, free), runnable with one command when Docker is up.
-- The docs tests from "Help topics and docs tests" below.
-
-## Help topics and docs tests (agreed 2026-11-19)
-
-The decision is in DECISIONS.md ("Documentation lives in the binary"). Work:
-- `ooz help` (commands + topics) and `ooz help <topic>`; topic texts as Markdown files in the `ooz` crate, embedded.
-- `ooz help backends` teaches writing a world plugin end to end, so an agent somewhere can add a sandbox provider
-  alone: the protocol (12 methods with parameters and errors), a complete minimal plugin to copy, the working Docker
-  plugin the binary writes to `.ooz/plugins/ooz-world-docker.py`, how to register it (`[backends.X] command`), how to
-  check it (`ooz backend test X`), what a provider must offer for fork to work (snapshot of a running machine, many
-  machines from one snapshot). `ooz help providers` shows `[providers.X]` for real services.
-- Hints in errors: unknown provider, unknown backend, no harness, no judge, missing key, proxy down.
-- Tests: every `ooz …` example in the topics parses with the CLI definition; every TOML example parses as ooz.toml /
-  recipe / harness / judge (`deny_unknown_fields` catches renamed keys); every ooz.toml key appears in
-  `ooz help ooz.toml`. Later: generate the website from the same files.
 
 ## Add backends and keys without a restart (agreed 2026-11-19)
 

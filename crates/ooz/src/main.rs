@@ -1,12 +1,15 @@
 //! ooz: one binary for the CLI, the daemon and the model proxy (`ooz up`).
 
+#[cfg(test)]
+mod docs_tests;
+mod help;
 mod pretty;
 mod project;
 mod up;
 mod viz;
 
 use anyhow::{Context, Result, anyhow, bail};
-use clap::{Parser, Subcommand};
+use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
 use futures_util::StreamExt;
 use project::{FileSpec, Project};
 use serde_json::{Map, Value, json};
@@ -28,7 +31,7 @@ const FLOW: &str = "Typical flow (inside a directory with ooz.toml):
   ooz judge $(ooz ls -q --under a)       score the new nodes
   ooz history a                          what the agent and the model said
 
-Run 'ooz <command> --help' for the options of one command.";
+Run 'ooz help <command>' (or 'ooz <command> --help') for the options of one command.";
 
 #[derive(Parser)]
 #[command(name = "ooz", version, about = ABOUT, long_about = None, disable_help_subcommand = true, after_help = FLOW)]
@@ -237,6 +240,18 @@ node that session wrote."
         #[arg(long)]
         re: Option<String>,
     },
+
+    /// Show help for a command or a topic, e.g. `ooz help run`, `ooz help providers`
+    Help {
+        /// A command or a topic (listed at the end of `ooz --help`); none = this overview
+        #[arg(value_name = "COMMAND|TOPIC")]
+        what: Option<String>,
+    },
+}
+
+/// The CLI definition with the help topics listed after the typical flow.
+pub fn cli_command() -> clap::Command {
+    Cli::command().after_help(format!("{FLOW}\n\n{}", help::topic_list().trim_end()))
 }
 
 #[derive(clap::Args)]
@@ -326,7 +341,7 @@ impl Client {
     pub async fn send(&self, req: reqwest::RequestBuilder) -> Result<Value> {
         let resp = req.bearer_auth(&self.key).send().await.map_err(|_| {
             anyhow!(
-                "the daemon is not running at {}; start it with `ooz up`",
+                "the daemon is not running at {}; start it with `ooz up`\n→ ooz help up",
                 self.url
             )
         })?;
@@ -449,7 +464,9 @@ fn session_body(p: &Project, s: &SessionArgs) -> Result<Map<String, Value>> {
             .split_once('=')
             .ok_or_else(|| anyhow!("-e wants K=V, got {kv:?}"))?;
         if k.starts_with("OOZ_") {
-            bail!("{k}: OOZ_* variables are set by the daemon (use --task for OOZ_TASK)");
+            bail!(
+                "{k}: OOZ_* variables are set by the daemon (use --task for OOZ_TASK)\n→ ooz help variables"
+            );
         }
         env.insert(k.into(), json!(v));
     }
@@ -578,7 +595,7 @@ async fn main() {
 }
 
 async fn run() -> Result<()> {
-    let cli = Cli::parse();
+    let cli = Cli::from_arg_matches(&cli_command().get_matches()).unwrap_or_else(|e| e.exit());
     let dir = match &cli.dir {
         Some(d) => d.clone(),
         None => std::env::current_dir()?,
@@ -589,6 +606,9 @@ async fn run() -> Result<()> {
     };
     if let Cmd::Init { backend, force } = &cli.cmd {
         return init(&dir, backend, *force);
+    }
+    if let Cmd::Help { what } = &cli.cmd {
+        return help::show(cli_command(), what.as_deref());
     }
     let p = Project::find(&dir)?;
     match cli.cmd {
@@ -1009,7 +1029,12 @@ async fn command(p: &Project, c: &Client, out: &Out, cmd: Cmd) -> Result<()> {
                 |v| println!("posted {} to {to}", v["id"].as_str().unwrap_or("")),
             );
         }
-        Cmd::Init { .. } | Cmd::Up { .. } | Cmd::Down | Cmd::Logs { .. } | Cmd::Status => {
+        Cmd::Init { .. }
+        | Cmd::Up { .. }
+        | Cmd::Down
+        | Cmd::Logs { .. }
+        | Cmd::Status
+        | Cmd::Help { .. } => {
             unreachable!()
         }
     }

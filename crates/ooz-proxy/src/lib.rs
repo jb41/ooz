@@ -224,7 +224,9 @@ async fn chat(State(p): S, h: HeaderMap, body: Bytes) -> Response {
         return err(
             StatusCode::UNAUTHORIZED,
             "upstream_key_missing",
-            &format!("{key_env} is not set on the proxy"),
+            &format!(
+                "{key_env} is not set on the proxy (add it to .env and restart `ooz up`; → ooz help providers)"
+            ),
         );
     }
     let t0 = Instant::now();

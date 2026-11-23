@@ -4,7 +4,7 @@
 # ///
 """ooz-world-docker: world plugin for local Docker, on the official Docker SDK for Python.
 
-Speaks JSON-RPC 2.0 over stdin/stdout (docs/PLUGIN_PROTOCOL.md). A machine is a container kept alive with
+Speaks JSON-RPC 2.0 over stdin/stdout (`ooz help backends`). A machine is a container kept alive with
 `sleep infinity`; a frozen world is an image made by `docker commit` (disk only).
 
     uv run --script plugins/ooz-world-docker/ooz-world-docker.py
