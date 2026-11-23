@@ -17,6 +17,30 @@ Trials (2026-11-19, one session each from the start node): gpt-oss-120b 0.48 (be
 llama-3.3-70b 0.0 and mistral-small-3.2 0.0 (their bots run but lose every game); gpt-oss-20b through OpenRouter's
 default (cheapest) provider sends broken tool calls, so it runs pinned to DeepInfra/Groq (`or-pinned` in ooz.toml).
 
+## Results so far
+
+Scores are the judge's (0..1). For bots that search until their time runs out the judge has noise of about ±0.03
+(the same bot scored 0.6958 and 0.6625), and with 6 openings one game is 0.04 per opponent, so small differences mean
+little (docs/BACKLOG.md, "c4 kit for the next race").
+
+| run | setup | best | cost |
+|---|---|---|---|
+| race 1, 2026-11-19 | gpt-oss-120b, gpt-oss-20b, llama-3.3-70b, mistral-small-3.2; random and greedy as local opponents; mini step cap 40; 3 rounds, 20 sessions | 0.3167 (a negamax sign bug; the fixed bot scores 0.5833) | $0.31 |
+| race 2, 2026-11-20 | the same models; minimax2 in the kit, judge-like referee, no step cap, 3 sessions per model, children get the parent's judge report | 0.6958 in round 1 (gpt-oss-120b); rounds 2–4 found nothing better | $0.91 |
+| strong models, round 1, 2026-11-20 | 2 sessions each from `start`, same harness and judge, $10 budget, 15 min, default reasoning effort (high) | Opus 5.5 0.8917 / 0.8833 (ended by itself in 6–7 min, $0.33 / $0.41); Qwen4 Max 0.7917 / 0.775 (~14 min, ~$0.27); DeepSeek V4.1 Flash 1017 0.6417 / 0.6042 ($0.05, served by Wafer mxfp4 by accident) | $1.39 |
+| strong models, round 2 | top 5 × 2 forks with the judge report | 0.9125, but its bot is byte-identical to the parent (0.8917): noise; Qwen +0.04; DeepSeek +0.02 | $2.30 |
+| DeepSeek swarm, 2026-11-23 | from `start` on DeepInfra fp8 / Relace fp4, 8 first shots, then top 4 × 2 per round; "caught up with Opus" = above 0.85 | running | |
+
+What the runs showed:
+- Forks with the judge report did not make bots better: of 30 gpt-oss children in race 2, none beat its parent by
+  more than 0.05; 19 were worse, 11 within 0.05 (6 of them byte-identical to the parent).
+- The agents' local signal disagreed with the judge. On 50 fresh games against minimax2 the race-2 champion scored
+  0.66 and one of its children 0.64; the judge's 6 openings said 0.875 vs 0.542, the agents' referee 0.583 vs 0.792.
+- 17 of 42 race-2 sessions ended because of the harness or the provider, not the agent: 13 on mini's
+  `RepeatedFormatError`, 4 on Groq 400s.
+- Opus measured the run-to-run noise by itself and kept the original bot in 2 of 4 round-2 sessions: "none of the
+  changes I tried beat the original by more than run-to-run noise".
+
 ## Race 2 (2026-11-20): what changed after race 1
 
 Race 1 topped out at 0.32. The best bot had a sign error in its negamax (evaluation from its own side instead of the

@@ -2,6 +2,76 @@
 
 Agreed work that waits for its moment. Newest first.
 
+The sections marked "c4 races" come from the Connect Four races of 2026-11-19..23; the numbers behind them are in
+examples/c4/README.md ("Results so far").
+
+## Built-in mini-swe-agent preset: our own prompt, longer command limit (proposed 2026-11-23, c4 races)
+
+Three settings in `crates/ooz/src/presets/mini-ooz.yaml` cost the race-2 agents more than their models did:
+- **Prompt.** mini's default instance template is written for SWE-bench ("Please solve this issue", "Edit the source
+  code to resolve the issue") and its "Useful command examples" are ```bash blocks, while the model must call the
+  `bash` tool. Llama 3.3 70B copied the blocks: 0 tool calls, 3 of 3 sessions ended after 3 calls. Write our own
+  `instance_template`: the task as given, the one tool, how to finish, limits via `ooz-bridge whoami`, no examples in
+  a format the harness rejects.
+- **Command limit.** mini kills every command after 30 s (`environment.timeout`, default 30). 103 of 444 referee runs
+  in race 2 died on it, so agents measured with 2–4 games instead of 12. Set it to a few minutes in the preset and say
+  the limit in the prompt.
+- **Format errors.** mini ends the session after 3 format errors in a row (`agent.max_consecutive_format_errors`,
+  default 3, 0 = off): 13 of 42 race-2 sessions ended this way (broken tool-call JSON, a final
+  `echo COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT` written as text instead of a tool call). Raise it (e.g. 10); the
+  budget and the timeout already bound a session.
+
+## Native harness presets, and `apply_patch` in the machine (proposed 2026-11-23, c4 races)
+
+Models bring the tools of the harness they were trained in. gpt-oss typed `apply_patch <<'PATCH' …` into the `bash`
+tool 196 times in race 2 (Codex's patch command; here `apply_patch: not found`), on every provider. Two steps:
+- a small `apply_patch` on the preset's PATH (the Codex patch format), so OpenAI models lose nothing in mini;
+- presets for the harnesses models know: Codex CLI (OpenAI models, gpt-oss), Claude Code (see "Anthropic defaults"
+  below), Qwen Code. Then a race: each model in its own harness against all of them in mini, same judge.
+
+## Proxy: drop message fields upstreams reject; warn when a call leaves its pin (proposed 2026-11-23, c4 races)
+
+- LiteLLM (inside mini) adds `provider_specific_fields` to the assistant messages it sends back. Groq answers 400 to
+  it: 118 times in race 2, 4 sessions died. The proxy should drop that field before forwarding (keep `reasoning*`,
+  which providers use to continue the model's reasoning).
+- The call record already has `served.provider`. When a route pins providers (`provider.order` / `provider.only` in
+  `params`) and a call is served by another one, warn once per session in the proxy log and show it in
+  `ooz show <session>`. Case: DeepSeek pinned with `allow_fallbacks = true` ran 100% on Wafer, because the
+  OpenRouter account's "paid model training" guardrail removed DeepSeek from routing; nobody saw it until the entries
+  were read.
+- `ooz help providers`: for experiments use `only` with `allow_fallbacks = false` (OpenRouter then answers 404
+  naming the filter that removed an endpoint); endpoint tags (`deepinfra/fp8`, `relace/fp4`) work in `order` and
+  `only`. Known bad endpoint: AkashML broke gpt-oss-120b tool-call JSON in 82 of 710 calls (12%), 0 of 94 elsewhere.
+
+## `ooz judge`: one verdict at a time, `-j N` for more (proposed 2026-11-23, c4 races)
+
+`ooz judge` with many IDs runs all judges at once. Twelve at once on an 8-core Mac made time-limited bots lose games
+on time: the same bot scored 0.6958 and 0.6625, 27 games in race 2 were lost on time, and one verdict took up to
+200 s instead of 16–66 s. Default to one at a time, `-j/--jobs N` to run more (cargo, make). `ooz help judges`
+should say that judges with time limits must not share the CPU (the verdict already records the wall time,
+`judge_s`).
+
+## `ooz diff <node> <node> [PATH]` (proposed 2026-11-23, c4 races)
+
+What changed on disk between two nodes, like `git diff` (and `docker diff` for one container). In race 2, 6 of 30
+children were byte-identical to their parent yet scored differently, and the leaderboard listed such clones as new
+nodes; finding that took one `docker run` per node. With `--stat` and `-q` (exit code only), a leaderboard can drop
+clones and a rule can skip judging an unchanged node.
+
+## c4 kit for the next race (proposed 2026-11-23, c4 races)
+
+- **Judge:** 6 openings, one of them twice (`[4,4]`): one game is 0.04 per opponent, and the openings decide more than
+  the bot (see "What the runs showed"). Use more openings without duplicates, print a noise band, and add a stronger
+  opponent (minimax-6 or a solver) so progress above 0.9 is visible.
+- **Referee:** must fit the harness's command limit (play games in parallel) with a sample big enough to tell two
+  bots apart; same opening distribution as the judge, other openings.
+- **TASK.md:** also copy it to `/work/c4` (only 4 of 31 children found `/work/TASK.md`, they looked in the workdir);
+  do not write the budget into it, point to `ooz-bridge whoami` (TASK.md said $0.25 while sessions had $10).
+- **board.sh:** drop clones (identical `bot.py`, or `ooz diff -q` once it exists); pick parents by a margin over the
+  noise, not by rank.
+- **ooz.toml:** pin gpt-oss-120b away from AkashML, `or-pinned` without Groq, DeepSeek on the `deepinfra/fp8` +
+  `relace/fp4` pair.
+
 ## `ooz down` with sessions running (found 2026-11-20)
 
 `ooz down` stops the daemon even when sessions run; their machines keep running until the next `ooz up`, which now
@@ -55,6 +125,8 @@ Tests that catch real breakage, not coverage for its own sake:
   harness fails to start) and the proxy-down refusal.
 - **Proxy against a fake upstream:** streaming pass-through and message assembly, 402 when the budget is spent, 401
   when the upstream key is missing, the call record reaching the daemon.
+- **Concurrency:** many sessions recording calls while `wait`, `ps` and `show` poll. It would have caught the
+  2026-11-20 deadlock (store and live-sessions locks taken in opposite orders, fixed in f499a84) that froze race 2.
 - **Store after a crash:** a half-written last line in a JSONL file must not make the store unreadable (today
   `Store::open` would fail on it); repair or skip it, with a test.
 - **CLI help snapshots:** golden files of `ooz --help` and each `ooz <command> --help`, so an interface change is
