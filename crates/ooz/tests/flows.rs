@@ -61,6 +61,7 @@ fn main() {
     stop_reasons_and_proxy(&p, &up, &n0);
     fork_judge_label(&p);
     concurrency(&p, &n0);
+    down_and_reattach(&p, &n0);
     proxy_down(&p, &n0);
     drop(guard);
     let _ = std::fs::remove_dir_all(&p.root);
@@ -394,6 +395,56 @@ fn concurrency(p: &Project, n0: &str) {
     println!("ok   concurrency: 8 sessions × 3 calls while {polls} ps/show/log polls ran");
 }
 
+/// `ooz down` with sessions running: a script gets a refusal; `--force` leaves them running and the next `ooz up`
+/// re-attaches them (a model call after the restart works) or closes the ones that ended meanwhile; `--stop` freezes
+/// them first.
+fn down_and_reattach(p: &Project, n0: &str) {
+    let start = |task: &str| {
+        p.ok(&["fork", n0, "--task", task, "-d", "-q"])
+            .trim()
+            .to_string()
+    };
+    let s_long = start("sleep 5; sh call.sh");
+    let s_ends = start("sleep 1; exit 5");
+    let o = p.run(&["down"]);
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert!(
+        !o.status.success() && err.contains("2 sessions are running") && err.contains("--force"),
+        "{err}"
+    );
+    p.ok(&["down", "--force"]);
+    std::thread::sleep(Duration::from_millis(1500));
+    p.ok(&["up", "-d"]);
+    let res = p.json(&["wait", &s_long, &s_ends]);
+    let (l, e) = (&res[0], &res[1]);
+    assert_eq!(
+        (
+            l["reason"].as_str(),
+            l["exit_code"].as_i64(),
+            l["calls"].as_u64()
+        ),
+        (Some("exit"), Some(0), Some(1)),
+        "{l}"
+    );
+    assert_eq!(
+        (e["reason"].as_str(), e["exit_code"].as_i64()),
+        (Some("exit"), Some(5)),
+        "{e}"
+    );
+    assert!(e["node"].is_string(), "{e}");
+    println!(
+        "ok   down --force, up: a running session re-attached (its model call after the restart worked), one that ended meanwhile closed with its exit code"
+    );
+
+    let s_stop = start("sleep 30");
+    p.ok(&["down", "--stop"]);
+    p.ok(&["up", "-d"]);
+    let k = p.json(&["wait", &s_stop]);
+    assert_eq!(k[0]["reason"], "killed", "{k}");
+    assert!(k[0]["node"].is_string(), "{k}");
+    println!("ok   down --stop: running sessions frozen into nodes first");
+}
+
 fn proxy_down(p: &Project, n0: &str) {
     p.ok(&["down"]);
     p.ok(&["up", "daemon", "-d"]);
@@ -497,6 +548,33 @@ fn docker_smoke() {
     p.ok(&["stop", stop.trim()]);
     let k = p.json(&["wait", stop.trim()]);
     assert_eq!(k[0]["reason"], "killed", "{k}");
+    // A daemon restart while a session runs: the next `ooz up` re-attaches it.
+    let s = p.ok(&[
+        "fork",
+        "base",
+        "--task",
+        "sleep 4; echo after > after.txt",
+        "-d",
+        "-q",
+    ]);
+    std::thread::sleep(Duration::from_millis(500));
+    p.ok(&["down", "--force"]);
+    p.ok(&["up", "-d"]);
+    let r = p.json(&["wait", s.trim()]);
+    assert_eq!(
+        (r[0]["reason"].as_str(), r[0]["exit_code"].as_i64()),
+        (Some("exit"), Some(0)),
+        "{r}"
+    );
+    let stat = p.ok(&[
+        "diff",
+        "base",
+        r[0]["node"].as_str().unwrap_or(""),
+        "/work",
+        "--stat",
+    ]);
+    assert!(stat.contains("A  /work/after.txt"), "{stat}");
+    println!("ok   docker down --force, up: the running session re-attached and finished");
     println!(
         "ok   docker run, fork -n 2, judge, label, stop ({:.0}s)",
         t0.elapsed().as_secs_f64()

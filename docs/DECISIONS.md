@@ -184,6 +184,15 @@ Like a commit moves a git branch: `ooz run <label>` moves that label to the new 
 `ooz run <node ID>` moves no label (like a detached HEAD). `--label NAME` puts NAME on the new node instead;
 `--no-label` leaves every label in place. `ooz fork` never moves labels (forks are new branches).
 
+## A daemon restart does not end sessions; `ooz down` asks (2026-11-23)
+
+- The session token lives in the machine (`/run/ooz/session.json`) and the harness's output in
+  `/var/lib/ooz/proc/`, so after a restart the daemon re-attaches a session whose harness still runs: the token works
+  again, budget, calls and the wall-time clock continue. A harness that ended meanwhile closes as `exit`; a machine
+  that reaches the daemon at another address (new tunnel) is frozen as `lost`, as before.
+- `ooz down` with running sessions asks on a terminal and refuses in a script; `--stop` freezes them first,
+  `--force` leaves them for the next `ooz up`. Agents and scripts never get a prompt.
+
 ## Built-in harness presets stay as their authors ship them (Michał, 2026-11-23)
 
 The `mini-swe-agent` preset is mini as it comes, plus only what connects it to ooz: the proxy address and token, the

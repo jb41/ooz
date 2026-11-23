@@ -68,7 +68,12 @@ change existing nodes.
 | `limit` | wall time (`--timeout`), budget (`--budget`) or 300 model calls spent |
 | `killed` | `ooz stop <session>` |
 | `error` | the harness could not start, or the machine failed |
-| `lost` | the daemon restarted while the session ran; the machine is frozen as it was |
+| `lost` | the daemon restarted while the session ran and could not re-attach it (below); the machine is frozen as it was |
+
+A daemon restart does not end a session: `ooz down --force`, Ctrl-C on a foreground `ooz up` or a crash leave the
+machine and its harness running (model calls fail while the proxy is down), and the next `ooz up` re-attaches it with
+its budget, calls and wall-time clock. A harness that ended meanwhile is closed as `exit` with its exit code. A
+machine that now reaches the daemon at another address (a new tunnel) cannot continue: it is frozen as `lost`.
 
 Every ending freezes the disk into a new node (except when the machine is gone). stdout and stderr go into the stop
 record as blobs: `ooz cat $(ooz show <node> --json | jq -r .made_by.stop.data.stdout)`. While the session runs,

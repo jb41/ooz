@@ -77,7 +77,19 @@ enum Cmd {
         tunnel: bool,
     },
     /// Stop what `ooz up` started
-    Down,
+    #[command(long_about = "Stop what `ooz up` started.\n\n\
+When sessions are running, `ooz down` lists them and asks what to do with them (on a terminal), or refuses (in a \
+script). `--stop` stops them first, like `ooz stop`, and waits until each is frozen into a node. `--force` stops the \
+services anyway: the sessions keep running in their machines without a proxy (their model calls fail meanwhile), and \
+the next `ooz up` re-attaches them, or freezes the ones whose harness ended.")]
+    Down {
+        /// Stop running sessions first and wait until they are frozen into nodes
+        #[arg(long, conflicts_with = "force")]
+        stop: bool,
+        /// Stop the services even when sessions run; the next `ooz up` re-attaches them
+        #[arg(short, long)]
+        force: bool,
+    },
     /// Show daemon and proxy logs
     Logs {
         /// daemon or proxy; none = both
@@ -648,7 +660,7 @@ async fn run() -> Result<()> {
             detach,
             tunnel,
         } => up::up(&p, &services, detach, tunnel).await,
-        Cmd::Down => up::down(&p).await,
+        Cmd::Down { stop, force } => down(&p, &out, stop, force).await,
         Cmd::Logs {
             service,
             follow,
@@ -660,6 +672,68 @@ async fn run() -> Result<()> {
             command(&p, &c, &out, cmd).await
         }
     }
+}
+
+/// `ooz down`: running sessions are stopped first (`--stop`), left running for the next `ooz up` to re-attach
+/// (`--force`), or the user is asked; a script without either flag gets an error that lists them.
+async fn down(p: &Project, out: &Out, stop: bool, force: bool) -> Result<()> {
+    let running = match Client::new(p) {
+        Ok(c) => match c.get("/v1/sessions?live=1").await {
+            Ok(v) => Some((c, v)),
+            Err(_) => None,
+        },
+        Err(_) => None,
+    };
+    if let Some((c, v)) = running
+        && let ids = ids_of(&v, "/start/id")
+        && !ids.is_empty()
+        && !force
+    {
+        let n = ids.len();
+        let stop = stop
+            || {
+                use std::io::{BufRead, IsTerminal, Write};
+                let list = || {
+                    eprintln!(
+                        "{n} session{} running:",
+                        if n == 1 { " is" } else { "s are" }
+                    );
+                    pretty::sessions(&v);
+                };
+                if !std::io::stdin().is_terminal() {
+                    list();
+                    bail!(
+                        "`ooz down --stop` freezes them into nodes first; `ooz down --force` leaves them running in their \
+                     machines (the next `ooz up` re-attaches them)"
+                    );
+                }
+                list();
+                eprint!(
+                    "[s] stop them first (each freezes into a node, like `ooz stop`)\n\
+                 [l] leave them running in their machines (the next `ooz up` re-attaches them)\n\
+                 [c] cancel\nchoice [c]: "
+                );
+                std::io::stderr().flush()?;
+                let mut answer = String::new();
+                std::io::stdin().lock().read_line(&mut answer)?;
+                match answer.trim() {
+                    "s" | "S" => true,
+                    "l" | "L" => false,
+                    _ => bail!("cancelled; nothing stopped"),
+                }
+            };
+        if stop {
+            for id in &ids {
+                c.post(&format!("/v1/sessions/{id}/stop"), json!({}))
+                    .await?;
+            }
+            let v = Value::Array(wait_sessions(&c, &ids, out.quiet).await?);
+            if !out.quiet {
+                pretty::results(&v);
+            }
+        }
+    }
+    up::down(p).await
 }
 
 fn init(dir: &std::path::Path, backend: &str, force: bool) -> Result<()> {
@@ -1085,7 +1159,7 @@ async fn command(p: &Project, c: &Client, out: &Out, cmd: Cmd) -> Result<()> {
         }
         Cmd::Init { .. }
         | Cmd::Up { .. }
-        | Cmd::Down
+        | Cmd::Down { .. }
         | Cmd::Logs { .. }
         | Cmd::Status
         | Cmd::Help { .. } => {

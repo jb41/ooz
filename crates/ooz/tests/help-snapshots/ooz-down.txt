@@ -1,11 +1,25 @@
-Stop what `ooz up` started
+Stop what `ooz up` started.
+
+When sessions are running, `ooz down` lists them and asks what to do with them (on a terminal), or refuses (in a script). `--stop` stops them first, like `ooz stop`, and waits until each is frozen into a node. `--force` stops the services anyway: the sessions keep running in their machines without a proxy (their model calls fail meanwhile), and the next `ooz up` re-attaches them, or freezes the ones whose harness ended.
 
 Usage: ooz down [OPTIONS]
 
 Options:
-  -h, --help  Print help
+      --stop
+          Stop running sessions first and wait until they are frozen into nodes
+
+  -f, --force
+          Stop the services even when sessions run; the next `ooz up` re-attaches them
+
+  -h, --help
+          Print help (see a summary with '-h')
 
 Global options:
-  -C <DIR>     Run as if started in DIR
-      --json   Print JSON instead of text
-  -q, --quiet  Print only IDs
+  -C <DIR>
+          Run as if started in DIR
+
+      --json
+          Print JSON instead of text
+
+  -q, --quiet
+          Print only IDs

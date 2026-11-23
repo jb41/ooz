@@ -22,7 +22,7 @@ ln -s "$REPO/.env" "$WORK/.env"
 cd "$WORK"
 [ "$BACKEND" = docker ] || sed -i.bak "s/^backend = \"docker\"/backend = \"$BACKEND\"/" ooz.toml
 
-trap 'ooz down >/dev/null 2>&1 || true' EXIT INT TERM
+trap 'ooz down --stop >/dev/null 2>&1 || true' EXIT INT TERM
 say "0. up"
 ooz up -d
 ooz status

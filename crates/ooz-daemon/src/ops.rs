@@ -1147,9 +1147,12 @@ pub async fn diff(app: &Arc<App>, req: DiffReq) -> ApiResult<Value> {
 
 // ---------- after a restart ----------
 
-/// Sessions without a stop record belong to an earlier daemon run (it crashed, hung or was killed). Their machines
-/// may still be running: freeze each one as it is and write its node, so the agent's work is kept; then close the
-/// session as `lost`. Sessions whose machine is gone are closed without a node.
+/// Sessions without a stop record belong to an earlier daemon run (`ooz down --force`, a crash, a kill). For each:
+/// - its machine is gone → closed as `lost`, without a node;
+/// - its harness is still running and the machine still reaches this daemon at the same address → re-attached: the
+///   session token works again, the session keeps its budget, calls and wall-time clock, and ends as usual;
+/// - its harness ended while the daemon was down → closed as usual (`exit` with its exit code), frozen into a node;
+/// - otherwise (no token or process found, the address changed, e.g. a new tunnel) → frozen as it is, `lost`.
 pub async fn rescue_open_sessions(app: Arc<App>) {
     let open: Vec<(String, String, String, Data)> = {
         let st = app.store.lock().unwrap_or_else(|e| e.into_inner());
@@ -1195,12 +1198,13 @@ pub async fn rescue_open_sessions(app: Arc<App>) {
             }
         };
         // Is the machine still there? Find the harness process too, for its output.
+        // Relative to `/`, so it also works in worlds that map the machine root.
         let proc = match pool
             .exec(
                 &sandbox,
-                "ls -t /var/lib/ooz/proc/*.out 2>/dev/null | head -1",
+                "ls -t ./var/lib/ooz/proc/*.out 2>/dev/null | head -1",
                 &json!({}),
-                None,
+                Some("/"),
                 30,
             )
             .await
@@ -1220,12 +1224,23 @@ pub async fn rescue_open_sessions(app: Arc<App>) {
                 continue;
             }
         };
-        tracing::info!(
-            "session {sl}: the daemon restarted while it ran; freezing its machine as it is"
-        );
         let (heads, spent, calls) = {
             let st = app.store.lock().unwrap_or_else(|e| e.into_inner());
             session_heads(&st, &sid, &node.history)
+        };
+        // The token the harness holds is in the machine; the start record keeps its fingerprint.
+        let token = match pool.read(&sandbox, "/run/ooz/session.json").await {
+            Ok(b) => serde_json::from_slice::<Value>(&b).ok().filter(|v| {
+                v["session_token"].as_str().is_some_and(|t| {
+                    Some(fingerprint(t).as_str()) == data.get("token_id").and_then(Value::as_str)
+                }) && v["daemon_url"].as_str() == Some(app.public_urls(&backend).0.as_str())
+            }),
+            Err(_) => None,
+        }
+        .and_then(|v| v["session_token"].as_str().map(String::from));
+        let status = match (&proc, &token) {
+            (Some(p), Some(_)) => pool.proc_status(&sandbox, p).await.ok(),
+            _ => None,
         };
         let started_ms = ooz_types::id_millis(&sid).unwrap_or(0);
         let now_ms = std::time::SystemTime::now()
@@ -1240,15 +1255,21 @@ pub async fn rescue_open_sessions(app: Arc<App>) {
             .cloned()
             .and_then(|v| serde_json::from_value(v).ok())
             .unwrap_or_default();
-        let mut conv = ConvIndex::default();
-        conv.heads = heads;
+        let conv = {
+            let st = app.store.lock().unwrap_or_else(|e| e.into_inner());
+            ConvIndex::from_heads(&st, &heads)
+        };
+        let advance = data
+            .get("advance")
+            .and_then(Value::as_str)
+            .map(String::from);
         app.live.lock().unwrap_or_else(|e| e.into_inner()).insert(
             sid.clone(),
             Live {
                 node: node.id.clone(),
                 backend,
                 sandbox,
-                token: String::new(),
+                token: token.clone().unwrap_or_default(),
                 model: node.model.clone(),
                 limits,
                 started,
@@ -1257,29 +1278,61 @@ pub async fn rescue_open_sessions(app: Arc<App>) {
                 calls,
                 status: "rescuing".into(),
                 stop_requested: false,
-                agent: None,
+                agent: advance.clone(),
                 posts: Vec::new(),
             },
         );
-        let advance = data
-            .get("advance")
-            .and_then(Value::as_str)
-            .map(String::from);
-        finish(
-            &app,
-            &pool,
-            &node,
-            &sid,
-            proc.as_deref(),
-            None,
-            StopReason::Lost,
-            Some(
-                "the daemon restarted while the session ran; its machine was frozen as it was"
-                    .into(),
-            ),
-            advance,
-        )
-        .await;
+        match (status, token, proc) {
+            (Some(None), Some(token), Some(proc)) => {
+                tracing::info!(
+                    "session {sl}: the daemon restarted while it ran; its harness still runs, re-attached"
+                );
+                app.tokens
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .insert(token, sid.clone());
+                set_status(&app, &sid, "running");
+                let (app2, sid2) = (app.clone(), sid.clone());
+                tokio::spawn(async move { monitor(app2, pool, node, sid2, proc, advance).await });
+            }
+            (Some(Some(exit)), _, Some(proc)) => {
+                tracing::info!(
+                    "session {sl}: its harness ended (exit {exit}) while the daemon was down; freezing it"
+                );
+                finish(
+                    &app,
+                    &pool,
+                    &node,
+                    &sid,
+                    Some(&proc),
+                    Some(exit),
+                    StopReason::Exit,
+                    None,
+                    advance,
+                )
+                .await;
+            }
+            (_, _, proc) => {
+                tracing::info!(
+                    "session {sl}: the daemon restarted while it ran and cannot re-attach; freezing its machine as it is"
+                );
+                finish(
+                    &app,
+                    &pool,
+                    &node,
+                    &sid,
+                    proc.as_deref(),
+                    None,
+                    StopReason::Lost,
+                    Some(
+                        "the daemon restarted while the session ran; its machine was frozen as it was"
+                            .into(),
+                    ),
+                    advance,
+                )
+                .await;
+            }
+        }
     }
 }
 

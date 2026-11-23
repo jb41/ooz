@@ -186,6 +186,17 @@ ooz log --kind note
 ooz viz --open                         # the explorer page built from this store
 ```
 
+## Try: restart the daemon while a session runs
+
+```sh
+ooz create --image python:3.12-slim-bookworm --command "sleep 60" --label nap   # a harness that only waits, free
+S=$(ooz run nap -d -q)
+```
+
+Ctrl-C T1 (with `ooz up -d`: `ooz down --force`; plain `ooz down` lists the running sessions and asks). T3: the
+machine keeps running. Start `ooz up` again: T1 says `re-attached`, and `ooz wait $S` ends normally about a minute
+after the start. `ooz down --stop` instead stops the sessions first and waits until each is frozen into a node.
+
 ## Try: the proxy is down
 
 Stop T1, start only the daemon (`ooz up daemon`), then `ooz run csv-1`: the daemon refuses at once with
@@ -207,5 +218,6 @@ Stop T1, start only the daemon (`ooz up daemon`), then `ooz run csv-1`: the daem
 
 ## Cleanup
 
-Ctrl-C in T1 (or `ooz down` after `ooz up -d`), T2, T3. Then `docker images ooz-snap -q | xargs docker rmi` and
+Ctrl-C in T1 (or `ooz down` after `ooz up -d`), T2, T3. Sessions still running then keep their machines until the next
+`ooz up` re-attaches them; `ooz down --stop` freezes them first. Then `docker images ooz-snap -q | xargs docker rmi` and
 `rm -rf ~/ooz-play`.
