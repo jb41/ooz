@@ -4,7 +4,7 @@ Every agent is data you can freeze, fork, judge and keep in a lineage. A harness
 runs inside a sandbox machine the way it always does; ooz starts, freezes, forks and wakes those machines, records the
 model traffic, and gives agents a shared space (messages, files, the node graph, verdicts).
 
-Status: milestone 1 works on local Docker ([docs/M1.md](docs/M1.md)). E2B is written but not yet run.
+Status: milestone 1 works on local Docker and on E2B ([docs/M1.md](docs/M1.md)).
 
 ```sh
 cargo build --release && export PATH="$PWD/target/release:$PATH"
