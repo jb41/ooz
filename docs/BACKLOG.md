@@ -5,7 +5,7 @@ Agreed work that waits for its moment. Newest first.
 The sections marked "c4 races" come from the Connect Four races of 2026-11-19..23; the numbers behind them are in
 examples/c4/README.md ("Results so far").
 
-## Proxy: drop message fields upstreams reject; warn when a call leaves its pin (proposed 2026-11-23, c4 races)
+## Proxy: drop message fields upstreams reject; warn when a call leaves its pin (agreed 2026-11-23, c4 races)
 
 - LiteLLM (inside mini) adds `provider_specific_fields` to the assistant messages it sends back. Groq answers 400 to
   it: 118 times in race 2, 4 sessions died. The proxy should drop that field before forwarding (keep `reasoning*`,
@@ -19,7 +19,7 @@ examples/c4/README.md ("Results so far").
   naming the filter that removed an endpoint); endpoint tags (`deepinfra/fp8`, `relace/fp4`) work in `order` and
   `only`. Known bad endpoint: AkashML broke gpt-oss-120b tool-call JSON in 82 of 710 calls (12%), 0 of 94 elsewhere.
 
-## `ooz judge`: one verdict at a time, `-j N` for more (proposed 2026-11-23, c4 races)
+## `ooz judge`: one verdict at a time, `-j N` for more (agreed 2026-11-23, c4 races)
 
 `ooz judge` with many IDs runs all judges at once. Twelve at once on an 8-core Mac made time-limited bots lose games
 on time: the same bot scored 0.6958 and 0.6625, 27 games in race 2 were lost on time, and one verdict took up to
@@ -27,14 +27,14 @@ on time: the same bot scored 0.6958 and 0.6625, 27 games in race 2 were lost on 
 should say that judges with time limits must not share the CPU (the verdict already records the wall time,
 `judge_s`).
 
-## `ooz diff <node> <node> [PATH]` (proposed 2026-11-23, c4 races)
+## `ooz diff <node> <node> [PATH]` (agreed 2026-11-23, c4 races)
 
 What changed on disk between two nodes, like `git diff` (and `docker diff` for one container). In race 2, 6 of 30
 children were byte-identical to their parent yet scored differently, and the leaderboard listed such clones as new
 nodes; finding that took one `docker run` per node. With `--stat` and `-q` (exit code only), a leaderboard can drop
 clones and a rule can skip judging an unchanged node.
 
-## c4 kit for the next race (proposed 2026-11-23, c4 races)
+## c4 kit for the next race (agreed 2026-11-23, c4 races)
 
 - **Judge:** 6 openings, one of them twice (`[4,4]`): one game is 0.04 per opponent, and the openings decide more than
   the bot (see "What the runs showed"). Use more openings without duplicates, print a noise band, and add a stronger
