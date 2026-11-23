@@ -5,6 +5,33 @@ Agreed work that waits for its moment. Newest first.
 The sections marked "c4 races" come from the Connect Four races of 2026-11-19..23; the numbers behind them are in
 examples/c4/README.md ("Results so far").
 
+## Shared filesystem for a swarm, with the history of every file (agreed 2026-11-23, Michał)
+
+One filesystem mounted in every machine of a swarm, next to each machine's own disk. Every file keeps its history and
+any version can be checked out (like a git or jj repository per directory), and there are write rules: which agent
+(label, session) may write where. Michał's words: one file system connected to the whole swarm, with history of every
+file, checkoutable, with access control.
+
+Why:
+- Agents in a swarm do not coordinate through chat. In race 2 nobody read `#c4` after round 1 (0 reads in rounds 2–4).
+  Anthropic's C compiler run coordinated 16 Claude Code agents through git and lock files in `current_tasks/`, no
+  orchestrator (lab facts checked 2026-11-13).
+- Today every fork gets a private copy of its parent's disk: what one branch learns reaches another only through notes
+  or a person.
+- The "Agent platform 2027" document Michał read on 2026-11-23 proposes the same layer ("RBAC-ed filesystem": a shared
+  POSIX filesystem for swarms, access control separate from the computer, part GitHub, part Google Drive).
+
+To decide before building:
+- **Node and shared filesystem:** a node keeps its machine disk as today and also records which version of the shared
+  filesystem it saw, so a fork restores both and a branch can be replayed.
+- **When a version is made:** on every write, at every session stop, or when an agent commits.
+- **Write rules:** per label or session path prefixes (a branch writes under its own path, reads everything), who may
+  rewrite history. Security as a product stays out of scope (2026-11-10); these are coordination rules inside one swarm.
+- **Where it lives:** outside the machines, mounted over the network from every backend (Docker, E2B). Candidates named
+  in that document, not checked yet: JuiceFS, S3-backed filesystems, Archil.
+- **Relation to fork and merge:** branches can publish results to a shared path instead of merging disks; "Fork self"
+  and the remote MCP (below) could read it through the bridge.
+
 ## Proxy: drop message fields upstreams reject; warn when a call leaves its pin (agreed 2026-11-23, c4 races)
 
 - LiteLLM (inside mini) adds `provider_specific_fields` to the assistant messages it sends back. Groq answers 400 to
