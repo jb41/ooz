@@ -5,14 +5,6 @@ Agreed work that waits for its moment. Newest first.
 The sections marked "c4 races" come from the Connect Four races of 2026-11-19..23; the numbers behind them are in
 examples/c4/README.md ("Results so far").
 
-## Native harness presets, and `apply_patch` in the machine (proposed 2026-11-23, c4 races)
-
-Models bring the tools of the harness they were trained in. gpt-oss typed `apply_patch <<'PATCH' …` into the `bash`
-tool 196 times in race 2 (Codex's patch command; here `apply_patch: not found`), on every provider. Two steps:
-- a small `apply_patch` on the preset's PATH (the Codex patch format), so OpenAI models lose nothing in mini;
-- presets for the harnesses models know: Codex CLI (OpenAI models, gpt-oss), Claude Code (see "Anthropic defaults"
-  below), Qwen Code. Then a race: each model in its own harness against all of them in mini, same judge.
-
 ## Proxy: drop message fields upstreams reject; warn when a call leaves its pin (proposed 2026-11-23, c4 races)
 
 - LiteLLM (inside mini) adds `provider_specific_fields` to the assistant messages it sends back. Groq answers 400 to
@@ -162,7 +154,13 @@ daemon process, nothing of ours running in the machine. For harnesses that speak
 `docs/map/map.html` and `docs/explorer/` still show the 2026-11-17 design names (`oozd`, `ooz-proxy`, `{proxy.url}`).
 Update them to the daemon / proxy / `OOZ_*` names and republish both artifacts.
 
-## Anthropic defaults, with the Claude Code harness (agreed 2026-11-18)
+## More built-in harnesses: Claude Code, then Codex CLI (agreed 2026-11-18, Codex added 2026-11-23)
+
+`--harness claude-code` and `--harness codex` give the vendor's harness as the vendor ships it, like the
+`mini-swe-agent` preset today (DECISIONS.md, "Built-in harness presets stay as their authors ship them"): the
+vendor's install command, plus only the ooz wiring. Claude Code first, because its part is designed below.
+
+### Claude Code: Anthropic defaults
 
 Every harness process already gets `OPENAI_BASE_URL` and `OPENAI_API_KEY` pointing at the proxy with the session
 token (harness `env` overrides them). Claude Code and the Anthropic SDKs read other variables, so when we add the
@@ -178,3 +176,13 @@ Claude Code harness:
   OpenAI calls. Check `ANTHROPIC_MODEL` / `ANTHROPIC_SMALL_FAST_MODEL` so the harness does not pick models we cannot
   route.
 - Test against a real Claude Code session in a Docker world first, then E2B.
+
+### Codex CLI
+
+To check first, in OpenAI's Codex docs and on a real install:
+- which API it speaks to a custom endpoint (OpenAI Chat or the Responses API); the proxy speaks only OpenAI Chat today,
+  so Responses means proxy work like the Anthropic part above (`api = "openai-responses"` on the harness);
+- how it takes the base URL and the key (environment variables or a provider entry in its `config.toml`), so the
+  daemon can point it at the proxy with the session token without editing its prompts;
+- how it runs one task without a person (its non-interactive mode) and where it writes its session log, for the
+  stdout blob and the stop record.
