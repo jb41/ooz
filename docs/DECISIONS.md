@@ -172,3 +172,11 @@ with a macOS command (`fm` is taken by the Apple Foundation Models CLI).
 Like a commit moves a git branch: `ooz run <label>` moves that label to the new node when the session ends;
 `ooz run <node ID>` moves no label (like a detached HEAD). `--label NAME` puts NAME on the new node instead;
 `--no-label` leaves every label in place. `ooz fork` never moves labels (forks are new branches).
+
+## Built-in harness presets stay as their authors ship them (Michał, 2026-11-23)
+
+The `mini-swe-agent` preset is mini as it comes, plus only what connects it to ooz: the proxy address and token, the
+task, mini's own step and cost limits off (ooz's budget and timeout end the session), the `ooz-bridge` lines in the
+system prompt. No tuning for a kind of task (prompt, command timeout, format-error limit), even where the c4 races
+suffered from mini's defaults (30 s per command, 3 format errors in a row end the session): someone who picks the
+preset expects mini's behavior. A project that wants other settings can define its own `[harnesses.NAME]`.

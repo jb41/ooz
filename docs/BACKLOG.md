@@ -5,22 +5,6 @@ Agreed work that waits for its moment. Newest first.
 The sections marked "c4 races" come from the Connect Four races of 2026-11-19..23; the numbers behind them are in
 examples/c4/README.md ("Results so far").
 
-## Built-in mini-swe-agent preset: our own prompt, longer command limit (proposed 2026-11-23, c4 races)
-
-Three settings in `crates/ooz/src/presets/mini-ooz.yaml` cost the race-2 agents more than their models did:
-- **Prompt.** mini's default instance template is written for SWE-bench ("Please solve this issue", "Edit the source
-  code to resolve the issue") and its "Useful command examples" are ```bash blocks, while the model must call the
-  `bash` tool. Llama 3.3 70B copied the blocks: 0 tool calls, 3 of 3 sessions ended after 3 calls. Write our own
-  `instance_template`: the task as given, the one tool, how to finish, limits via `ooz-bridge whoami`, no examples in
-  a format the harness rejects.
-- **Command limit.** mini kills every command after 30 s (`environment.timeout`, default 30). 103 of 444 referee runs
-  in race 2 died on it, so agents measured with 2–4 games instead of 12. Set it to a few minutes in the preset and say
-  the limit in the prompt.
-- **Format errors.** mini ends the session after 3 format errors in a row (`agent.max_consecutive_format_errors`,
-  default 3, 0 = off): 13 of 42 race-2 sessions ended this way (broken tool-call JSON, a final
-  `echo COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT` written as text instead of a tool call). Raise it (e.g. 10); the
-  budget and the timeout already bound a session.
-
 ## Native harness presets, and `apply_patch` in the machine (proposed 2026-11-23, c4 races)
 
 Models bring the tools of the harness they were trained in. gpt-oss typed `apply_patch <<'PATCH' …` into the `bash`
