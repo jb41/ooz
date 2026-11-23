@@ -197,7 +197,29 @@ fn stop_reasons_and_proxy(p: &Project, up: &Upstream, n0: &str) {
         Some(3),
         "$0.50 budget, $0.20 per call: {b}"
     );
-    println!("ok   stop reason limit: budget spent after 3 calls");
+    let shown = p.ok(&["show", &s_budget]);
+    assert!(
+        shown.contains("limit")
+            && shown.contains("spent $0.6000 / $0.50")
+            && shown.contains("calls 3 / 300"),
+        "{shown}"
+    );
+    let ps = p.ok(&["ps", "-a"]);
+    let row = ps
+        .lines()
+        .find(|l| l.starts_with(s_budget.as_str()))
+        .unwrap_or("");
+    assert!(
+        ps.starts_with("SESSION ") && ps.contains("SPENT / BUDGET"),
+        "{ps}"
+    );
+    assert!(
+        row.contains("$0.6000 / $0.50") && row.contains(" / 1m"),
+        "{row}"
+    );
+    println!(
+        "ok   stop reason limit: budget spent after 3 calls; ps -a and show say $0.6000 / $0.50, 3 / 300 calls"
+    );
 
     let t = r(&s_timeout);
     assert_eq!(t["reason"], "limit", "{t}");

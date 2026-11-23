@@ -76,24 +76,6 @@ So an agent can add and verify a provider without the repo: `ooz backend ls` (bu
 `ooz provider ls`, `ooz provider test NAME/model` (two calls through the proxy). Naming follows `docker plugin ls`,
 `docker context ls`.
 
-## Budget and time in `ooz ps` and `ooz show <session>` (agreed 2026-11-19)
-
-The data exists (`spent_usd` and `calls` of live sessions; `start.data.limits` with budget and timeout; the stop
-record with spent, calls, seconds); the text output hides it. Target:
-
-```
-$ ooz ps
-SESSION                     STATUS   FROM                        SPENT / BUDGET   CALLS  TIME / TIMEOUT  MACHINE
-01M7SC189ZC6BQBWZ4QVPBG7NK  running  01M7SC17Y3M58734WKAXNB9H1R  $0.0088 / $0.30  15     2m13s / 15m     3f1a9c2b
-
-$ ooz show 01M7SC189ZC6BQBWZ4QVPBG7NK
-session 01M7SC189ZC6BQBWZ4QVPBG7NK  stopped (exit 0)  from 01M7SC17…  → node 01M7SC7W…
-  spent $0.0191 / $0.30   calls 30 / 300   time 3m33s / 15m   entries 62
-```
-
-Today `ooz ps` prints `ID  status  from <node>  machine <id>  node -` and `ooz show <session>` prints the start
-record and `entries N live false`. A table header like `docker ps`; `-q` and `--json` unchanged.
-
 ## Add backends and keys without a restart (agreed 2026-11-19)
 
 Today a new `[backends.X]` needs `ooz up` restarted (the daemon builds its plugin list at start), and so does a new

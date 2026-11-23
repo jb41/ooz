@@ -265,9 +265,15 @@ async fn show(State(app): S, h: HeaderMap, Path(id): Path<String>) -> ApiResult<
         }
         Record::Session(s) => {
             let sid = s.session_id().to_string();
-            out["start"] = serde_json::to_value(st.session_start(&sid))?;
-            out["stop"] = serde_json::to_value(st.session_stop(&sid))?;
-            out["entries"] = json!(st.entries_by(&format!("session:{sid}")).len());
+            if let Some(start) = st.session_start(&sid) {
+                for (k, v) in session_view(&st, &live, start)
+                    .as_object()
+                    .into_iter()
+                    .flatten()
+                {
+                    out[k] = v.clone();
+                }
+            }
             out["live"] = json!(live.contains_key(&sid));
         }
         _ => {}
@@ -357,15 +363,74 @@ struct SessionsQ {
     live: Option<u8>,
 }
 
-/// Status, spend and calls of every live session. Lock order rule: `live` may be taken before `store` (the call
-/// recorder holds `live` while appending), never while holding `store`; so read this first, then lock the store.
-fn live_view(app: &App) -> std::collections::HashMap<String, (String, f64, u64)> {
+/// What a live session has used so far.
+struct LiveInfo {
+    status: String,
+    spent: f64,
+    calls: u64,
+    elapsed_s: u64,
+}
+
+/// Status, spend, calls and time of every live session. Lock order rule: `live` may be taken before `store` (the
+/// call recorder holds `live` while appending), never while holding `store`; so read this first, then lock the store.
+fn live_view(app: &App) -> std::collections::HashMap<String, LiveInfo> {
     app.live
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .iter()
-        .map(|(k, l)| (k.clone(), (l.status.clone(), l.spent_usd, l.calls)))
+        .map(|(k, l)| {
+            let info = LiveInfo {
+                status: l.status.clone(),
+                spent: l.spent_usd,
+                calls: l.calls,
+                elapsed_s: l.started.elapsed().as_secs(),
+            };
+            (k.clone(), info)
+        })
         .collect()
+}
+
+/// One session as `ps`, `show` and `wait` read it: its records, its status, and what it used against its limits
+/// (live numbers while it runs, the stop record's after).
+fn session_view(
+    st: &ooz_store::Store,
+    live: &std::collections::HashMap<String, LiveInfo>,
+    start: &Session,
+) -> Value {
+    let id = start.session_id();
+    let stop = st.session_stop(id);
+    let limits = match start {
+        Session::Start { data, .. } => data.get("limits").cloned().unwrap_or(Value::Null),
+        _ => Value::Null,
+    };
+    let (status, spent, calls, elapsed) = match (live.get(id), stop) {
+        (Some(l), _) => (
+            l.status.clone(),
+            json!(l.spent),
+            json!(l.calls),
+            json!(l.elapsed_s),
+        ),
+        (None, Some(Session::Stop { data, .. })) => (
+            "stopped".to_string(),
+            data.get("usd")
+                .and_then(|u| u.get("model"))
+                .cloned()
+                .unwrap_or(Value::Null),
+            data.get("calls").cloned().unwrap_or(Value::Null),
+            data.get("wall_s").cloned().unwrap_or(Value::Null),
+        ),
+        _ => ("stopped".to_string(), Value::Null, Value::Null, Value::Null),
+    };
+    json!({
+        "start": start,
+        "stop": stop,
+        "status": status,
+        "spent_usd": spent,
+        "calls": calls,
+        "elapsed_s": elapsed,
+        "limits": limits,
+        "entries": st.entries_by(&format!("session:{id}")).len(),
+    })
 }
 
 async fn sessions(
@@ -379,17 +444,10 @@ async fn sessions(
     let mut out = Vec::new();
     for r in st.scan(Some(Kind::Session), None) {
         if let Record::Session(s @ Session::Start { id, .. }) = r {
-            let l = live.get(id);
-            if q.live == Some(1) && l.is_none() {
+            if q.live == Some(1) && !live.contains_key(id) {
                 continue;
             }
-            out.push(json!({
-                "start": s,
-                "stop": st.session_stop(id),
-                "status": l.map(|l| l.0.as_str()).unwrap_or("stopped"),
-                "spent_usd": l.map(|l| l.1),
-                "calls": l.map(|l| l.2),
-            }));
+            out.push(session_view(&st, &live, s));
         }
     }
     Ok(Json(Value::Array(out)))
@@ -402,15 +460,7 @@ async fn session(State(app): S, h: HeaderMap, Path(id): Path<String>) -> ApiResu
     let start = st
         .session_start(&id)
         .ok_or_else(|| ApiError::not_found("no such session"))?;
-    let l = live.get(&id);
-    Ok(Json(json!({
-        "start": start,
-        "stop": st.session_stop(&id),
-        "status": l.map(|l| l.0.as_str()).unwrap_or("stopped"),
-        "spent_usd": l.map(|l| l.1),
-        "calls": l.map(|l| l.2),
-        "entries": st.entries_by(&format!("session:{id}")).len(),
-    })))
+    Ok(Json(session_view(&st, &live, start)))
 }
 
 async fn labels(State(app): S, h: HeaderMap) -> ApiResult<Json<Value>> {

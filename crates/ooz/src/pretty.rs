@@ -179,6 +179,9 @@ pub fn records(v: &Value) {
 }
 
 pub fn show(v: &Value) {
+    if s(v, "/record/kind") == "session" && !v["start"].is_null() {
+        return show_session(v);
+    }
     record_line(&v["record"]);
     for k in ["labels", "children"] {
         if let Some(a) = v[k].as_array().filter(|a| !a.is_empty()) {
@@ -202,9 +205,6 @@ pub fn show(v: &Value) {
     for st in v["sessions_from"].as_array().into_iter().flatten() {
         print!("  started here ");
         record_line(&serde_json::json!({"kind": "session", "rec": st}));
-    }
-    if v.get("entries").is_some() {
-        println!("  entries {}  live {}", v["entries"], v["live"]);
     }
 }
 
@@ -274,24 +274,162 @@ pub fn verdicts(v: &Value) {
     }
 }
 
+/// `90` → `1m30s`, `900` → `15m`, `3720` → `1h2m`.
+pub fn dur(secs: u64) -> String {
+    let (h, m, s) = (secs / 3600, secs / 60 % 60, secs % 60);
+    match (h, m, s) {
+        (0, 0, s) => format!("{s}s"),
+        (0, m, 0) => format!("{m}m"),
+        (0, m, s) => format!("{m}m{s}s"),
+        (h, 0, _) => format!("{h}h"),
+        (h, m, _) => format!("{h}h{m}m"),
+    }
+}
+
+/// A session's status: running/starting/stopping while live, else how it ended (`exit 0`, `limit`, `killed`, …).
+fn session_status(x: &Value) -> String {
+    let stop = &x["stop"];
+    if stop.is_null() {
+        return s(x, "/status").to_string();
+    }
+    match (
+        s(stop, "/reason"),
+        stop.pointer("/data/exit_code").and_then(Value::as_i64),
+    ) {
+        ("exit", Some(c)) => format!("exit {c}"),
+        (r, _) => r.to_string(),
+    }
+}
+
+/// `$0.0088 / $0.30`, `15 / 300`, `2m13s / 15m`: what a session used against its limits.
+fn usage(x: &Value) -> (String, String, String) {
+    let spent = x["spent_usd"].as_f64().unwrap_or(0.0);
+    let budget = x
+        .pointer("/limits/budget")
+        .and_then(Value::as_f64)
+        .map(|b| format!("${b:.2}"))
+        .unwrap_or_else(|| "-".into());
+    let calls = x["calls"].as_u64().unwrap_or(0);
+    let calls_limit = x
+        .pointer("/limits/calls")
+        .and_then(Value::as_u64)
+        .map(|c| c.to_string())
+        .unwrap_or_else(|| "-".into());
+    let time = x["elapsed_s"]
+        .as_u64()
+        .map(dur)
+        .unwrap_or_else(|| "-".into());
+    let timeout = x
+        .pointer("/limits/timeout_s")
+        .and_then(Value::as_u64)
+        .map(dur)
+        .unwrap_or_else(|| "-".into());
+    (
+        format!("${spent:.4} / {budget}"),
+        format!("{calls} / {calls_limit}"),
+        format!("{time} / {timeout}"),
+    )
+}
+
+/// `ooz ps`: a table like `docker ps`. Running sessions show their machine; `ooz ps -a` adds the node each ended on.
 pub fn sessions(v: &Value) {
     let a = v.as_array().cloned().unwrap_or_default();
     if a.is_empty() {
         println!("no sessions running (ooz ps -a shows all)");
+        return;
     }
-    for x in a {
-        println!(
-            "{}  {:<9} from {}  machine {}  node {}",
-            s(&x, "/start/id"),
-            s(&x, "/status"),
-            s(&x, "/start/from"),
-            trunc(s(&x, "/start/sandbox"), 14),
-            if s(&x, "/stop/node").is_empty() {
-                "-"
-            } else {
-                s(&x, "/stop/node")
+    let ended = a.iter().any(|x| !x["stop"].is_null());
+    let rows: Vec<Vec<String>> = a
+        .iter()
+        .map(|x| {
+            let (spent, _, time) = usage(x);
+            let mut row = vec![
+                s(x, "/start/id").to_string(),
+                session_status(x),
+                s(x, "/start/from").to_string(),
+                spent,
+                x["calls"].as_u64().unwrap_or(0).to_string(),
+                time,
+                if x["stop"].is_null() {
+                    trunc(s(x, "/start/sandbox"), 12)
+                } else {
+                    "-".into()
+                },
+            ];
+            if ended {
+                let node = s(x, "/stop/node");
+                row.push(if node.is_empty() {
+                    "-".into()
+                } else {
+                    node.into()
+                });
             }
-        );
+            row
+        })
+        .collect();
+    let mut head = vec![
+        "SESSION",
+        "STATUS",
+        "FROM",
+        "SPENT / BUDGET",
+        "CALLS",
+        "TIME / TIMEOUT",
+        "MACHINE",
+    ];
+    if ended {
+        head.push("NODE");
+    }
+    let w: Vec<usize> = (0..head.len())
+        .map(|i| {
+            rows.iter()
+                .map(|r| r[i].chars().count())
+                .chain([head[i].len()])
+                .max()
+                .unwrap_or(0)
+        })
+        .collect();
+    let line = |cells: Vec<String>| {
+        let last = cells.len() - 1;
+        let out: Vec<String> = cells
+            .into_iter()
+            .enumerate()
+            .map(|(i, c)| {
+                if i == last {
+                    c
+                } else {
+                    format!("{c:<0$}", w[i])
+                }
+            })
+            .collect();
+        println!("{}", out.join("  "));
+    };
+    line(head.into_iter().map(String::from).collect());
+    for r in rows {
+        line(r);
+    }
+}
+
+/// `ooz show <session>`: status, origin, node, then what it used against its limits.
+fn show_session(v: &Value) {
+    let id = s(v, "/start/id");
+    let mut head = format!(
+        "session {id}  {}  from {}",
+        session_status(v),
+        s(v, "/start/from")
+    );
+    if v["stop"].is_null() {
+        head.push_str(&format!("  machine {}", s(v, "/start/sandbox")));
+    } else if !s(v, "/stop/node").is_empty() {
+        head.push_str(&format!("  → node {}", s(v, "/stop/node")));
+    }
+    println!("{head}");
+    let (spent, calls, time) = usage(v);
+    println!(
+        "  spent {spent}   calls {calls}   time {time}   entries {}",
+        v["entries"]
+    );
+    if let Some(e) = v.pointer("/stop/data/error").and_then(Value::as_str) {
+        println!("  error: {}", trunc(e, 200));
     }
 }
 
