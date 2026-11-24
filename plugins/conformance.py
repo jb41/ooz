@@ -101,7 +101,12 @@ def main():
         check(snap["holds"] == ["disk"], f"freeze -> {snap['snapshot']} ({time.time() - t1:.1f}s)")
 
         err = pl.call("freeze", live=live, holds=["disk", "ram"])
-        if not caps.get("ram_snapshot"):
+        if "result" in err:
+            made_snaps.append(err["result"]["snapshot"])
+        if caps.get("ram_snapshot"):
+            res = err.get("result", {})
+            check(res.get("holds") == ["disk", "ram"], f"freeze with ram -> {res.get('snapshot') or err.get('error')}")
+        else:
             check(err.get("error", {}).get("code") == -32002, "freeze with ram on a disk-only world -> -32002")
 
         t1 = time.time()
