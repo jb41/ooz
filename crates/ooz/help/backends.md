@@ -17,6 +17,10 @@ calls into the provider's API. Adding a provider means writing one plugin; nothi
 | `modal` | `MODAL_TOKEN_ID` and `MODAL_TOKEN_SECRET` in `.env` | `cpu`, `memory_mb`, `region`, `timeout_s` (default 3600), `app` (Modal app, default `ooz`) | disk (Modal's memory snapshots end the source sandbox) | untested |
 | `vercel` | `VERCEL_TOKEN`, `VERCEL_TEAM_ID`, `VERCEL_PROJECT_ID` in `.env`; the recipe image pushed to Vercel Container Registry under the same name (amd64) | `image` (a VCR reference instead of the recipe's), `vcpus`, `region`, `timeout_s` (default 2700) | disk (a snapshot stops the sandbox; the next call resumes it from the snapshot, without its processes) | untested |
 | `blaxel` | `BL_API_KEY` and `BL_WORKSPACE` in `.env`; snapshots and forks enabled for the workspace (a Blaxel private preview) | `memory_mb` (default 4096), `region`, `timeout_s` (default 3600) | disk and memory with running processes, whatever is asked | untested |
+| `freestyle` | `FREESTYLE_API_KEY` in `.env` | `base` (the Freestyle snapshot the VM starts from, default `freestyle/ubuntu-sm`), `timeout_s` (default 3600) | disk and memory, whatever is asked (the container keeps running in the copies) | untested |
+
+Some providers start only their own Linux VMs, not container images (`freestyle` so far): there the recipe's
+image runs in the VM as the Docker container `ooz`, and exec, spawn and files act inside that container.
 
 All are Python scripts embedded in `ooz`; `ooz up` writes them to `.ooz/plugins/` and runs them with
 `uv run --script`. `.ooz/plugins/ooz-world-docker.py` (about 200 lines, Docker SDK) is a complete working plugin to
