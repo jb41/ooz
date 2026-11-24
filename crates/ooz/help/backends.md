@@ -20,8 +20,9 @@ calls into the provider's API. Adding a provider means writing one plugin; nothi
 | `freestyle` | `FREESTYLE_API_KEY` in `.env` | `base` (the Freestyle snapshot the VM starts from, default `freestyle/ubuntu-sm`), `timeout_s` (default 3600) | disk and memory, whatever is asked (the container keeps running in the copies) | untested |
 | `morph` | `MORPH_API_KEY` in `.env` | `base` (Morph base image, default `morphvm-minimal`), `vcpus` (default 1), `memory_mb` (default 4096), `disk_mb` (default 16384), `timeout_s` (default 3600) | disk and memory, whatever is asked (the container keeps running in the copies) | untested |
 | `instabox` | `INSTABOX_API_KEY` in `.env` | `template` (default InstaBox's `agent-browser`; it needs Docker), `vcpus` and `memory_mb` (one of the plan's sizes), `timeout_s` (default 3600) | disk (InstaBox snapshots keep no memory; Docker restarts the container in each copy) | untested |
+| `boat` | `BOAT_API_KEY` in `.env`; a paid plan (boat refuses saved snapshots during the free trial) | `type` (`small` by default, `default`, `large`, `xlarge`), `timeout_s` (default 3600) | disk (saved snapshots keep no memory; Docker restarts the container in each copy) | untested |
 
-Some providers start only their own Linux VMs, not container images (`freestyle`, `morph`, `instabox`): there the recipe's
+Some providers start only their own Linux VMs, not container images (`freestyle`, `morph`, `instabox`, `boat`): there the recipe's
 image runs in the VM as the Docker container `ooz`, and exec, spawn and files act inside that container.
 
 All are Python scripts embedded in `ooz`; `ooz up` writes them to `.ooz/plugins/` and runs them with

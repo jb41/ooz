@@ -55,6 +55,10 @@ const PLUGINS: &[(&str, &str)] = &[
         "instabox",
         include_str!("../../../plugins/ooz-world-instabox/ooz-world-instabox.py"),
     ),
+    (
+        "boat",
+        include_str!("../../../plugins/ooz-world-boat/ooz-world-boat.py"),
+    ),
 ];
 /// Written next to the plugins so a new plugin can be checked without the repository (`ooz help backends`).
 const CONFORMANCE: &str = include_str!("../../../plugins/conformance.py");
