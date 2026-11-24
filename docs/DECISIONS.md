@@ -1,9 +1,8 @@
 # ooz: decisions
 
 Side project of 1337mind, designed in conversations 2026-11-05 to 2026-11-17; its own repo since 2026-11-17. Tool name: `ooz` (2026-11-17). One binary `ooz` = CLI + daemon + proxy (2026-11-19). Modules and binaries: [MODULES.md](MODULES.md). API draft:
-[API.md](API.md). Explorer of the store layout: https://claude.ai/artifact/WRHqWLAw9vaeXmcdbfb3hn (source in
-[explorer/](explorer/)). Map of what runs where: https://claude.ai/artifact/KWB9sbgXDLcvTF9i3mwXZc (source in
-[map/](map/)).
+[API.md](API.md). Explorer of the store layout: [explorer/explorer.html](explorer/explorer.html) (sources in
+[explorer/](explorer/)). Map of what runs where: [map/map.html](map/map.html). Both open from disk in a browser.
 
 ## Why
 

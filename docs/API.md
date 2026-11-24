@@ -6,7 +6,7 @@ Five interfaces to the outside plus the scheduler in the daemon. The decisions t
 
 ## Where things run
 
-Map with the steps of typical scenarios: https://claude.ai/artifact/KWB9sbgXDLcvTF9i3mwXZc (source: [map/map.html](map/map.html)).
+Map with the steps of typical scenarios: [map/map.html](map/map.html) (open it in a browser).
 
 | place | what runs there |
 |---|---|

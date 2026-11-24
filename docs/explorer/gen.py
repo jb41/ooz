@@ -411,7 +411,16 @@ data = {"recs": recs, "steps": steps, "pos": POS, "lanes": LANES}
 blob_js = json.dumps(data, ensure_ascii=False, separators=(",", ":")).replace("</", "<\\/")
 tpl = open(sys.argv[1], encoding="utf-8").read()
 assert "__DATA__" in tpl
-open(sys.argv[2], "w", encoding="utf-8").write(tpl.replace("__DATA__", blob_js))
+# A full page that opens from disk: the document head the artifact publisher adds (charset, viewport, a small reset),
+# the same as docs/map/map.html. To publish the page as an artifact, drop the first and the last line.
+HEAD = ('<!doctype html><html><head><meta charset=utf8>'
+        '<meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover">'
+        '<style>:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);'
+        'padding-bottom:env(safe-area-inset-bottom,0px)}html{scroll-padding-top:env(safe-area-inset-top,0px)}'
+        'body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#fff;color:#000}'
+        'img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}</style></head><body>\n')
+page = HEAD + tpl.replace("__DATA__", blob_js).rstrip("\n") + "\n</body></html>\n"
+open(sys.argv[2], "w", encoding="utf-8").write(page)
 print(f"records: {len(recs)}, steps: {len(steps)}, data: {len(blob_js) / 1024:.1f} KB")
 for typ in ["node", "entry", "note", "label", "session", "blob"]:
     print(typ, sum(1 for r in recs if r["type"] == typ))

@@ -32,8 +32,8 @@ New project: `ooz init` writes a commented `ooz.toml`. `ooz --help` lists every 
 | `ooz help <topic>` ([crates/ooz/help/](crates/ooz/help/)) | the help topics in the binary: every key, provider, backend (the world plugin protocol), harness, judge, variable |
 | [docs/M1.md](docs/M1.md) | milestone 1 plan and build status |
 | [docs/BACKLOG.md](docs/BACKLOG.md) | agreed work waiting for its moment |
-| [docs/map/](docs/map/) | map of what runs where, who holds which key, which way traffic flows (opens from disk too): https://claude.ai/artifact/KWB9sbgXDLcvTF9i3mwXZc |
-| [docs/explorer/](docs/explorer/) | store explorer on a made-up scenario: https://claude.ai/artifact/WRHqWLAw9vaeXmcdbfb3hn |
+| [docs/map/map.html](docs/map/map.html) | map of what runs where, who holds which key, which way traffic flows; open the file in a browser |
+| [docs/explorer/explorer.html](docs/explorer/explorer.html) | store explorer on a made-up scenario; open the file in a browser (sources: [docs/explorer/](docs/explorer/)) |
 
 ## Tests
 
