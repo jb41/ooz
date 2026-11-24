@@ -69,6 +69,6 @@ builds the static `ooz-bridge` binaries the daemon uploads into machines (in Doc
 | `crates/ooz-proxy` | library: session token → route and budget, the real key, call records |
 | `crates/ooz-types`, `crates/ooz-store` | records (node, entry, session, note, label), ULIDs; the store (JSONL + `blobs/`) |
 | `crates/ooz-bridge` | the bridge inside machines: `post`, `read`, `inbox`, `channels`, `whoami` |
-| `plugins/` | world plugins in Python on official SDKs (`ooz-world-docker`, `ooz-world-e2b`, `ooz-world-daytona`, `ooz-world-modal`, `ooz-world-vercel`), embedded in `ooz`; conformance check |
+| `plugins/` | world plugins in Python on official SDKs (`ooz-world-docker`, `ooz-world-e2b`, `ooz-world-daytona`, `ooz-world-modal`, `ooz-world-vercel`, `ooz-world-blaxel`), embedded in `ooz`; conformance check |
 | `examples/csvsum/` | a ready project: `ooz.toml`, the task, hidden-test judge (tests live only here), the `ping` harness |
 | `demo/m1.sh` | milestone 1 "done" as one script |

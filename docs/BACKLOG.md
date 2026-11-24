@@ -102,7 +102,7 @@ service once Michał has a key (provider research of 2026-11-23; speeds are the 
 | Modal | any image, Python SDK; disk snapshots; memory snapshot is alpha and stops the source | written (`snapshot_filesystem`, images kept until deleted; memory snapshots not used: they terminate the source and lose exec processes); untested, no key |
 | Vercel Sandbox | Firecracker; images only through Vercel's registry, amd64; a snapshot stops the sandbox, so freeze = snapshot + resume | written (persistent sandboxes: freeze = `snapshot()`, the next call resumes from it; images must be in VCR); untested, no key |
 | Freestyle | live fork of a running VM (<50 ms claimed); only its own base images, so the recipe image runs in Docker inside the VM | |
-| Blaxel | registry image with its `sandbox-api` binary; standby keeps RAM at $0 compute; fork is a private preview | |
+| Blaxel | registry image with its `sandbox-api` binary; standby keeps RAM at $0 compute; fork is a private preview | written (image built once via `ImageInstance.from_registry`, freeze = Blaxel snapshot with memory, restore = fork of the snapshot; the harness runs with keep_alive); untested, no key; snapshots and forks are still a private preview |
 | Morph | branches a running instance with its processes; no OCI images (its base images plus build steps) | |
 | Podman + CRIU | local live fork on Linux (`podman container checkpoint/restore`, one checkpoint restored many times); not on macOS | |
 | instabox.sh, boat.dev | named by Michał; to check what they offer | |
