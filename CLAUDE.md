@@ -10,7 +10,8 @@
 - Config vs runtime: addresses, ports, providers, backends live in `ooz.toml`; per-session values are `OOZ_*`
   variables set by the daemon (reserved, never set by users).
 - Where things are: docs/SPECS.md (every key and variable), docs/WALKTHROUGH.md (manual run), docs/DECISIONS.md,
-  docs/BACKLOG.md (agreed work waiting), docs/M1.md (milestone status).
+  docs/BACKLOG.md (agreed work waiting), docs/M1.md (milestone status), docs/SUPPORT.md (providers and backends and
+  what passed `ooz provider test` / `ooz backend test` on real accounts; update it after such a run).
 - Check before committing: `cargo fmt && cargo clippy --all-targets && cargo test` (includes the daemon flows without
   Docker); for daemon or plugin changes also `cargo test -p ooz -- --ignored` (Docker, free) and
   `ooz backend test <name>` (the plugin conformance check); end to end: `demo/m1.sh docker` (costs cents of model

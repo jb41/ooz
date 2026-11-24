@@ -145,10 +145,15 @@ def vm_snapshot(live):
 
 
 def container_up(live):
-    """After a boot from a snapshot, wait until Docker has the container running again."""
+    """After a boot from a snapshot, wait until Docker has the container running again. boat starts the services
+    before it puts back the kept directories (2026-11-24), so Docker first runs on /var/lib/docker without the
+    container: restart containerd and Docker until Docker uses /srv/ooz, where the container and its files are."""
+    on_srv = "[ \"$(docker info --format '{{.DockerRootDir}}' 2>/dev/null)\" = /srv/ooz/docker ]"
     check = f"[ \"$(docker inspect -f '{{{{.State.Running}}}}' {CONTAINER} 2>/dev/null)\" = true ]"
-    code, _, err = vm_sh(live, f"for i in $(seq 90); do {check} && exit 0; docker start {CONTAINER} >/dev/null 2>&1;"
-                               f" sleep 1; done; exit 1", 180)
+    code, _, err = vm_sh(live, f"for i in $(seq 30); do grep -q /srv/ooz /etc/docker/daemon.json 2>/dev/null && break;"
+                               f" sleep 1; done; {on_srv} || systemctl restart containerd docker;"
+                               f" for i in $(seq 90); do {on_srv} && {check} && exit 0; docker start {CONTAINER} >/dev/null 2>&1;"
+                               f" sleep 1; done; exit 1", 240)
     if code != 0:
         raise RpcError(PROVIDER, f"the container did not come back in {live}: {err.strip()}")
 
@@ -192,6 +197,18 @@ def container_setup(image, env=None):
         "set -e",
         "if ! command -v docker >/dev/null 2>&1; then apt-get update -y >/dev/null &&"
         " DEBIAN_FRONTEND=noninteractive apt-get install -y docker.io >/dev/null; fi",
+        # boat's saved snapshots keep /etc, /root, /home, /opt and /srv but not /var/lib/docker or /var/lib/containerd
+        # (seen 2026-11-24): copies came back with a fresh container. Docker's and containerd's data live in /srv.
+        "if ! grep -q /srv/ooz /etc/docker/daemon.json 2>/dev/null; then",
+        "  systemctl stop docker docker.socket containerd 2>/dev/null || true",
+        "  mkdir -p /etc/docker /etc/containerd /srv/ooz/docker /srv/ooz/containerd",
+        """  echo '{"data-root": "/srv/ooz/docker"}' > /etc/docker/daemon.json""",
+        """  if grep -q '^root *=' /etc/containerd/config.toml 2>/dev/null; then"""
+        """ sed -i 's#^root *=.*#root = "/srv/ooz/containerd"#' /etc/containerd/config.toml;""",
+        """  elif [ -s /etc/containerd/config.toml ]; then sed -i '1i root = "/srv/ooz/containerd"' /etc/containerd/config.toml;""",
+        """  else echo 'root = "/srv/ooz/containerd"' > /etc/containerd/config.toml; fi""",
+        "  systemctl start containerd docker",
+        "fi",
         "systemctl start docker 2>/dev/null || service docker start 2>/dev/null || true",
         "for i in $(seq 60); do docker info >/dev/null 2>&1 && break; sleep 1; done",
         f"docker rm -f {CONTAINER} >/dev/null 2>&1 || true",
@@ -314,6 +331,8 @@ def freeze(p):
     if "ram" in (p.get("holds") or ["disk"]):
         raise RpcError(UNSUPPORTED, "boat keeps only the disk")
     vm_check(p["live"])
+    # Writes in the container may still sit in the page cache; a disk snapshot must see them.
+    vm_sh(p["live"], "sync", 120)
     return {"snapshot": vm_snapshot(p["live"]), "holds": ["disk"]}
 
 

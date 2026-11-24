@@ -26,6 +26,7 @@ New project: `ooz init` writes a commented `ooz.toml`. `ooz --help` lists every 
 |---|---|
 | [docs/WALKTHROUGH.md](docs/WALKTHROUGH.md) | run milestone 1 by hand and watch where each thing happens |
 | [docs/SPECS.md](docs/SPECS.md) | every `ooz.toml` key and default, the variables in the machine, who talks to whom |
+| [docs/SUPPORT.md](docs/SUPPORT.md) | model providers and backends built in, and what passed a test on a real account |
 | [docs/DECISIONS.md](docs/DECISIONS.md) | every design decision and why |
 | [docs/MODULES.md](docs/MODULES.md) | binaries and crates: `ooz`, `ooz-bridge`, `ooz-world-*`, the daemon and proxy libraries |
 | [docs/API.md](docs/API.md) | API draft of the interfaces and the scheduler |
