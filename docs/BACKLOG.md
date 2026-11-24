@@ -31,6 +31,14 @@ conversation as the proxy recorded it, cut to a few lines.
 To decide: `cat` is cheap on Docker (read from the snapshot) but costs a machine start on E2B, unless the daemon keeps
 the files a session changed as blobs when it freezes the node; this is the same work as `ooz diff` (below).
 
+## Colors and bold in the CLI (agreed 2026-11-24, Michał, later)
+
+On by default where it is safe: `ooz diff` (red/green lines like `git diff`), status words in `ps` / `show` / `wait`
+(running, exit 0, limit, killed, error), record kinds in `log`, headings in `--help` and `ooz help <topic>`. Never
+break other terminals or pipes: color only on a TTY, off with `NO_COLOR` (no-color.org), `--color auto|always|never`
+like `git` and `cargo`, `TERM=dumb` means none, `--json` and `-q` never colored. Later, because colors are easy to
+get wrong across terminals.
+
 ## `ooz diff`: an ignore list (proposed 2026-11-24, Michał)
 
 Today `ooz diff` leaves out a fixed list (pseudo filesystems, ooz's session files, /etc/hostname, /etc/hosts,
