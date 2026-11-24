@@ -23,7 +23,7 @@ assistant messages and strict providers reject.
 | `openai` | `https://api.openai.com/v1` | `OPENAI_API_KEY` | OpenAI's models |
 | `anthropic` | `https://api.anthropic.com/v1` | `ANTHROPIC_API_KEY` | Claude, through Anthropic's OpenAI-compatible endpoint |
 | `together` | `https://api.together.xyz/v1` | `TOGETHER_API_KEY` | open-weight models |
-| `hf` | `https://router.huggingface.co/v1` | `HF_TOKEN` | Hugging Face Inference Providers: one key, many hosts, no markup; `model:cheapest`, `model:fastest` |
+| `hf` | `https://router.huggingface.co/v1` | `HF_TOKEN` | Hugging Face Inference Providers: one key, many hosts, no markup; `model:cheapest`, `model:fastest`; reports each call's cost |
 | `deepseek` | `https://api.deepseek.com` | `DEEPSEEK_API_KEY` | DeepSeek from DeepSeek; half price off-peak |
 | `deepinfra` | `https://api.deepinfra.com/v1/openai` | `DEEPINFRA_API_KEY` | low prices for DeepSeek, GLM, Kimi, Llama; reports each call's cost |
 | `fireworks` | `https://api.fireworks.ai/inference/v1` | `FIREWORKS_API_KEY` | a wide open-weight catalog |
@@ -149,8 +149,8 @@ limit (300 calls) is spent, the proxy answers 402 and the daemon stops the sessi
 
 Where the cost of a call comes from:
 
-1. The response: OpenRouter sends `usage.cost` with every call, DeepInfra `usage.estimated_cost`, xAI
-   `usage.cost_in_usd_ticks`.
+1. The response: OpenRouter and Hugging Face send `usage.cost` with every call, DeepInfra `usage.estimated_cost`,
+   xAI `usage.cost_in_usd_ticks`.
 2. Otherwise `[prices]` in `ooz.toml`: tokens × price, by `provider/model` exactly as in `--model`, in USD per 1M
    tokens. `cached_input` is the price of input tokens the provider served from its cache (default: `input`).
 3. Otherwise nothing: the call counts as $0, so only the call limit and `--timeout` stop a session. `ooz create` and

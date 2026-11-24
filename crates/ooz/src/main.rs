@@ -912,7 +912,9 @@ async fn provider_test(p: &Project, spec: &str) -> Result<Value> {
             problems.push("call 2: the answer does not mention the tool's result (5)".into());
         }
     }
-    if project::cost_source(&url) == "none" && price.is_none() {
+    // Judge by the answers: a provider not on our list may still report the cost.
+    let reported = calls.iter().any(|c| c["cost_from"] == "provider");
+    if !reported && price.is_none() && project::cost_source(&url) != "free" {
         problems.push(format!(
             "no cost in the answers and no [prices] entry for {spec}: budgets are not enforced"
         ));

@@ -349,11 +349,17 @@ pub fn builtin_provider(name: &str) -> Option<ProviderCfg> {
 }
 
 /// Whether a provider's responses carry the cost of each call (so the budget needs no prices): OpenRouter's
-/// `usage.cost`, DeepInfra's `usage.estimated_cost`, xAI's `usage.cost_in_usd_ticks`. Local servers cost nothing.
+/// `usage.cost` (also Hugging Face's router), DeepInfra's `usage.estimated_cost`, xAI's `usage.cost_in_usd_ticks`.
+/// Local servers cost nothing.
 pub fn cost_source(url: &str) -> &'static str {
-    if url.contains("openrouter.ai")
-        || url.contains("api.x.ai")
-        || url.contains("api.deepinfra.com")
+    if [
+        "openrouter.ai",
+        "api.x.ai",
+        "api.deepinfra.com",
+        "router.huggingface.co",
+    ]
+    .iter()
+    .any(|h| url.contains(h))
     {
         "reported"
     } else if url.starts_with("http://localhost") || url.starts_with("http://127.0.0.1") {
