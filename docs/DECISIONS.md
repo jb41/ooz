@@ -260,16 +260,19 @@ after cron's minute check; copies woken later, each a little before a job:
 |---|---|---|---|---|
 | c1 | 3.4 min | 30 s | ran 26 s late | all ran on waking; the every-minute job once per missed minute |
 | c2 | 22.4 min | 90 s | on time | every fixed-time job ran on waking; the every-minute job once |
-| c3 | about 4 h | 90 s | pending (12:58 UTC) | pending |
+| c3 | 4.1 h | 90 s | on time | none ran (a forward jump over 3 hours resets cron's clock); the every-minute job once |
+| c4 | overnight, about 21 h | 90 s | pending (2026-11-25 06:00 UTC) | pending |
 
 - Cron waits for the next minute on the monotonic clock, so after waking it first finishes the wait it began before
   the freeze (up to 60 s), then looks at the time. So the daemon wakes a machine at least 60 s before a job; we use
   90 s. Woken 30 s before, the job ran 26 s late.
-- Cron runs the fixed-time jobs it slept through (Debian's cron treats a forward jump under 3 hours like a
-  daylight-saving change). A machine woken by the alarm misses nothing; one woken early by a message also runs the jobs
-  it missed. Sleeps over 3 hours: c3.
-- A loopback TCP connection opened before the freeze kept working after both wakes (the same port, no error), so the
-  harness's connection to `ooz-bridge relay` over localhost survives a sleep.
+- A machine woken by the alarm misses no job. A job can only be missed when no alarm woke the machine in time (the
+  daemon was down, or it did not know the job). Then cron runs the missed fixed-time jobs on waking after a sleep under
+  3 hours (Debian's cron treats such a jump like a daylight-saving change) and skips them after a longer one (it treats
+  that as a clock reset). Hermes's own scheduler runs one catch-up per job either way (`cron.catch_up_missed`).
+- A loopback TCP connection opened before the freeze kept working after every wake, 4 hours included (the same port, no
+  error), so the harness's connection to `ooz-bridge relay` over localhost survives a sleep.
+- A memory snapshot restored after 4 hours as fast as after 3 minutes (1.1 s) with the clock right (0.02 s).
 
 **Hermes as a daemon harness** (`hermes_ram.py`): Hermes v0.23.4 from its official installer, `hermes gateway run` as
 the session command, under a copy of the ooz binary on its own ports; DeepSeek V4.1 Flash through the ooz proxy and
