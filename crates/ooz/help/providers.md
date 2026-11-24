@@ -40,7 +40,7 @@ assistant messages and strict providers reject.
 cost is known. A built-in provider needs only its key in `.env` next to `ooz.toml`:
 
 ```sh
-echo 'GROQ_API_KEY=gsk_…' >> .env      # then restart `ooz up`: the proxy reads .env at start
+echo 'GROQ_API_KEY=gsk_…' >> .env      # no restart: the proxy reads .env again when a key is missing
 ooz provider ls
 ooz create --model groq/openai/gpt-oss-120b --label fast
 ```
@@ -112,16 +112,34 @@ resolved route (provider, URL, model name, name of the key variable, params), ne
 
 ## Budget and cost
 
-`--budget` (default `limits.budget`, $0.50) caps the model spend of one session. The proxy counts the cost each
-response reports in `usage.cost`; OpenRouter reports it for every call. A provider that reports no cost counts as
-$0, so for it only the call limit (300 calls per session) and `--timeout` stop a session. When a session's budget or
-call limit is spent, the proxy answers 402 and the daemon stops the session and freezes it into a node.
+`--budget` (default `limits.budget`, $0.50) caps the model spend of one session. When a session's budget or call
+limit (300 calls) is spent, the proxy answers 402 and the daemon stops the session and freezes it into a node.
+
+Where the cost of a call comes from:
+
+1. The response: OpenRouter sends `usage.cost` with every call, xAI `usage.cost_in_usd_ticks`.
+2. Otherwise `[prices]` in `ooz.toml`: tokens × price, by `provider/model` exactly as in `--model`, in USD per 1M
+   tokens. `cached_input` is the price of input tokens the provider served from its cache (default: `input`).
+3. Otherwise nothing: the call counts as $0, so only the call limit and `--timeout` stop a session. `ooz create` and
+   `ooz fork --model` warn about such a model. Local servers (`localhost`, `127.0.0.1`) count as free.
+
+```toml
+[prices]
+"deepinfra/deepseek-ai/DeepSeek-V4-Flash" = { input = 0.09, output = 0.18 }
+"groq/openai/gpt-oss-120b" = { input = 0.15, output = 0.60 }
+"deepseek/deepseek-chat" = { input = 0.30, output = 1.20, cached_input = 0.03 }
+```
+
+Prices are not built into ooz: they change, and the provider's price page is the truth. The proxy reads `[prices]`
+again when it meets a model without a price, so a price added while `ooz up` runs counts from the next call. The
+cost and where it came from (`cost_from`: provider, prices or none) are kept on each recorded call
+(`ooz show <entry>`). `ooz provider ls` shows for each provider whether its cost is reported or priced.
 
 ## When a call fails
 
 | the harness sees | why | fix |
 |---|---|---|
-| 401 `upstream_key_missing`, "X is not set on the proxy" | the key variable is not in `.env`, or `ooz up` started before you added it | add it to `.env`, restart `ooz up` |
+| 401 `upstream_key_missing`, "X is not set on the proxy" | the key variable is not in `.env` | add it to `.env`; the proxy reads `.env` again on the next call, no restart |
 | 401 `invalid_api_key`, "unknown or expired session token" | the session ended; tokens die with their session | – |
 | 402 `budget_exceeded` | the session spent its budget or 300 calls | a larger `--budget` on the next run |
 | 502 `upstream_unreachable` | the provider's URL does not answer | check `url` |

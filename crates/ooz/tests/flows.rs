@@ -84,6 +84,7 @@ fn main() {
     stop_reasons_and_proxy(&p, &up, &n0);
     fork_judge_label(&p);
     concurrency(&p, &n0);
+    prices_and_reload(&p, &n0);
     down_and_reattach(&p, &n0);
     proxy_down(&p, &n0);
     drop(guard);
@@ -422,6 +423,85 @@ fn concurrency(p: &Project, n0: &str) {
     println!("ok   concurrency: 8 sessions × 3 calls while {polls} ps/show/log polls ran");
 }
 
+/// A provider without a cost field: [prices] fill it in and the budget holds; a model without a price gets a warning;
+/// a price added to ooz.toml and a key added to .env work without restarting `ooz up`.
+fn prices_and_reload(p: &Project, n0: &str) {
+    let fork = |model: &str, task: &str| {
+        let o = p.run(&["fork", n0, "--model", model, "--task", task, "-d", "-q"]);
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        let id = String::from_utf8_lossy(&o.stdout).trim().to_string();
+        (id, String::from_utf8_lossy(&o.stderr).into_owned())
+    };
+    // 5 tokens in at $20000/M and 2 out at $40000/M: $0.18 a call, so the $0.50 budget stops the third.
+    let (priced, warn1) = fork(
+        "up/nocost",
+        "for i in 1 2 3 4 5 6; do sh call.sh; sleep 0.2; done; sleep 30",
+    );
+    let (unpriced, warn2) = fork("far/nocost-unpriced", "sh call.sh");
+    assert!(!warn1.contains("not enforced"), "{warn1}");
+    assert!(
+        warn2.contains("budget of its sessions is not enforced")
+            && warn2.contains("→ ooz help providers"),
+        "{warn2}"
+    );
+    // Added while `ooz up` runs: a price, and the key of a provider whose first call fails.
+    let (nokey, _) = fork("late/m", "sh call.sh");
+    let res = p.json(&["wait", &nokey]);
+    assert_eq!(
+        (res[0]["reason"].as_str(), res[0]["calls"].as_u64()),
+        (Some("exit"), Some(0)),
+        "401 first: {res}"
+    );
+    let mut toml = std::fs::read_to_string(p.root.join("ooz.toml")).unwrap();
+    toml.push_str("\"far/nocost-late\" = { input = 20000, output = 40000 }\n");
+    std::fs::write(p.root.join("ooz.toml"), toml).unwrap();
+    let mut env = std::fs::read_to_string(p.root.join(".env")).unwrap();
+    env.push_str("LATE_KEY=late-123\n");
+    std::fs::write(p.root.join(".env"), env).unwrap();
+    let (late_price, warn3) = fork("far/nocost-late", "sh call.sh");
+    assert!(
+        !warn3.contains("not enforced"),
+        "the CLI reads the new price: {warn3}"
+    );
+    let (late_key, _) = fork("late/m", "sh call.sh");
+    let res = p.json(&["wait", &priced, &unpriced, &late_price, &late_key]);
+    let r = |i: usize| &res[i];
+    assert_eq!(
+        (r(0)["reason"].as_str(), r(0)["calls"].as_u64()),
+        (Some("limit"), Some(3)),
+        "{}",
+        r(0)
+    );
+    assert!(
+        (r(0)["usd"].as_f64().unwrap_or(0.0) - 0.54).abs() < 1e-6,
+        "{}",
+        r(0)
+    );
+    assert_eq!(
+        (r(1)["calls"].as_u64(), r(1)["usd"].as_f64()),
+        (Some(1), Some(0.0)),
+        "{}",
+        r(1)
+    );
+    assert!(
+        (r(2)["usd"].as_f64().unwrap_or(0.0) - 0.18).abs() < 1e-6,
+        "price added without a restart: {}",
+        r(2)
+    );
+    assert_eq!(
+        r(3)["calls"].as_u64(),
+        Some(1),
+        "key added without a restart: {}",
+        r(3)
+    );
+    let by = format!("session:{priced}");
+    let entries = p.ok(&["log", "--kind", "entry", "--by", &by, "--json"]);
+    assert!(entries.contains("\"cost_from\": \"prices\""), "{entries}");
+    println!(
+        "ok   prices: budget enforced from [prices] ($0.54 after 3 calls); unpriced model warned; a new price and a new key work without a restart"
+    );
+}
+
 /// `ooz down` with sessions running: a script gets a refusal; `--force` leaves them running and the next `ooz up`
 /// re-attaches them (a model call after the restart works) or closes the ones that ended meanwhile; `--stop` freezes
 /// them first.
@@ -682,6 +762,18 @@ command = "FAKE_SPAWN_FAILS"
 files = ["score.sh"]
 command = 'sh "$ROOT/judge/score.sh"'
 timeout = "30s"
+
+# `127.1` is 127.0.0.1 written short: ooz treats it as a remote provider (a key is needed, cost is not free).
+[providers.far]
+url = "http://127.1:{upstream}/v1"
+key_env = "FAKE_UPSTREAM_KEY"
+
+[providers.late]
+url = "http://127.1:{upstream}/v1"
+key_env = "LATE_KEY"
+
+[prices]
+"up/nocost" = {{ input = 20000, output = 40000 }}
 "#,
             exe = exe.display()
         );
@@ -838,7 +930,15 @@ fn answer(mut s: TcpStream, reqs: &Mutex<Vec<Value>>) {
     reqs.lock()
         .unwrap()
         .push(json!({"auth": auth, "body": body}));
-    let usage = json!({"prompt_tokens": 5, "completion_tokens": 2, "cost": COST});
+    // Models whose name starts with "nocost" get no cost in the answer, like most providers.
+    let usage = if body["model"]
+        .as_str()
+        .is_some_and(|m| m.starts_with("nocost"))
+    {
+        json!({"prompt_tokens": 5, "completion_tokens": 2})
+    } else {
+        json!({"prompt_tokens": 5, "completion_tokens": 2, "cost": COST})
+    };
     if body["stream"] == true {
         let mut out = String::new();
         for (i, t) in ["Hello", " there"].iter().enumerate() {

@@ -62,6 +62,9 @@ source = ""                           # informational: where it comes from
 version = ""                          # informational
 api = "openai-chat"                   # the format it speaks to the proxy
 
+[prices]                              # USD per 1M tokens by provider/model, for providers that report no cost
+"deepinfra/deepseek-ai/DeepSeek-V4-Flash" = { input = 0.09, output = 0.18, cached_input = 0.09 }
+
 [judges.hidden]                       # scores a node with a test command, no AI
 files = []                            # local files, copied to /judge/<file name>
 command = "sh /judge/score.sh"        # required; the last stdout line with a JSON object holding "score" is the verdict
@@ -98,7 +101,8 @@ node, so a node never changes when you edit a file later. To use an edited harne
 
 ## When ooz reads what
 
-- `ooz.toml` and `.env` are read by every command; `ooz up` reads them once for the daemon and the proxy. After you
-  add a `[backends.NAME]` or a key in `.env`, restart `ooz up`. A new `[providers.NAME]`, recipe, harness or judge
-  needs no restart: the CLI sends them with each command.
+- `ooz.toml` and `.env` are read by every command; `ooz up` reads them for the daemon and the proxy. The proxy reads
+  `.env` and `[prices]` again when a key or a price is missing, so both work without a restart. After you add a
+  `[backends.NAME]`, restart `ooz up`. A new `[providers.NAME]`, recipe, harness or judge needs no restart: the CLI
+  sends them with each command.
 - Two projects on one computer need different `[daemon] listen` and `[proxy] listen` ports.

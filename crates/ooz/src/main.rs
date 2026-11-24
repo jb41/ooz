@@ -699,9 +699,15 @@ async fn provider(p: &Project, out: &Out, cmd: &ProviderCmd) -> Result<()> {
                 .map(|i| {
                     let key = &i.cfg.key_env;
                     let set = !key.is_empty() && ooz_types::local::var(&p.env, key).is_some_and(|v| !v.is_empty());
+                    let priced = p
+                        .cfg
+                        .prices
+                        .keys()
+                        .filter(|k| k.strip_prefix(&i.name).is_some_and(|r| r.starts_with('/')))
+                        .count();
                     json!({
                         "name": i.name, "url": i.cfg.url, "key_env": key, "key_set": set, "source": i.source,
-                        "cost": project::cost_source(&i.cfg.url),
+                        "cost": project::cost_source(&i.cfg.url), "priced_models": priced,
                     })
                 })
                 .collect();
@@ -834,6 +840,9 @@ async fn command(p: &Project, c: &Client, out: &Out, cmd: Cmd) -> Result<()> {
                 true,
             )?;
             let model = p.model_route(a.model.as_deref())?;
+            if let Some(w) = project::unpriced_warning(p, &model) {
+                eprintln!("{w}");
+            }
             if !out.quiet && !out.json {
                 eprintln!(
                     "creating: {} machine from {} (image {}), harness {}, model {}/{} …",
@@ -900,7 +909,11 @@ async fn command(p: &Project, c: &Client, out: &Out, cmd: Cmd) -> Result<()> {
             b.insert("why".into(), json!(why));
             let mut o = Map::new();
             if let Some(m) = model {
-                o.insert("model".into(), p.model_route(Some(&m))?);
+                let route = p.model_route(Some(&m))?;
+                if let Some(w) = project::unpriced_warning(p, &route) {
+                    eprintln!("{w}");
+                }
+                o.insert("model".into(), route);
             }
             if let Some(h) = harness {
                 o.insert(

@@ -1,6 +1,6 @@
 //! `ooz up / down / logs / status`: the daemon and the proxy as services of one process, like `docker compose`.
 
-use crate::project::Project;
+use crate::project::{self, Project};
 use anyhow::{Context, Result, anyhow, bail};
 use std::collections::HashMap;
 use std::fmt;
@@ -256,7 +256,16 @@ pub async fn up(p: &Project, services: &[String], detach: bool, tunnel: bool) ->
                 .clone()
                 .unwrap_or_else(|| p.daemon_url()),
             key,
-            env: p.env.clone(),
+            runtime: project::proxy_runtime(p),
+            reload: Some({
+                let root = p.root.clone();
+                std::sync::Arc::new(move || {
+                    Project::load(&root)
+                        .map(|p| project::proxy_runtime(&p))
+                        .map_err(|e| tracing::warn!("cannot read the project again: {e:#}"))
+                        .ok()
+                })
+            }),
         };
         let rx = rx.clone();
         tasks.push(tokio::spawn(async move {

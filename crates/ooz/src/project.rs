@@ -55,6 +55,9 @@ pub struct Config {
     pub harnesses: BTreeMap<String, HarnessCfg>,
     #[serde(default)]
     pub judges: BTreeMap<String, JudgeCfg>,
+    /// USD per 1M tokens by `provider/model` (as in `--model`), for providers whose responses carry no cost.
+    #[serde(default)]
+    pub prices: BTreeMap<String, ooz_proxy::Price>,
 }
 
 #[derive(Deserialize, Default)]
@@ -354,6 +357,32 @@ pub fn cost_source(url: &str) -> &'static str {
         "free"
     } else {
         "none"
+    }
+}
+
+/// The warning `create` and `fork --model` print when nothing tells the proxy what a model's calls cost.
+pub fn unpriced_warning(p: &Project, route: &serde_json::Value) -> Option<String> {
+    let (provider, name, url) = (
+        route["provider"].as_str().unwrap_or(""),
+        route["name"].as_str().unwrap_or(""),
+        route["url"].as_str().unwrap_or(""),
+    );
+    let spec = format!("{provider}/{name}");
+    if cost_source(url) != "none" || p.cfg.prices.contains_key(&spec) {
+        return None;
+    }
+    Some(format!(
+        "warning: {provider} does not report what a call costs and {FILE} has no price for {spec}, so the budget \
+         of its sessions is not enforced (only the 300-call limit and the timeout stop them); add \
+         [prices] \"{spec}\" = {{ input = …, output = … }} (USD per 1M tokens)\n→ ooz help providers"
+    ))
+}
+
+/// The proxy's runtime values from the project: keys from the env file, prices.
+pub fn proxy_runtime(p: &Project) -> ooz_proxy::Runtime {
+    ooz_proxy::Runtime {
+        env: p.env.clone(),
+        prices: p.cfg.prices.iter().map(|(k, v)| (k.clone(), *v)).collect(),
     }
 }
 
@@ -769,6 +798,9 @@ listen = "127.0.0.1:7778"
 # command = "my-agent --task \"$OOZ_TASK\""             # every session
 # env = { MY_SETTING = "1" }
 # files = { "/opt/ooz/config.yaml" = "config.yaml" }  # ${OOZ_…} inside is filled per session
+
+# [prices]                                            # USD per 1M tokens, for providers that do not report cost
+# "deepinfra/deepseek-ai/DeepSeek-V4-Flash" = { input = 0.09, output = 0.18 }
 
 # [judges.NAME]                                       # scores a node, no AI
 # files = ["judge/tests.sh"]                          # copied to /judge/ in a fresh copy of the machine

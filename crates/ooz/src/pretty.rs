@@ -480,16 +480,18 @@ pub fn providers(v: &Value) {
                 (k, true) => format!("{k} (set)"),
                 (k, false) => format!("{k} (missing)"),
             };
-            let cost = match s(x, "/cost") {
-                "reported" => "reported by the provider",
-                "free" => "free (local)",
-                _ => "none: set [prices]",
+            let priced = x["priced_models"].as_u64().unwrap_or(0);
+            let cost = match (s(x, "/cost"), priced) {
+                ("reported", _) => "reported by the provider".to_string(),
+                ("free", _) => "free (local)".to_string(),
+                (_, 0) => "none: add [prices]".to_string(),
+                (_, n) => format!("[prices] for {n} model{}", if n == 1 { "" } else { "s" }),
             };
             [
                 s(x, "/name").to_string(),
                 s(x, "/url").to_string(),
                 key,
-                cost.to_string(),
+                cost,
                 s(x, "/source").to_string(),
             ]
         })

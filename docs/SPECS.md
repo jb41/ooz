@@ -81,6 +81,9 @@ source = ""                           # informational: where it comes from
 version = ""                          # informational
 api = "openai-chat"                   # the format it speaks to the proxy
 
+[prices]                              # USD per 1M tokens, by provider/model as in --model (ooz help providers)
+"deepinfra/deepseek-ai/DeepSeek-V4-Flash" = { input = 0.09, output = 0.18, cached_input = 0.09 }   # cached_input: default input
+
 [judges.NAME]                         # scores a node, no AI
 files = []                            # local files, copied to /judge/<file name>
 command = "…"                         # required; the last stdout line with a JSON object holding "score" is the verdict

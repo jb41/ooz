@@ -80,11 +80,6 @@ each with `ooz provider test` once Michał has its key (Chutes' and Z.ai's key v
 docs); left as recipes in `ooz help providers`, not built in: Parasail, Novita, Baseten, Mistral, DigitalOcean, Vercel
 AI Gateway, Cloudflare, Alibaba, SambaNova, Nebius.
 
-Budget without a cost field (agreed 2026-11-24): only OpenRouter (`usage.cost`) and xAI (`usage.cost_in_usd_ticks`)
-report a call's cost. When a response has none, the proxy computes it from the tokens and `prices` on the provider
-in `ooz.toml` (e.g. `prices = { input = 0.30, output = 1.20 }`, USD per 1M tokens). No prices in the binary (they go
-stale). `ooz create` warns when a route has neither a cost field nor prices: its budget is not enforced.
-
 Then one GitHub issue per provider in jb41/ooz (needs Michał's OK), with the check list: URL, key variable, a model
 name, ping result, quirks.
 

@@ -17,6 +17,28 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+/// USD per 1M tokens for one model (`[prices]` in ooz.toml), used when a response does not report its cost.
+#[derive(serde::Deserialize, serde::Serialize, Clone, Copy, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Price {
+    pub input: f64,
+    pub output: f64,
+    /// Input tokens the provider served from its cache [default: input].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cached_input: Option<f64>,
+}
+
+/// What the proxy reads from the project at start and again when something is missing: upstream keys (the env file;
+/// the process environment wins) and prices by `provider/model`.
+#[derive(Default, Clone)]
+pub struct Runtime {
+    pub env: HashMap<String, String>,
+    pub prices: HashMap<String, Price>,
+}
+
+/// Re-reads the project's runtime values (None when the files cannot be read; the old values stay).
+pub type Reload = Arc<dyn Fn() -> Option<Runtime> + Send + Sync>;
+
 /// Everything the proxy needs, resolved by `ooz up`.
 pub struct ProxyConfig {
     /// Where the proxy listens, e.g. `127.0.0.1:7778`.
@@ -25,16 +47,45 @@ pub struct ProxyConfig {
     pub daemon_url: String,
     /// The proxy key (`.ooz/keys/proxy.key`).
     pub key: String,
-    /// Upstream keys (the project's .env plus the process environment).
-    pub env: HashMap<String, String>,
+    /// Upstream keys and prices.
+    pub runtime: Runtime,
+    /// Called when a key or a price is missing, so a key added to .env or a price added to ooz.toml works without a
+    /// restart.
+    pub reload: Option<Reload>,
 }
 
 struct Proxy {
     http: reqwest::Client,
     oozd: String,
     key: String,
-    dotenv: HashMap<String, String>,
+    rt: Mutex<Runtime>,
+    reload: Option<Reload>,
     cache: Mutex<HashMap<String, (Instant, Value)>>,
+}
+
+/// The cost of one call: what the response reports (OpenRouter's `usage.cost`, xAI's `usage.cost_in_usd_ticks`,
+/// 10^10 ticks = $1), else tokens × price. Returns the cost and where it came from.
+pub fn call_cost(usage: &Value, price: Option<&Price>) -> Option<(f64, &'static str)> {
+    if let Some(c) = usage.get("cost").and_then(Value::as_f64) {
+        return Some((c, "provider"));
+    }
+    if let Some(t) = usage.get("cost_in_usd_ticks").and_then(Value::as_f64) {
+        return Some((t / 1e10, "provider"));
+    }
+    let p = price?;
+    let n = |k: &str| usage.get(k).and_then(Value::as_f64).unwrap_or(0.0);
+    let prompt = n("prompt_tokens");
+    let cached = usage
+        .pointer("/prompt_tokens_details/cached_tokens")
+        .and_then(Value::as_f64)
+        .or_else(|| usage.get("prompt_cache_hit_tokens").and_then(Value::as_f64))
+        .unwrap_or(0.0)
+        .min(prompt);
+    let cost = ((prompt - cached) * p.input
+        + cached * p.cached_input.unwrap_or(p.input)
+        + n("completion_tokens") * p.output)
+        / 1e6;
+    Some((cost, "prices"))
 }
 
 /// Message fields one client library adds that strict providers reject (HTTP 400/422). Dropped for every route: one
@@ -95,6 +146,47 @@ fn token_of(h: &HeaderMap) -> Option<String> {
 }
 
 impl Proxy {
+    fn refresh(&self) {
+        if let Some(rt) = self.reload.as_ref().and_then(|r| r()) {
+            *self.rt.lock().unwrap_or_else(|e| e.into_inner()) = rt;
+        }
+    }
+
+    /// The upstream key in `key_env`; on a miss the env file is read again (a key added without a restart).
+    fn upstream_key(&self, key_env: &str) -> String {
+        if key_env.is_empty() {
+            return String::new();
+        }
+        let get = || {
+            ooz_types::local::var(
+                &self.rt.lock().unwrap_or_else(|e| e.into_inner()).env,
+                key_env,
+            )
+        };
+        get()
+            .or_else(|| {
+                self.refresh();
+                get()
+            })
+            .unwrap_or_default()
+    }
+
+    /// The price of `provider/model`; on a miss ooz.toml is read again.
+    fn price(&self, spec: &str) -> Option<Price> {
+        let get = || {
+            self.rt
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .prices
+                .get(spec)
+                .copied()
+        };
+        get().or_else(|| {
+            self.refresh();
+            get()
+        })
+    }
+
     /// What a token may do, cached for 2 s (budget checks are allowed to be slightly stale).
     async fn info(&self, token: &str) -> Result<Value, Response> {
         if let Some((t, v)) = self
@@ -142,10 +234,25 @@ impl Proxy {
         &self,
         session: String,
         token: String,
+        spec: String,
         request: Value,
-        response: Value,
-        meta: Value,
+        mut response: Value,
+        mut meta: Value,
     ) {
+        // The daemon counts `usage.cost` against the budget: fill it in when the provider did not.
+        let has_cost = response["usage"].get("cost").is_some_and(Value::is_number);
+        let price = if has_cost { None } else { self.price(&spec) };
+        match call_cost(&response["usage"], price.as_ref()) {
+            Some((cost, from)) => {
+                if response["usage"].is_object() {
+                    response["usage"]["cost"] = json!(cost);
+                } else {
+                    response["usage"] = json!({"cost": cost});
+                }
+                meta["cost_from"] = json!(from);
+            }
+            None => meta["cost_from"] = json!("none"),
+        }
         let u = &response["usage"];
         let tools = response
             .pointer("/message/tool_calls")
@@ -242,7 +349,12 @@ async fn chat(State(p): S, h: HeaderMap, body: Bytes) -> Response {
     let req = upstream_request(route, req);
     let stream = req.get("stream").and_then(Value::as_bool).unwrap_or(false);
     let key_env = route["key_env"].as_str().unwrap_or("");
-    let key = ooz_types::local::var(&p.dotenv, key_env).unwrap_or_default();
+    let key = p.upstream_key(key_env);
+    let spec = format!(
+        "{}/{}",
+        route["provider"].as_str().unwrap_or(""),
+        route["name"].as_str().unwrap_or("")
+    );
     if key.is_empty()
         && !upstream.starts_with("http://127.0.0.1")
         && !upstream.starts_with("http://localhost")
@@ -251,9 +363,7 @@ async fn chat(State(p): S, h: HeaderMap, body: Bytes) -> Response {
         return err(
             StatusCode::UNAUTHORIZED,
             "upstream_key_missing",
-            &format!(
-                "{key_env} is not set on the proxy (add it to .env and restart `ooz up`; → ooz help providers)"
-            ),
+            &format!("{key_env} is not set on the proxy (add it to .env; → ooz help providers)"),
         );
     }
     let t0 = Instant::now();
@@ -294,7 +404,7 @@ async fn chat(State(p): S, h: HeaderMap, body: Bytes) -> Response {
             });
             let meta = json!({"latency_ms": t0.elapsed().as_millis() as u64, "stream": false});
             let p2 = p.clone();
-            tokio::spawn(async move { p2.report(session, tok, req, response, meta).await });
+            tokio::spawn(async move { p2.report(session, tok, spec, req, response, meta).await });
         }
         return (status, [(header::CONTENT_TYPE, "application/json")], bytes).into_response();
     }
@@ -304,7 +414,7 @@ async fn chat(State(p): S, h: HeaderMap, body: Bytes) -> Response {
         acc: Acc::default(),
         t0,
         ttft: None,
-        fin: Some((p.clone(), session, tok, req)),
+        fin: Some((p.clone(), session, tok, spec, req)),
     };
     let out = futures_util::stream::unfold(state, |mut st| async move {
         match st.up.next().await {
@@ -348,15 +458,15 @@ struct StreamState {
     acc: Acc,
     t0: Instant,
     ttft: Option<u64>,
-    fin: Option<(Arc<Proxy>, String, String, Value)>,
+    fin: Option<(Arc<Proxy>, String, String, String, Value)>,
 }
 
 impl StreamState {
     fn finish(&mut self, broken: Option<String>) {
-        if let Some((p, session, tok, req)) = self.fin.take() {
+        if let Some((p, session, tok, spec, req)) = self.fin.take() {
             let response = self.acc.response();
             let meta = json!({"latency_ms": self.t0.elapsed().as_millis() as u64, "ttft_ms": self.ttft, "stream": true, "broken": broken});
-            tokio::spawn(async move { p.report(session, tok, req, response, meta).await });
+            tokio::spawn(async move { p.report(session, tok, spec, req, response, meta).await });
         }
     }
 }
@@ -476,7 +586,8 @@ pub async fn serve(
         http,
         oozd: daemon.clone(),
         key: cfg.key,
-        dotenv: cfg.env,
+        rt: Mutex::new(cfg.runtime),
+        reload: cfg.reload,
         cache: Mutex::new(HashMap::new()),
     });
     let app = Router::new()
@@ -502,6 +613,24 @@ pub async fn serve(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cost_from_the_response_or_from_prices() {
+        let price = Price {
+            input: 0.30,
+            output: 1.20,
+            cached_input: Some(0.03),
+        };
+        let u = json!({"prompt_tokens": 1000, "completion_tokens": 500, "cost": 0.5});
+        assert_eq!(call_cost(&u, Some(&price)), Some((0.5, "provider")));
+        let u = json!({"prompt_tokens": 1, "cost_in_usd_ticks": 25_000_000.0});
+        assert_eq!(call_cost(&u, None), Some((0.0025, "provider")), "xAI ticks");
+        let u = json!({"prompt_tokens": 1_000_000, "completion_tokens": 100_000,
+                       "prompt_tokens_details": {"cached_tokens": 400_000}});
+        let (c, from) = call_cost(&u, Some(&price)).unwrap();
+        assert!((c - (0.6 * 0.30 + 0.4 * 0.03 + 0.1 * 1.20)).abs() < 1e-9 && from == "prices");
+        assert_eq!(call_cost(&json!({"prompt_tokens": 5}), None), None);
+    }
 
     #[test]
     fn upstream_request_shapes_every_route_the_same_way() {
