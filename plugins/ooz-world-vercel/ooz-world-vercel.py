@@ -5,7 +5,7 @@
 """ooz-world-vercel: world plugin for Vercel Sandbox (Firecracker microVMs), on the official vercel-sandbox SDK.
 
 Speaks JSON-RPC 2.0 over stdin/stdout (`ooz help backends`). A machine is a persistent Vercel sandbox; `live` is its
-name. Commands run with sudo, so everything runs as root. Credentials come from VERCEL_TOKEN, VERCEL_TEAM_ID and
+name. Everything runs as root (with sudo when the image logs in as another user). Credentials come from VERCEL_TOKEN, VERCEL_TEAM_ID and
 VERCEL_PROJECT_ID in the environment (or VERCEL_OIDC_TOKEN), as the SDK resolves them.
 
 Images: Vercel Sandbox boots only images from Vercel Container Registry (linux/amd64; ENTRYPOINT and CMD are not
@@ -90,9 +90,22 @@ def script(cmd, env=None, workdir=None, timeout=None):
     return f"{exports}{cd}{cmd}"
 
 
+_sudo = {}
+
+
+def sudo(box):
+    """Whether commands need sudo to run as root: Vercel's own images log in as a user with sudo; an image like
+    debian:bookworm-slim runs as root and has no sudo (2026-11-24)."""
+    key = getattr(box, "name", None) or id(box)
+    if key not in _sudo:
+        r = box.run_command("id", ["-u"], capture_output=True)
+        _sudo[key] = (r.stdout or b"").strip() != b"0"
+    return _sudo[key]
+
+
 def run(box, cmd, env=None, workdir=None, timeout=None, data=None):
     """sh -c CMD as root: (exit, stdout bytes, stderr bytes); a non-zero exit is a result, not an error."""
-    r = box.run_command("sh", ["-c", script(cmd, env, workdir, timeout)], sudo=True, capture_output=True,
+    r = box.run_command("sh", ["-c", script(cmd, env, workdir, timeout)], sudo=sudo(box), capture_output=True,
                         input=data, kill_after=(timeout + 30) if timeout else None)
     code = r.returncode if r.returncode is not None else 137
     return code, r.stdout or b"", r.stderr or b""
@@ -162,7 +175,7 @@ def spawn(p):
     stdin = f" < {base}.in" if p.get("stdin") is not None else " < /dev/null"
     # The wrapper records its pid: a sandbox resumed after a stop has lost the process, and proc_status can tell.
     wrapper = f"echo $$ > {base}.pid; sh -c {shlex.quote(p['cmd'])}{stdin} > {base}.out 2> {base}.err; echo $? > {base}.exit"
-    box.create_command("sh", ["-c", script(wrapper, p.get("env"), workdir)], sudo=True,
+    box.create_command("sh", ["-c", script(wrapper, p.get("env"), workdir)], sudo=sudo(box),
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     return {"proc": proc}
 
