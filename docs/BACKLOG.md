@@ -7,6 +7,37 @@ ideas that are not agreed work, kept so they are not lost.
 The sections marked "c4 races" come from the Connect Four races of 2026-11-19..23; the numbers behind them are in
 examples/c4/README.md ("Results so far").
 
+## `--timeout` and `--any` on `ooz wait`, `ooz run` and `ooz fork` (agreed 2026-11-24, Michał)
+
+Copied from herdr-core: `hc wait` and `hc run` check in when their time limit runs out (180 s by default): they
+print what is still running and its address, exit with 124, and the program keeps running. The flag's name as in
+`kubectl wait --timeout`; 124 is what GNU `timeout` exits with when the time runs out.
+
+Today `ooz wait`, and `ooz run` / `ooz fork` without `-d`, ask the daemon every 2 s, print progress on stderr and
+print the results only when every session has ended, with no time limit. An agent's shell tool cuts a command after a
+few minutes (Claude Code: 2 by default, 10 at most), while a session takes minutes and a race fork tens of minutes.
+The agent then gets nothing on stdout, even for sessions that already ended, cannot tell a cut from a failure, polls
+with `sleep` (a model turn each time), or forks again and pays twice.
+
+The change:
+- `--timeout S` on `wait`, `run` and `fork`. When S runs out: the results of the sessions that ended (as today), the
+  sessions still running with calls and cost so far, and the command that continues, `ooz wait <ids> --timeout S`;
+  exit code 124. The sessions keep running (the daemon runs them; `run` and `fork` only watch, like `wait`), and
+  labels still move when a session ends (the daemon moves them). Calling the same `wait` again is safe: sessions that
+  ended return at once.
+- `run` / `fork` with `--timeout` are `-d` plus `wait --timeout` in one command: short work needs no second step.
+  So the session IDs (and the fork node) must be in the output in every mode; today the text mode prints them on
+  stderr, and `--json` / `-q` print nothing until the end.
+- `--json`: `{"ended": [...], "running": [{"session", "status", "calls", "usd"}], "next": "ooz wait … --timeout S"}`.
+  `-q`: to decide (the ended nodes on stdout, the running session IDs on stderr?).
+- `--any`: return as soon as one session ends, the others listed as running (like `hc wait --children any`), so an
+  agent can judge each node while the rest still work. Works together with `--timeout`.
+- Without `--timeout` nothing changes, for a person at a terminal. `ooz --skill` tells agents to always pass
+  `--timeout` below their shell tool's limit.
+- Exit codes: 0 every session ended (whatever each one's own result), 124 the time ran out, others are errors (see
+  "Errors as JSON" below). Error kinds stay off 124 and off 126 and above (126/127: the shell could not run or find
+  the command, 128+N: killed by signal N).
+
 ## `ooz --skill` and `ooz-bridge --skill`: manuals for agents, printed by the binaries (agreed 2026-11-24, Michał)
 
 Copied from herdr-core: `hc --skill` and `herdr-app --skill` print, in one read, what an agent needs to use the tool,
@@ -166,6 +197,11 @@ is an orchestrator's job: `ooz` with a budget-limited key inside the machine, no
 
 `https://<daemon>/mcp` with the session token in the header: the same tools as `ooz-bridge mcp`, served by the
 daemon process, nothing of ours running in the machine. For harnesses that speak MCP over HTTP.
+
+When building it (noted 2026-11-24, Michał): describe the daemon's API once in a form programs read, like
+herdr-core's `hc schema` (OpenRPC with JSON Schema: every request, its parameters, what it returns, its errors), and
+generate from it both the MCP tools' input schemas and `docs/API.md`, instead of two descriptions kept by hand. It
+also lets others write their own clients (e.g. a race script talking to the daemon instead of parsing CLI output).
 
 ## More built-in harnesses: Claude Code, then Codex CLI (agreed 2026-11-18, Codex added 2026-11-23)
 
