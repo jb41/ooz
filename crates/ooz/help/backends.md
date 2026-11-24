@@ -9,14 +9,15 @@ calls into the provider's API. Adding a provider means writing one plugin; nothi
 
 ## Built in
 
-| backend | needs | settings in `[backends.NAME]` |
-|---|---|---|
-| `docker` | Docker running on this computer | – |
-| `e2b` | `E2B_API_KEY` in `.env` | `template` (a ready E2B template instead of building one from the image), `cpu`, `memory_mb`, `timeout_s` (sandbox lifetime, default 3600) |
+| backend | needs | settings in `[backends.NAME]` | freeze keeps | checked |
+|---|---|---|---|---|
+| `docker` | Docker running on this computer | – | disk | conformance passes |
+| `e2b` | `E2B_API_KEY` in `.env` | `template` (a ready E2B template instead of building one from the image), `cpu`, `memory_mb`, `timeout_s` (sandbox lifetime, default 3600) | disk, or disk and memory | conformance passed 2026-11-23 |
+| `daytona` | `DAYTONA_API_KEY` (a project key) in `.env` | `image` (a Daytona image instead of pulling the recipe's), `cpu` (cores), `memory_mb`, `disk_gb`, `region`, `timeout_s` (default 3600) | disk; or disk and memory, except on a copy made from a disk-only freeze | untested |
 
-Both are Python scripts embedded in `ooz`; `ooz up` writes them to `.ooz/plugins/` and runs them with
+All are Python scripts embedded in `ooz`; `ooz up` writes them to `.ooz/plugins/` and runs them with
 `uv run --script`. `.ooz/plugins/ooz-world-docker.py` (about 200 lines, Docker SDK) is a complete working plugin to
-read.
+read. Each one's first lines say what it maps to at its provider.
 
 ```toml
 [defaults]
@@ -45,8 +46,9 @@ opens (needs `cloudflared`). `ooz up --tunnel` opens them for a docker default t
 
 3. Check it with `ooz backend test`. It runs the conformance check built into ooz (needs `python3`): it creates a
    machine, writes and reads files, runs a background process, freezes the disk, restores two copies and checks they
-   diverge, then destroys everything. About 7 s on Docker, a minute on E2B. The plugin gets the `[backends.NAME]`
-   settings and the project's `.env`, as under the daemon:
+   diverge (and takes a memory snapshot when `caps` claims `ram_snapshot`), then destroys everything. About 7 s on
+   Docker, a minute on E2B. The plugin gets the `[backends.NAME]` settings and the project's `.env`, as under the
+   daemon:
 
    ```sh
    ooz backend ls

@@ -17,8 +17,21 @@ use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::registry::LookupSpan;
 use tracing_subscriber::util::SubscriberInitExt;
 
-const PLUGIN_DOCKER: &str = include_str!("../../../plugins/ooz-world-docker/ooz-world-docker.py");
-const PLUGIN_E2B: &str = include_str!("../../../plugins/ooz-world-e2b/ooz-world-e2b.py");
+/// The world plugins built into `ooz` (`ooz help backends`): backend name and source.
+const PLUGINS: &[(&str, &str)] = &[
+    (
+        "docker",
+        include_str!("../../../plugins/ooz-world-docker/ooz-world-docker.py"),
+    ),
+    (
+        "e2b",
+        include_str!("../../../plugins/ooz-world-e2b/ooz-world-e2b.py"),
+    ),
+    (
+        "daytona",
+        include_str!("../../../plugins/ooz-world-daytona/ooz-world-daytona.py"),
+    ),
+];
 /// Written next to the plugins so a new plugin can be checked without the repository (`ooz help backends`).
 const CONFORMANCE: &str = include_str!("../../../plugins/conformance.py");
 pub const SERVICES: [&str; 2] = ["daemon", "proxy"];
@@ -108,7 +121,7 @@ pub fn plugins(p: &Project) -> Result<HashMap<String, Vec<String>>> {
     std::fs::create_dir_all(&dir)?;
     std::fs::write(dir.join("conformance.py"), CONFORMANCE)?;
     let mut out = HashMap::new();
-    for (name, src) in [("docker", PLUGIN_DOCKER), ("e2b", PLUGIN_E2B)] {
+    for (name, src) in PLUGINS {
         let path = dir.join(format!("ooz-world-{name}.py"));
         std::fs::write(&path, src)?;
         out.insert(

@@ -96,16 +96,16 @@ name, ping result, quirks.
 E2B passes milestone 1 (Michał, 23.11). Next world plugins, each checked with the conformance script against the real
 service once Michał has a key (provider research of 2026-11-23; speeds are the vendors' claims):
 
-| backend | what to know |
-|---|---|
-| Daytona | same price as E2B, any OCI image, open source; disk snapshot needs a stopped sandbox; memory fork in the VM class (`_experimental_fork`) |
-| Modal | any image, Python SDK; disk snapshots; memory snapshot is alpha and stops the source |
-| Vercel Sandbox | Firecracker; images only through Vercel's registry, amd64; a snapshot stops the sandbox, so freeze = snapshot + resume |
-| Freestyle | live fork of a running VM (<50 ms claimed); only its own base images, so the recipe image runs in Docker inside the VM |
-| Blaxel | registry image with its `sandbox-api` binary; standby keeps RAM at $0 compute; fork is a private preview |
-| Morph | branches a running instance with its processes; no OCI images (its base images plus build steps) |
-| Podman + CRIU | local live fork on Linux (`podman container checkpoint/restore`, one checkpoint restored many times); not on macOS |
-| instabox.sh, boat.dev | named by Michał; to check what they offer |
+| backend | what to know | status |
+|---|---|---|
+| Daytona | same price as E2B, any OCI image, open source; disk snapshot needs a stopped sandbox; memory fork in the VM class (`_experimental_fork`) | written on SDK 2.1 (API v2, released 2026-11-13, changes the above: a running sandbox's disk is captured as an image and keeps running; a snapshot holds memory and disk); untested, no key |
+| Modal | any image, Python SDK; disk snapshots; memory snapshot is alpha and stops the source | |
+| Vercel Sandbox | Firecracker; images only through Vercel's registry, amd64; a snapshot stops the sandbox, so freeze = snapshot + resume | |
+| Freestyle | live fork of a running VM (<50 ms claimed); only its own base images, so the recipe image runs in Docker inside the VM | |
+| Blaxel | registry image with its `sandbox-api` binary; standby keeps RAM at $0 compute; fork is a private preview | |
+| Morph | branches a running instance with its processes; no OCI images (its base images plus build steps) | |
+| Podman + CRIU | local live fork on Linux (`podman container checkpoint/restore`, one checkpoint restored many times); not on macOS | |
+| instabox.sh, boat.dev | named by Michał; to check what they offer | |
 
 
 ## Fork self (agreed possible 2026-11-19)
