@@ -284,12 +284,61 @@ impl Record {
 }
 
 /// `blob:sha256:<hex>` reference used inside records.
+/// The hosts a route pins with OpenRouter-style routing in its `params`: `provider.only` and `provider.order`
+/// (`["deepinfra/fp8", "relace/fp4"]`). Empty when the route pins nothing.
+pub fn pinned_hosts(params: &serde_json::Value) -> Vec<String> {
+    ["only", "order"]
+        .iter()
+        .filter_map(|k| {
+            params
+                .pointer(&format!("/provider/{k}"))
+                .and_then(|v| v.as_array())
+        })
+        .flatten()
+        .filter_map(|v| v.as_str().map(String::from))
+        .collect()
+}
+
+/// Whether the host that served a call (`DeepInfra`, `Google Vertex`) is outside the pin (`deepinfra/fp8`,
+/// `google-vertex`): names are compared lowercased, letters and digits only, without the endpoint tag after `/`.
+pub fn outside_pin(served: &str, pin: &[String]) -> bool {
+    let norm = |s: &str| -> String {
+        s.split('/')
+            .next()
+            .unwrap_or("")
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric())
+            .collect::<String>()
+            .to_ascii_lowercase()
+    };
+    let served = norm(served);
+    !pin.is_empty() && !served.is_empty() && !pin.iter().any(|p| norm(p) == served)
+}
+
 pub fn blob_ref(sha256: &str) -> String {
     format!("blob:sha256:{sha256}")
 }
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn pins_and_served_hosts() {
+        let params = serde_json::json!({"provider": {"order": ["deepinfra/fp8", "relace/fp4"], "allow_fallbacks": true}});
+        let pin = super::pinned_hosts(&params);
+        assert_eq!(pin, ["deepinfra/fp8", "relace/fp4"]);
+        assert!(!super::outside_pin("DeepInfra", &pin));
+        assert!(super::outside_pin("Wafer", &pin));
+        assert!(!super::outside_pin(
+            "Google Vertex",
+            &["google-vertex".into()]
+        ));
+        assert!(
+            !super::outside_pin("Wafer", &[]),
+            "no pin, nothing is outside it"
+        );
+        assert!(super::pinned_hosts(&serde_json::json!({"temperature": 0.2})).is_empty());
+    }
+
     use super::*;
     use serde_json::json;
 

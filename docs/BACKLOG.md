@@ -45,19 +45,6 @@ Today `ooz diff` leaves out a fixed list (pseudo filesystems, ooz's session file
 /etc/resolv.conf, `__pycache__`). Patterns of our own, like `.gitignore` (`*.log`, `node_modules/`, caches), either in
 a file or as a key in `ooz.toml` (e.g. `[diff] ignore = [...]`). Not now; a candidate GitHub issue.
 
-## Proxy: drop message fields upstreams reject; warn when a call leaves its pin (agreed 2026-11-23, c4 races)
-
-- The call record already has `served.provider`. When a route pins providers (`provider.order` / `provider.only` in
-  `params`) and a call is served by another one, show it in three places (agreed 2026-11-24): one proxy log line at
-  the first such call of a session (`session 3f1a9c: served by Wafer, outside the pin [deepinfra/fp8, relace/fp4]`), a
-  `served by: Wafer 28 calls (outside the pin)` line in `ooz show <session>`, and a short `outside pin` note in the
-  result line of `ooz run` / `ooz wait`. Case: DeepSeek pinned with `allow_fallbacks = true` ran 100% on Wafer, because the
-  OpenRouter account's "paid model training" guardrail removed DeepSeek from routing; nobody saw it until the entries
-  were read.
-- `ooz help providers`: for experiments use `only` with `allow_fallbacks = false` (OpenRouter then answers 404
-  naming the filter that removed an endpoint); endpoint tags (`deepinfra/fp8`, `relace/fp4`) work in `order` and
-  `only`. Known bad endpoint: AkashML broke gpt-oss-120b tool-call JSON in 82 of 710 calls (12%), 0 of 94 elsewhere.
-
 ## c4 kit for the next race (agreed 2026-11-23, c4 races)
 
 - **Judge:** 6 openings, one of them twice (`[4,4]`): one game is 0.04 per opponent, and the openings decide more than

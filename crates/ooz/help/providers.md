@@ -119,8 +119,28 @@ params = { provider = { order = ["deepinfra", "groq"], allow_fallbacks = false }
 ooz create --model or-pinned/openai/gpt-oss-120b --label pinned
 ```
 
-Each call record keeps the provider that served it (`ooz show <entry>`, `served.provider`). The node stores the
+Each call record keeps the host that served it (`ooz show <entry>`, `served.provider`). The node stores the
 resolved route (provider, URL, model name, name of the key variable, params), never the key.
+
+When a route pins hosts (`provider.only` or `provider.order`) and a call is served by another one, ooz says so in
+three places: one line in the proxy log at the first such call of a session
+(`session 3f1a9c: served by Wafer, outside the pin [deepinfra/fp8, relace/fp4]`), `outside pin` in the result line
+of `ooz run` / `ooz wait`, and `served by Wafer 28 calls (outside the pin deepinfra/fp8, relace/fp4)` in
+`ooz show <session>`. A call cannot be stopped after the fact (it is answered and paid), so for experiments where the
+host matters:
+
+- use `only` with `allow_fallbacks = false`; OpenRouter then answers 404 naming the setting that removed an endpoint
+  instead of routing elsewhere (an account's data policy setting can exclude a model's own host);
+- endpoint tags such as `deepinfra/fp8` or `relace/fp4` work in `order` and `only`, to pin the quantization too;
+- `ooz provider test` shows which host served each call before you start a swarm. In our November 2026 races one host
+  broke gpt-oss-120b tool-call JSON in 82 of 710 calls (12%) and no other host did.
+
+```toml
+[providers.ds-pinned]
+url = "https://openrouter.ai/api/v1"
+key_env = "OPENROUTER_API_KEY"
+params = { provider = { only = ["deepinfra/fp8", "relace/fp4"], allow_fallbacks = false } }
+```
 
 ## Budget and cost
 

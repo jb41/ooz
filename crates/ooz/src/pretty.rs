@@ -217,11 +217,14 @@ pub fn history(v: &Value) {
 /// Session results from `run`, `fork`, `wait`.
 pub fn results(v: &Value) {
     for r in v.as_array().into_iter().flatten() {
-        let err = r
+        let mut err = r
             .get("error")
             .and_then(Value::as_str)
             .map(|e| format!("  error: {}", trunc(e, 120)))
             .unwrap_or_default();
+        if r["outside_pin"] == true {
+            err.push_str("  outside pin (ooz show <session>)");
+        }
         println!(
             "node {}  (session {}: {}, exit {}, {} calls, ${}, {}s, {} entries){err}",
             if s(r, "/node").is_empty() {
@@ -428,6 +431,29 @@ fn show_session(v: &Value) {
         "  spent {spent}   calls {calls}   time {time}   entries {}",
         v["entries"]
     );
+    if let Some(served) = v["served_by"].as_object().filter(|m| !m.is_empty()) {
+        let hosts: Vec<String> = served.iter().map(|(h, n)| format!("{h} {n}")).collect();
+        let pin: Vec<&str> = v["pin"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .collect();
+        let note = if v["outside_pin"] == true {
+            format!(" (outside the pin {})", pin.join(", "))
+        } else {
+            String::new()
+        };
+        println!(
+            "  served by {} call{}{note}",
+            hosts.join(", "),
+            if served.len() == 1 && served.values().next().and_then(Value::as_u64) == Some(1) {
+                ""
+            } else {
+                "s"
+            }
+        );
+    }
     if let Some(e) = v.pointer("/stop/data/error").and_then(Value::as_str) {
         println!("  error: {}", trunc(e, 200));
     }

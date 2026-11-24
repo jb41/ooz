@@ -427,6 +427,27 @@ fn session_view(
         ),
         _ => ("stopped".to_string(), Value::Null, Value::Null, Value::Null),
     };
+    // Which hosts served the session's calls, and whether any was outside the pin of the route it ran with.
+    let entries = st.entries_by(&format!("session:{id}"));
+    let mut served: BTreeMap<String, u64> = BTreeMap::new();
+    for e in &entries {
+        if let Some(p) = e
+            .data
+            .get("served")
+            .and_then(|s| s.get("provider"))
+            .and_then(Value::as_str)
+        {
+            *served.entry(p.to_string()).or_default() += 1;
+        }
+    }
+    let pin = match start {
+        Session::Start { from, .. } => st
+            .node(from)
+            .map(|n| ooz_types::pinned_hosts(&Value::Object(n.model.params.clone())))
+            .unwrap_or_default(),
+        _ => Vec::new(),
+    };
+    let outside = served.keys().any(|p| ooz_types::outside_pin(p, &pin));
     json!({
         "start": start,
         "stop": stop,
@@ -435,7 +456,10 @@ fn session_view(
         "calls": calls,
         "elapsed_s": elapsed,
         "limits": limits,
-        "entries": st.entries_by(&format!("session:{id}")).len(),
+        "entries": entries.len(),
+        "served_by": served,
+        "pin": pin,
+        "outside_pin": outside,
     })
 }
 

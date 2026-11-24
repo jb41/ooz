@@ -116,6 +116,7 @@ fn main() {
     fork_judge_label(&p);
     concurrency(&p, &n0);
     prices_and_reload(&p, &n0);
+    pin_warning(&p, &n0);
     down_and_reattach(&p, &n0);
     proxy_down(&p, &n0);
     drop(guard);
@@ -533,6 +534,47 @@ fn prices_and_reload(p: &Project, n0: &str) {
     );
 }
 
+/// A call served outside the route's pin shows in the proxy log (once per session), in the result line of
+/// `ooz wait` and in `ooz show <session>`.
+fn pin_warning(p: &Project, n0: &str) {
+    let start = |model: &str, task: &str| {
+        p.ok(&["fork", n0, "--model", model, "--task", task, "-d", "-q"])
+            .trim()
+            .to_string()
+    };
+    let off = start("pinned/fake-model", "sh call.sh; sh call.sh");
+    let on = start("pinok/fake-model", "sh call.sh");
+    let text = p.ok(&["wait", &off, &on]);
+    let line = |s: &str| {
+        text.lines()
+            .find(|l| l.contains(s))
+            .unwrap_or("")
+            .to_string()
+    };
+    assert!(line(&off).contains("outside pin"), "{text}");
+    assert!(!line(&on).contains("outside pin"), "{text}");
+    let shown = p.ok(&["show", &off]);
+    assert!(
+        shown.contains("served by FakeProv 2 calls (outside the pin deepinfra)"),
+        "{shown}"
+    );
+    assert!(p.ok(&["show", &on]).contains("served by FakeProv 1 call\n"));
+    let log = std::fs::read_to_string(p.root.join(".ooz/logs/proxy.log")).unwrap_or_default();
+    let short = &off[off.len() - 6..];
+    let warned = log
+        .lines()
+        .filter(|l| {
+            l.contains(&format!(
+                "session {short}: served by FakeProv, outside the pin [deepinfra]"
+            ))
+        })
+        .count();
+    assert_eq!(warned, 1, "one proxy log line per session");
+    println!(
+        "ok   pin: a call outside the pin shows in the proxy log once, in the wait result and in ooz show"
+    );
+}
+
 /// `ooz down` with sessions running: a script gets a refusal; `--force` leaves them running and the next `ooz up`
 /// re-attaches them (a model call after the restart works) or closes the ones that ended meanwhile; `--stop` freezes
 /// them first.
@@ -802,6 +844,17 @@ key_env = "FAKE_UPSTREAM_KEY"
 [providers.late]
 url = "http://127.1:{upstream}/v1"
 key_env = "LATE_KEY"
+
+# The fake provider says every call was served by "FakeProv".
+[providers.pinned]
+url = "http://127.0.0.1:{upstream}/v1"
+key_env = "FAKE_UPSTREAM_KEY"
+params = {{ provider = {{ only = ["deepinfra"] }} }}
+
+[providers.pinok]
+url = "http://127.0.0.1:{upstream}/v1"
+key_env = "FAKE_UPSTREAM_KEY"
+params = {{ provider = {{ order = ["fakeprov/fp8"], allow_fallbacks = false }} }}
 
 [prices]
 "up/nocost" = {{ input = 20000, output = 40000 }}

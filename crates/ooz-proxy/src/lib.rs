@@ -61,6 +61,8 @@ struct Proxy {
     rt: Mutex<Runtime>,
     reload: Option<Reload>,
     cache: Mutex<HashMap<String, (Instant, Value)>>,
+    /// Sessions already warned that a call was served outside their route's pin (one log line per session).
+    warned: Mutex<std::collections::HashSet<String>>,
 }
 
 /// The cost of one call: what the response reports (OpenRouter's `usage.cost`, xAI's `usage.cost_in_usd_ticks`,
@@ -252,6 +254,25 @@ impl Proxy {
                 meta["cost_from"] = json!(from);
             }
             None => meta["cost_from"] = json!("none"),
+        }
+        let pin = ooz_types::pinned_hosts(&request);
+        let served = response["provider"].as_str().unwrap_or("");
+        if ooz_types::outside_pin(served, &pin)
+            && self
+                .warned
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .insert(session.clone())
+        {
+            tracing::warn!(
+                "session {}: served by {served}, outside the pin [{}] (the route's params allow other hosts, or the \
+                 account's settings exclude the pinned ones; → ooz help providers)",
+                session
+                    .chars()
+                    .skip(session.len().saturating_sub(6))
+                    .collect::<String>(),
+                pin.join(", ")
+            );
         }
         let u = &response["usage"];
         let tools = response
@@ -597,6 +618,7 @@ pub async fn serve(
         rt: Mutex::new(cfg.runtime),
         reload: cfg.reload,
         cache: Mutex::new(HashMap::new()),
+        warned: Mutex::new(std::collections::HashSet::new()),
     });
     let app = Router::new()
         .route("/v1/chat/completions", post(chat))

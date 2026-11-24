@@ -604,6 +604,7 @@ async fn wait_sessions(c: &Client, ids: &[String], quiet: bool) -> Result<Vec<Va
                 "session": stop["session"], "node": stop["node"], "reason": stop["reason"],
                 "exit_code": stop["data"]["exit_code"], "calls": stop["data"]["calls"], "usd": stop["data"]["usd"]["model"],
                 "seconds": stop["data"]["wall_s"], "entries": s["entries"], "error": stop["data"].get("error"),
+                "served_by": s["served_by"], "outside_pin": s["outside_pin"],
             })
         })
         .collect())
