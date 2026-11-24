@@ -51,7 +51,14 @@ pub struct DaemonConfig {
     pub bridge_dir: PathBuf,
     /// Who the CLI acts as in records (`user:<name>`).
     pub user: String,
+    /// Reads ooz.toml and .env again (plugin commands, plugin environment) when a backend is unknown, so a
+    /// `[backends.NAME]` added while the daemon runs works without a restart.
+    pub reload_plugins: Option<PluginsReload>,
 }
+
+/// Plugin commands per backend and the plugins' environment, read again from the project.
+pub type PluginsReload =
+    Arc<dyn Fn() -> Option<(HashMap<String, Vec<String>>, HashMap<String, String>)> + Send + Sync>;
 
 /// Limits of one session.
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -126,11 +133,27 @@ impl App {
         if let Some(p) = pools.get(backend) {
             return Ok(p.clone());
         }
-        let cmd = self.cfg.plugins.get(backend).cloned().ok_or_else(|| {
-            let known: Vec<&str> = self.cfg.plugins.keys().map(String::as_str).collect();
+        let mut env = self.cfg.plugin_env.clone();
+        let mut known: Vec<String> = self.cfg.plugins.keys().cloned().collect();
+        let cmd = match self.cfg.plugins.get(backend).cloned() {
+            Some(c) => Some(c),
+            // Not known at start: maybe added to ooz.toml since.
+            None => self
+                .cfg
+                .reload_plugins
+                .as_ref()
+                .and_then(|r| r())
+                .and_then(|(plugins, e)| {
+                    known = plugins.keys().cloned().collect();
+                    env = e;
+                    plugins.get(backend).cloned()
+                }),
+        };
+        let cmd = cmd.ok_or_else(|| {
+            known.sort();
             ApiError::invalid(format!(
-                "no world plugin for backend {backend:?} (known: {}); add [backends.{backend}] command to ooz.toml \
-                 and restart `ooz up`\n→ ooz help backends",
+                "no world plugin for backend {backend:?} (known: {}); add [backends.{backend}] command to ooz.toml\n\
+                 → ooz help backends",
                 known.join(", ")
             ))
         })?;
@@ -138,7 +161,7 @@ impl App {
         let p = Arc::new(Pool::new(
             backend,
             cmd,
-            self.cfg.plugin_env.clone(),
+            env,
             self.cfg.store.parent().map(PathBuf::from),
         ));
         pools.insert(backend.to_string(), p.clone());

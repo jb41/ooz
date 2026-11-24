@@ -111,6 +111,22 @@ fn main() {
         "ok   provider test: a streamed tool call and the answer to its result; missing cost and key reported"
     );
     up.requests.lock().unwrap().clear();
+    let backends = p.json(&["backend", "ls"]);
+    let names: Vec<&str> = backends
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|b| b["name"].as_str())
+        .collect();
+    assert!(
+        names.contains(&"fake") && names.contains(&"docker"),
+        "{backends}"
+    );
+    let o = p.run(&["backend", "test", "nosuch"]);
+    assert!(
+        !o.status.success() && String::from_utf8_lossy(&o.stderr).contains("→ ooz help backends")
+    );
+    println!("ok   backend ls, backend test with an unknown name");
     let n0 = create(&p);
     stop_reasons_and_proxy(&p, &up, &n0);
     fork_judge_label(&p);
@@ -490,6 +506,27 @@ fn prices_and_reload(p: &Project, n0: &str) {
     let mut env = std::fs::read_to_string(p.root.join(".env")).unwrap();
     env.push_str("LATE_KEY=late-123\n");
     std::fs::write(p.root.join(".env"), env).unwrap();
+    // A backend added to ooz.toml while the daemon runs.
+    let exe = std::env::current_exe().unwrap();
+    std::fs::write(
+        p.root.join("ooz.toml"),
+        format!(
+            "{}\n[backends.fake2]\ncommand = \"{} --fake-world\"\n",
+            std::fs::read_to_string(p.root.join("ooz.toml")).unwrap(),
+            exe.display()
+        ),
+    )
+    .unwrap();
+    let node = p.json(&[
+        "create",
+        "--backend",
+        "fake2",
+        "--image",
+        "x",
+        "--command",
+        "true",
+    ]);
+    assert_eq!(node["world"]["backend"], "fake2", "{node}");
     let (late_price, warn3) = fork("far/nocost-late", "sh call.sh");
     assert!(
         !warn3.contains("not enforced"),
@@ -530,7 +567,7 @@ fn prices_and_reload(p: &Project, n0: &str) {
     let entries = p.ok(&["log", "--kind", "entry", "--by", &by, "--json"]);
     assert!(entries.contains("\"cost_from\": \"prices\""), "{entries}");
     println!(
-        "ok   prices: budget enforced from [prices] ($0.54 after 3 calls); unpriced model warned; a new price and a new key work without a restart"
+        "ok   prices: budget enforced from [prices] ($0.54 after 3 calls); unpriced model warned; a new price, key and backend work without a restart"
     );
 }
 
@@ -662,6 +699,9 @@ fn docker_smoke() {
     .unwrap();
     let guard = Down(p.root.clone());
     watchdog(p.root.clone(), Duration::from_secs(300));
+    let conformance = p.ok(&["backend", "test", "docker"]);
+    assert!(conformance.contains("all checks passed"), "{conformance}");
+    println!("ok   ooz backend test docker");
     p.ok(&["up", "-d"]);
     let node = p.json(&[
         "create",

@@ -1,0 +1,15 @@
+Backends (where machines run): list them, check one with the plugin conformance test (like `docker plugin ls`)
+
+Usage: ooz backend [OPTIONS] <COMMAND>
+
+Commands:
+  ls    List the built-in backends and those in ooz.toml, with the world plugin each one runs
+  test  Run the conformance check on a backend's plugin: create a machine, exec, files, a background process, freeze, two copies that diverge, destroy everything (seconds; on a paid backend, cents)
+
+Options:
+  -h, --help  Print help
+
+Global options:
+  -C <DIR>     Run as if started in DIR
+      --json   Print JSON instead of text
+  -q, --quiet  Print only IDs

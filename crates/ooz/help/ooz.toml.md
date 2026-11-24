@@ -101,8 +101,8 @@ node, so a node never changes when you edit a file later. To use an edited harne
 
 ## When ooz reads what
 
-- `ooz.toml` and `.env` are read by every command; `ooz up` reads them for the daemon and the proxy. The proxy reads
-  `.env` and `[prices]` again when a key or a price is missing, so both work without a restart. After you add a
-  `[backends.NAME]`, restart `ooz up`. A new `[providers.NAME]`, recipe, harness or judge needs no restart: the CLI
-  sends them with each command.
+- `ooz.toml` and `.env` are read by every command; `ooz up` reads them for the daemon and the proxy. Nothing needs a
+  restart: the proxy reads `.env` and `[prices]` again when a key or a price is missing, the daemon reads
+  `[backends]` again when it meets a backend it does not know, and the CLI sends providers, recipes, harnesses and
+  judges with each command.
 - Two projects on one computer need different `[daemon] listen` and `[proxy] listen` ports.

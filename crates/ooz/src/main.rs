@@ -283,10 +283,15 @@ no changes. Text files show as a unified diff (up to 100 files of 256 KB each; n
         re: Option<String>,
     },
 
-    /// Model providers: list them with their keys (like `docker context ls`)
+    /// Model providers: list them with their keys, test one with two real calls (like `docker context ls`)
     Provider {
         #[command(subcommand)]
         cmd: ProviderCmd,
+    },
+    /// Backends (where machines run): list them, check one with the plugin conformance test (like `docker plugin ls`)
+    Backend {
+        #[command(subcommand)]
+        cmd: BackendCmd,
     },
 
     /// Show help for a command or a topic, e.g. `ooz help run`, `ooz help providers`
@@ -311,6 +316,21 @@ enum ProviderCmd {
     Test {
         /// provider/model, as in --model
         model: String,
+    },
+}
+
+#[derive(Subcommand)]
+enum BackendCmd {
+    /// List the built-in backends and those in ooz.toml, with the world plugin each one runs
+    Ls,
+    /// Run the conformance check on a backend's plugin: create a machine, exec, files, a background process, freeze,
+    /// two copies that diverge, destroy everything (seconds; on a paid backend, cents)
+    Test {
+        /// Backend name
+        name: String,
+        /// Container image for the test machine
+        #[arg(long, default_value = "debian:bookworm-slim")]
+        image: String,
     },
 }
 
@@ -676,6 +696,9 @@ async fn run() -> Result<()> {
     if let Cmd::Provider { cmd } = &cli.cmd {
         return provider(&p, &out, cmd).await;
     }
+    if let Cmd::Backend { cmd } = &cli.cmd {
+        return backend(&p, &out, cmd);
+    }
     match cli.cmd {
         Cmd::Up {
             services,
@@ -694,6 +717,73 @@ async fn run() -> Result<()> {
             command(&p, &c, &out, cmd).await
         }
     }
+}
+
+/// `ooz backend …`: works from ooz.toml and .env, without the daemon.
+fn backend(p: &Project, out: &Out, cmd: &BackendCmd) -> Result<()> {
+    let plugins = up::plugins(p)?;
+    let from_toml = |n: &str| {
+        p.cfg
+            .backends
+            .get(n)
+            .is_some_and(|t| t.get("command").is_some())
+    };
+    match cmd {
+        BackendCmd::Ls => {
+            let mut names: Vec<&String> = plugins.keys().collect();
+            names.sort();
+            let rows: Vec<Value> = names
+                .into_iter()
+                .map(|n| {
+                    let builtin = !from_toml(n)
+                        || p.store.join("plugins").join(format!("ooz-world-{n}.py")).is_file();
+                    let source = match (builtin, from_toml(n)) {
+                        (true, true) => "ooz.toml (replaces built in)",
+                        (true, false) => "built in",
+                        _ => "ooz.toml",
+                    };
+                    let settings: Vec<String> = p
+                        .cfg
+                        .backends
+                        .get(n.as_str())
+                        .map(|t| t.keys().filter(|k| *k != "command").cloned().collect())
+                        .unwrap_or_default();
+                    json!({"name": n, "source": source, "command": plugins[n].join(" "), "settings": settings,
+                           "default": p.backend(None) == **n})
+                })
+                .collect();
+            let v = Value::Array(rows);
+            out.show(&v, |v| ids_of(v, "/name"), pretty::backends);
+        }
+        BackendCmd::Test { name, image } => {
+            let Some(cmd) = plugins.get(name) else {
+                let mut known: Vec<&str> = plugins.keys().map(String::as_str).collect();
+                known.sort();
+                bail!(
+                    "no backend {name:?} (known: {}); add [backends.{name}] command to ooz.toml\n→ ooz help backends",
+                    known.join(", ")
+                );
+            };
+            let mut config = p.cfg.backends.get(name).cloned().unwrap_or_default();
+            config.remove("command");
+            let recipe = json!({"image": image, "config": serde_json::to_value(&config)?});
+            // Like the daemon: the plugin runs in the project directory with the project's .env.
+            let status = std::process::Command::new("python3")
+                .arg(p.store.join("plugins").join("conformance.py"))
+                .arg("--recipe")
+                .arg(recipe.to_string())
+                .arg("--")
+                .args(cmd)
+                .current_dir(&p.root)
+                .envs(&p.env)
+                .status()
+                .context("cannot run python3 (the conformance check is a Python script)")?;
+            if !status.success() {
+                std::process::exit(status.code().unwrap_or(1));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// `ooz provider …`: works from ooz.toml and .env, without the daemon.
@@ -1319,6 +1409,7 @@ async fn command(p: &Project, c: &Client, out: &Out, cmd: Cmd) -> Result<()> {
         | Cmd::Logs { .. }
         | Cmd::Status
         | Cmd::Provider { .. }
+        | Cmd::Backend { .. }
         | Cmd::Help { .. } => {
             unreachable!()
         }

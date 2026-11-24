@@ -13,5 +13,6 @@
   docs/BACKLOG.md (agreed work waiting), docs/M1.md (milestone status).
 - Check before committing: `cargo fmt && cargo clippy --all-targets && cargo test` (includes the daemon flows without
   Docker); for daemon or plugin changes also `cargo test -p ooz -- --ignored` (Docker, free) and
-  `python3 plugins/conformance.py …` (README); end to end: `demo/m1.sh docker` (costs cents of model calls).
+  `ooz backend test <name>` (the plugin conformance check); end to end: `demo/m1.sh docker` (costs cents of model
+  calls).
 - Secrets only in `.env` next to `ooz.toml` (never printed, logged or committed).

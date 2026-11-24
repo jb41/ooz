@@ -43,16 +43,19 @@ opens (needs `cloudflared`). `ooz up --tunnel` opens them for a docker default t
    region = "eu"                     # any other keys reach the plugin as recipe.config
    ```
 
-3. Check it with the conformance script `ooz up` writes next to the built-in plugins. It creates a machine, writes
-   and reads files, runs a background process, freezes the disk, restores two copies and checks they diverge, then
-   destroys everything (about 5 s on Docker):
+3. Check it with `ooz backend test`. It runs the conformance check built into ooz (needs `python3`): it creates a
+   machine, writes and reads files, runs a background process, freezes the disk, restores two copies and checks they
+   diverge, then destroys everything. About 7 s on Docker, a minute on E2B. The plugin gets the `[backends.NAME]`
+   settings and the project's `.env`, as under the daemon:
 
    ```sh
-   python3 .ooz/plugins/conformance.py --recipe '{"image":"debian:bookworm-slim"}' -- python3 plugins/my-world.py
+   ooz backend ls
+   ooz backend test my-world
+   ooz backend test my-world --image python:3.12-slim-bookworm
    ```
 
-4. Restart `ooz up` (the daemon reads the backend list at start), then
-   `ooz create --backend my-world --image python:3.12-slim-bookworm --label w`.
+4. Use it: `ooz create --backend my-world --image python:3.12-slim-bookworm --label w`. A running daemon reads
+   `ooz.toml` again when it meets a backend it does not know, so no restart is needed.
 
 ## What a provider must offer
 

@@ -1,4 +1,4 @@
-Model providers: list them with their keys (like `docker context ls`)
+Model providers: list them with their keys, test one with two real calls (like `docker context ls`)
 
 Usage: ooz provider [OPTIONS] <COMMAND>
 

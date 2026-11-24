@@ -103,7 +103,7 @@ fn init_logging(p: &Project, terminal: bool) -> Result<()> {
 }
 
 /// World plugin command per backend: the plugins built into this binary (run with uv), or `[backends.X] command`.
-fn plugins(p: &Project) -> Result<HashMap<String, Vec<String>>> {
+pub fn plugins(p: &Project) -> Result<HashMap<String, Vec<String>>> {
     let dir = p.store.join("plugins");
     std::fs::create_dir_all(&dir)?;
     std::fs::write(dir.join("conformance.py"), CONFORMANCE)?;
@@ -228,6 +228,18 @@ pub async fn up(p: &Project, services: &[String], detach: bool, tunnel: bool) ->
                 "user:{}",
                 std::env::var("USER").unwrap_or_else(|_| "local".into())
             ),
+            reload_plugins: Some({
+                let root = p.root.clone();
+                std::sync::Arc::new(move || {
+                    let p = Project::load(&root)
+                        .map_err(|e| tracing::warn!("cannot read the project again: {e:#}"))
+                        .ok()?;
+                    let plugins = plugins(&p)
+                        .map_err(|e| tracing::warn!("cannot write the plugins: {e:#}"))
+                        .ok()?;
+                    Some((plugins, p.env.clone()))
+                })
+            }),
         };
         let rx = rx.clone();
         tasks.push(tokio::spawn(async move {

@@ -48,8 +48,8 @@ cargo fmt && cargo clippy --all-targets && cargo test     # ~15 s: unit tests (r
 cargo test -p ooz -- --ignored                            # needs Docker, free, ~40 s: create / run / fork / judge /
                                                           # label / stop on debian:bookworm-slim without a model, and
                                                           # the minimal plugin of `ooz help backends`
-python3 plugins/conformance.py --recipe '{"image":"debian:bookworm-slim"}' -- \
-  uv run -q --script plugins/ooz-world-docker/ooz-world-docker.py   # world plugin protocol, needs Docker, ~5 s
+ooz backend test docker                                   # world plugin protocol (plugins/conformance.py), ~7 s;
+                                                          # any backend: ooz backend test e2b, …
 examples/csvsum/check-tests.sh                            # the task's hidden tests: naive 3/8, reference 8/8
 demo/m1.sh docker                                         # end to end with real models: ~15 min, ~$0.20
 ```

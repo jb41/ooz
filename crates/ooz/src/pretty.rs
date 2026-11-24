@@ -603,3 +603,64 @@ pub fn provider_test(v: &Value) {
     }
     println!("{}", if v["ok"] == true { "ok" } else { "FAILED" });
 }
+
+/// `ooz backend ls`: one row per backend, like `docker plugin ls`.
+pub fn backends(v: &Value) {
+    let rows: Vec<[String; 4]> = v
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|x| {
+            let settings: Vec<&str> = x["settings"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .collect();
+            [
+                format!(
+                    "{}{}",
+                    s(x, "/name"),
+                    if x["default"] == true { " *" } else { "" }
+                ),
+                s(x, "/source").to_string(),
+                if settings.is_empty() {
+                    "-".into()
+                } else {
+                    settings.join(", ")
+                },
+                s(x, "/command").to_string(),
+            ]
+        })
+        .collect();
+    let head = ["NAME", "SOURCE", "SETTINGS", "PLUGIN"];
+    let w: Vec<usize> = (0..head.len())
+        .map(|i| {
+            rows.iter()
+                .map(|r| r[i].chars().count())
+                .chain([head[i].len()])
+                .max()
+                .unwrap_or(0)
+        })
+        .collect();
+    let line = |cells: Vec<&str>| {
+        let last = cells.len() - 1;
+        let parts: Vec<String> = cells
+            .iter()
+            .enumerate()
+            .map(|(i, c)| {
+                if i == last {
+                    c.to_string()
+                } else {
+                    format!("{c:<0$}", w[i])
+                }
+            })
+            .collect();
+        println!("{}", parts.join("  "));
+    };
+    line(head.to_vec());
+    for r in &rows {
+        line(r.iter().map(String::as_str).collect());
+    }
+    println!("* defaults.backend");
+}

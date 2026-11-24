@@ -70,14 +70,6 @@ AI Gateway, Cloudflare, Alibaba, SambaNova, Nebius.
 Then one GitHub issue per provider in jb41/ooz (needs Michał's OK), with the check list: URL, key variable, a model
 name, ping result, quirks.
 
-## `ooz backend` / `ooz provider` commands (proposed 2026-11-19)
-
-So an agent can add and verify a provider without the repo: `ooz backend ls` (built in or from ooz.toml),
-`ooz backend test NAME` (the plugin conformance check, now `plugins/conformance.py`, built into the binary),
-`ooz provider ls` and `ooz provider test` exist since 2026-11-24 (the test sends the proxy's request shape from the
-CLI with the key from .env, not through the proxy process: no session token or machine needed). Left: `ooz backend
-ls`, `ooz backend test NAME`. Naming follows `docker plugin ls`, `docker context ls`.
-
 ## More backends (agreed 2026-11-24, Michał)
 
 E2B passes milestone 1 (Michał, 23.11). Next world plugins, each checked with the conformance script against the real
@@ -94,13 +86,6 @@ service once Michał has a key (provider research of 2026-11-23; speeds are the 
 | Podman + CRIU | local live fork on Linux (`podman container checkpoint/restore`, one checkpoint restored many times); not on macOS |
 | instabox.sh, boat.dev | named by Michał; to check what they offer |
 
-
-## Add backends and keys without a restart (agreed 2026-11-19)
-
-Today a new `[backends.X]` needs `ooz up` restarted (the daemon builds its plugin list at start), and so does a new
-key in `.env` (the proxy reads `.env` at start). A new `[providers.X]` with a key already loaded needs nothing.
-Plan: the daemon re-reads `ooz.toml` when it meets an unknown backend; the proxy re-reads `.env` when a route's
-`key_env` is missing. Possible: both are lookups on a miss, no shared state to rebuild.
 
 ## Fork self (agreed possible 2026-11-19)
 

@@ -7,7 +7,7 @@ mod conv;
 mod ops;
 mod plugin;
 
-pub use app::{DaemonConfig, Limits};
+pub use app::{DaemonConfig, Limits, PluginsReload};
 
 use app::{App, new_secret};
 use ooz_store::Store;
