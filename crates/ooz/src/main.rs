@@ -306,6 +306,12 @@ pub fn cli_command() -> clap::Command {
 enum ProviderCmd {
     /// List built-in providers and those in ooz.toml: URL, key variable and whether .env sets it, how cost is known
     Ls,
+    /// Two real calls to a model, shaped as the proxy shapes them: a streamed tool call, then the answer to the tool's
+    /// result. Checks the URL, the key, the model name, tool calls, usage in streams and cost (cents)
+    Test {
+        /// provider/model, as in --model
+        model: String,
+    },
 }
 
 #[derive(clap::Args)]
@@ -714,8 +720,106 @@ async fn provider(p: &Project, out: &Out, cmd: &ProviderCmd) -> Result<()> {
             let v = Value::Array(rows);
             out.show(&v, |v| ids_of(v, "/name"), pretty::providers);
         }
+        ProviderCmd::Test { model } => {
+            let v = provider_test(p, model).await?;
+            let ok = v["ok"] == true;
+            out.show(&v, |_| Vec::new(), pretty::provider_test);
+            if !ok {
+                std::process::exit(1);
+            }
+        }
     }
     Ok(())
+}
+
+/// `ooz provider test`: what a session's first two calls do, sent from here with the key from .env.
+async fn provider_test(p: &Project, spec: &str) -> Result<Value> {
+    let route = p.model_route(Some(spec))?;
+    let url = route["url"]
+        .as_str()
+        .unwrap_or("")
+        .trim_end_matches('/')
+        .to_string();
+    let key_env = route["key_env"].as_str().unwrap_or("");
+    let key = ooz_types::local::var(&p.env, key_env).unwrap_or_default();
+    if key.is_empty() && project::cost_source(&url) != "free" {
+        bail!("{key_env} is not set in .env (or the environment)\n→ ooz help providers");
+    }
+    let price = p.cfg.prices.get(spec).copied();
+    let http = reqwest::Client::builder()
+        .timeout(Duration::from_secs(120))
+        .build()?;
+    let tools = json!([{"type": "function", "function": {
+        "name": "add", "description": "Add two integers.",
+        "parameters": {"type": "object", "properties": {"a": {"type": "integer"}, "b": {"type": "integer"}},
+                       "required": ["a", "b"]}}}]);
+    let mut messages = vec![
+        json!({"role": "system", "content": "You are testing an API. Use the add tool when asked to add numbers."}),
+        json!({"role": "user", "content": "What is 2 + 3? Call the add tool to find out."}),
+    ];
+    let mut calls = Vec::new();
+    let mut problems = Vec::new();
+    for step in 0..2 {
+        let stream = step == 0;
+        let req = ooz_proxy::upstream_request(
+            &route,
+            json!({"model": "x", "messages": messages, "tools": tools, "stream": stream}),
+        );
+        let t0 = std::time::Instant::now();
+        let resp = http
+            .post(format!("{url}/chat/completions"))
+            .bearer_auth(if key.is_empty() { "none" } else { &key })
+            .json(&req)
+            .send()
+            .await
+            .with_context(|| format!("{url} does not answer"))?;
+        let status = resp.status().as_u16();
+        let body = resp.bytes().await?;
+        let ms = t0.elapsed().as_millis() as u64;
+        if !(200..300).contains(&status) {
+            calls.push(json!({"stream": stream, "status": status, "ms": ms,
+                              "error": String::from_utf8_lossy(&body).chars().take(500).collect::<String>()}));
+            problems.push(format!("call {} answered HTTP {status}", step + 1));
+            break;
+        }
+        let r = if stream {
+            ooz_proxy::assemble_stream(&body)
+        } else {
+            let v: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+            json!({"message": v.pointer("/choices/0/message"), "finish_reason": v.pointer("/choices/0/finish_reason"),
+                   "usage": v.get("usage"), "model": v.get("model"), "provider": v.get("provider")})
+        };
+        let cost = ooz_proxy::call_cost(&r["usage"], price.as_ref());
+        let msg = r["message"].clone();
+        let tool_calls = msg["tool_calls"].as_array().cloned().unwrap_or_default();
+        calls.push(json!({
+            "stream": stream, "status": status, "ms": ms, "model": r["model"], "provider": r["provider"],
+            "usage": r["usage"], "cost": cost.map(|c| c.0), "cost_from": cost.map(|c| c.1).unwrap_or("none"),
+            "tool_calls": tool_calls.len(), "content": msg["content"],
+        }));
+        if r["usage"].is_null() {
+            problems.push(format!("call {}: no usage in the answer", step + 1));
+        }
+        if step == 0 {
+            let Some(tc) = tool_calls.first() else {
+                problems.push("call 1: no tool call".into());
+                break;
+            };
+            messages.push(msg.clone());
+            messages.push(json!({"role": "tool", "tool_call_id": tc["id"], "content": "5"}));
+        } else if !msg["content"].as_str().unwrap_or("").contains('5') {
+            problems.push("call 2: the answer does not mention the tool's result (5)".into());
+        }
+    }
+    if project::cost_source(&url) == "none" && price.is_none() {
+        problems.push(format!(
+            "no cost in the answers and no [prices] entry for {spec}: budgets are not enforced"
+        ));
+    }
+    Ok(
+        json!({"model": spec, "url": url, "calls": calls, "problems": problems,
+              "ok": problems.iter().all(|p| p.starts_with("no cost"))}),
+    )
 }
 
 /// `ooz down`: running sessions are stopped first (`--stop`), left running for the next `ooz up` to re-attach

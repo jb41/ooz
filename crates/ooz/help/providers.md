@@ -45,6 +45,18 @@ ooz provider ls
 ooz create --model groq/openai/gpt-oss-120b --label fast
 ```
 
+## Check a provider: `ooz provider test`
+
+`ooz provider test provider/model` sends the two calls a session starts with, shaped exactly as the proxy shapes them
+(model name, `params`, dropped fields), with the key from `.env`: a streamed call that should answer with a tool call,
+then the tool's result, which the answer should use. It prints status, time, tokens, cost and the host that served
+each call, and exits 1 on a problem. Cents per run; no daemon, machine or session needed.
+
+```sh
+ooz provider test openrouter/deepseek/deepseek-v4.1-flash-1017
+ooz provider test groq/openai/gpt-oss-120b --json
+```
+
 ## Another provider: `[providers.NAME]`
 
 Any endpoint that speaks OpenAI Chat Completions (`POST <url>/chat/completions`) works. Add a table, put its key in

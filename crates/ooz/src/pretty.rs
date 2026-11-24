@@ -526,3 +526,54 @@ pub fn providers(v: &Value) {
         line(r.iter().map(String::as_str).collect());
     }
 }
+
+/// `ooz provider test`: one line per call, then the verdict.
+pub fn provider_test(v: &Value) {
+    println!("{} at {}", s(v, "/model"), s(v, "/url"));
+    for (i, c) in v["calls"].as_array().into_iter().flatten().enumerate() {
+        let kind = if c["stream"] == true {
+            "streamed tool call"
+        } else {
+            "answer to the tool result"
+        };
+        if let Some(e) = c.get("error") {
+            println!(
+                "  call {} ({kind}): HTTP {} after {} ms: {}",
+                i + 1,
+                c["status"],
+                c["ms"],
+                trunc(e.as_str().unwrap_or(""), 300)
+            );
+            continue;
+        }
+        let cost = match (c["cost"].as_f64(), s(c, "/cost_from")) {
+            (Some(x), from) => format!("${x:.6} ({from})"),
+            _ => "cost unknown".into(),
+        };
+        let served = [s(c, "/provider"), s(c, "/model")]
+            .iter()
+            .filter(|x| !x.is_empty())
+            .cloned()
+            .collect::<Vec<_>>()
+            .join(" ");
+        println!(
+            "  call {} ({kind}): HTTP {} in {} ms, {} tok in, {} tok out, {} tool call(s), {cost}{}",
+            i + 1,
+            c["status"],
+            c["ms"],
+            c.pointer("/usage/prompt_tokens").unwrap_or(&Value::Null),
+            c.pointer("/usage/completion_tokens")
+                .unwrap_or(&Value::Null),
+            c["tool_calls"],
+            if served.is_empty() {
+                String::new()
+            } else {
+                format!(", served by {served}")
+            }
+        );
+    }
+    for p in v["problems"].as_array().into_iter().flatten() {
+        println!("  problem: {}", p.as_str().unwrap_or(""));
+    }
+    println!("{}", if v["ok"] == true { "ok" } else { "FAILED" });
+}

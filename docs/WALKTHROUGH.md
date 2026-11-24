@@ -39,7 +39,9 @@ cat ooz.toml                                                    # read it: defau
 
 `~/ooz-play` is now the project: `ooz.toml` says what to build and run, `.ooz/` (made on first `ooz up`) is the store.
 `ooz help ooz.toml` explains every key in it; `ooz --help` lists the commands and the other help topics;
-`ooz provider ls` shows the model providers ooz knows and whether `.env` has their keys.
+`ooz provider ls` shows the model providers ooz knows and whether `.env` has their keys;
+`ooz provider test openrouter/deepseek/deepseek-v4.1-flash-1017` sends that model two real calls (a fraction of a
+cent) and says whether the key, the model name and tool calls work.
 Every terminal below works in `~/ooz-play` with the PATH above. Remove stores from older ooz versions first: their
 records do not load any more.
 

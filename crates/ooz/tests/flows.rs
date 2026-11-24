@@ -80,6 +80,37 @@ fn main() {
         (Some("built in"), Some("free"))
     );
     println!("ok   provider ls: built-in and ooz.toml providers, keys set or missing");
+    let t = p.json(&["provider", "test", "up/fake-model"]);
+    assert_eq!(
+        (t["ok"].as_bool(), t["calls"].as_array().map(Vec::len)),
+        (Some(true), Some(2)),
+        "{t}"
+    );
+    assert_eq!(
+        (
+            t["calls"][0]["tool_calls"].as_u64(),
+            t["calls"][0]["cost_from"].as_str()
+        ),
+        (Some(1), Some("provider")),
+        "{t}"
+    );
+    let t = p.run(&["provider", "test", "far/nocost-x", "--json"]);
+    let v: Value = serde_json::from_slice(&t.stdout).unwrap_or_default();
+    assert!(
+        t.status.success()
+            && v["problems"]
+                .to_string()
+                .contains("budgets are not enforced"),
+        "{v}"
+    );
+    let t = p.run(&["provider", "test", "late/m"]);
+    assert!(
+        !t.status.success() && String::from_utf8_lossy(&t.stderr).contains("LATE_KEY is not set")
+    );
+    println!(
+        "ok   provider test: a streamed tool call and the answer to its result; missing cost and key reported"
+    );
+    up.requests.lock().unwrap().clear();
     let n0 = create(&p);
     stop_reasons_and_proxy(&p, &up, &n0);
     fork_judge_label(&p);
@@ -939,7 +970,24 @@ fn answer(mut s: TcpStream, reqs: &Mutex<Vec<Value>>) {
     } else {
         json!({"prompt_tokens": 5, "completion_tokens": 2, "cost": COST})
     };
-    if body["stream"] == true {
+    let has_tools = body["tools"].as_array().is_some_and(|t| !t.is_empty());
+    let after_tool = body["messages"]
+        .as_array()
+        .and_then(|m| m.last())
+        .is_some_and(|m| m["role"] == "tool");
+    if body["stream"] == true && has_tools && !after_tool {
+        // `ooz provider test`'s first call: answer with a tool call.
+        let tc = json!({"choices": [{"index": 0, "delta": {"role": "assistant", "tool_calls": [
+            {"index": 0, "id": "call_1", "type": "function", "function": {"name": "add", "arguments": "{\"a\":2,\"b\":3}"}}]}}],
+            "model": "fake-model", "provider": "FakeProv"});
+        let end = json!({"choices": [{"index": 0, "delta": {}, "finish_reason": "tool_calls"}], "usage": usage});
+        let out = format!("data: {tc}\n\ndata: {end}\n\ndata: [DONE]\n\n");
+        let _ = write!(
+            s,
+            "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{out}",
+            out.len()
+        );
+    } else if body["stream"] == true {
         let mut out = String::new();
         for (i, t) in ["Hello", " there"].iter().enumerate() {
             let mut d = json!({"choices": [{"index": 0, "delta": {"content": t}}]});
@@ -963,7 +1011,8 @@ fn answer(mut s: TcpStream, reqs: &Mutex<Vec<Value>>) {
     } else {
         let out = json!({
             "id": "gen-1", "object": "chat.completion", "model": "fake-model", "provider": "FakeProv",
-            "choices": [{"index": 0, "message": {"role": "assistant", "content": "hi from fake"}, "finish_reason": "stop"}],
+            "choices": [{"index": 0, "message": {"role": "assistant",
+                "content": if after_tool { "2 + 3 = 5" } else { "hi from fake" }}, "finish_reason": "stop"}],
             "usage": usage,
         })
         .to_string();

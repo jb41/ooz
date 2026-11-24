@@ -87,8 +87,9 @@ name, ping result, quirks.
 
 So an agent can add and verify a provider without the repo: `ooz backend ls` (built in or from ooz.toml),
 `ooz backend test NAME` (the plugin conformance check, now `plugins/conformance.py`, built into the binary),
-`ooz provider ls`, `ooz provider test NAME/model` (two calls through the proxy; cents, agreed 2026-11-24). Naming
-follows `docker plugin ls`, `docker context ls`.
+`ooz provider ls` and `ooz provider test` exist since 2026-11-24 (the test sends the proxy's request shape from the
+CLI with the key from .env, not through the proxy process: no session token or machine needed). Left: `ooz backend
+ls`, `ooz backend test NAME`. Naming follows `docker plugin ls`, `docker context ls`.
 
 ## More backends (agreed 2026-11-24, Michał)
 

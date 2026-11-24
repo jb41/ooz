@@ -3,7 +3,8 @@ Model providers: list them with their keys (like `docker context ls`)
 Usage: ooz provider [OPTIONS] <COMMAND>
 
 Commands:
-  ls  List built-in providers and those in ooz.toml: URL, key variable and whether .env sets it, how cost is known
+  ls    List built-in providers and those in ooz.toml: URL, key variable and whether .env sets it, how cost is known
+  test  Two real calls to a model, shaped as the proxy shapes them: a streamed tool call, then the answer to the tool's result. Checks the URL, the key, the model name, tool calls, usage in streams and cost (cents)
 
 Options:
   -h, --help  Print help

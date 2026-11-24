@@ -573,6 +573,14 @@ impl Acc {
     }
 }
 
+/// One assistant message (`{message, finish_reason, usage, model, provider, id}`) from a whole streamed answer.
+pub fn assemble_stream(body: &[u8]) -> Value {
+    let mut a = Acc::default();
+    a.feed(body);
+    a.feed(b"\n");
+    a.response()
+}
+
 /// Run the proxy until `shutdown` resolves.
 pub async fn serve(
     cfg: ProxyConfig,
