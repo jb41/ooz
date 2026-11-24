@@ -1,0 +1,36 @@
+# Test project: Hermes as a daemon harness on E2B, for the RAM freeze tests before milestone 2.
+# A copy of the ooz binary in bin/ and of the bridge builds in bridge/ (OOZ_BRIDGE_DIR), own ports, .env -> ooz's.
+
+[defaults]
+backend = "e2b"
+model = "openrouter/deepseek/deepseek-v4.1-flash-1017"
+harness = "hermes"
+recipe = "hermes"
+
+[limits]
+budget = 0.50
+timeout = "2h"
+
+[backends.e2b]
+cpu = 2
+memory_mb = 2048
+
+[recipes.hermes]
+image = "python:3.12-slim-bookworm"
+workdir = "/root"
+setup = [
+  "apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends git curl ca-certificates >/dev/null",
+]
+
+# Hermes as Nous Research ships it (official installer), plus only the ooz wiring in hermes-start.sh.
+[harnesses.hermes]
+install = "cd /root && curl -fsSL https://hermes-agent.nousresearch.com/install.sh | HOME=/root bash -s -- --non-interactive > /tmp/hermes-install.log 2>&1"
+command = "sh /opt/ooz/hermes-start.sh"
+files = { "/opt/ooz/hermes-start.sh" = "hermes-start.sh" }
+source = "https://github.com/NousResearch/hermes-agent"
+
+[daemon]
+listen = "127.0.0.1:7817"
+
+[proxy]
+listen = "127.0.0.1:7818"

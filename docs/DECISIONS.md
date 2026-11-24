@@ -227,9 +227,9 @@ What it means for milestone 2:
   connection") and the next connection works at once; nothing hangs until a timeout. So the daemon freezes only at a
   quiet moment (no calls in flight), as planned, and `ooz-bridge relay` owns the machine's connection to the proxy:
   it reconnects after a wake and retries a call cut by a freeze, so the harness, which talks to the relay over
-  localhost inside the machine, does not see the drop (a localhost connection stays inside the frozen machine; not
-  tested yet). For "Fork self" (BACKLOG.md): on E2B the freeze also cuts the `ooz-bridge fork` call that asked for it,
-  so the daemon answers first and freezes after.
+  localhost inside the machine, does not see the drop (a loopback connection survives a freeze: see the cron test
+  below). For "Fork self" (BACKLOG.md): on E2B the freeze also cuts the `ooz-bridge fork` call that asked for it, so
+  the daemon answers first and freezes after.
 - **Copies are identical in memory.** The same secret in all four copies, so every copy holds its parent's session
   token: the relay with a new token per copy is required, as planned.
 - **Sleep is cheap in time.** Freeze and wake take under a second each, so a daemon harness can sleep at every quiet
@@ -239,7 +239,56 @@ What it means for milestone 2:
   `holds: ["disk", "ram"]`; the daemon does not ask for it yet. `fork(count)` fits "fork self" with RAM: one freeze for
   up to 20 copies.
 
-Not tested: inbound HTTP to a server in the machine (E2B's edge answered 403 already on the original machine, before
-any freeze; a restored copy has a new sandbox id, so a new address anyway); the Cloudflare tunnel to our proxy (an idle
-connection to Google stood in); the path through the daemon and the plugin; a real daemon harness (Hermes); the cron
-daemon; large memory; sleep longer than a minute.
+### Cron, Hermes and E2B's limits (tested the same day)
+
+The scripts and the Hermes test project: `plugins/ooz-world-e2b/ram-tests/` (README there).
+
+**Cron inside the machine after waking** (`ram_cron.py`; Debian 12, cron 3.0pl1-162). One snapshot, taken right
+after cron's minute check; copies woken later, each a little before a job:
+
+| copy | asleep | woken before the job | the job | jobs whose time passed while it slept |
+|---|---|---|---|---|
+| c1 | 3.4 min | 30 s | ran 26 s late | all ran on waking; the every-minute job once per missed minute |
+| c2 | 22.4 min | 90 s | on time | every fixed-time job ran on waking; the every-minute job once |
+| c3 | about 4 h | 90 s | pending (12:58 UTC) | pending |
+
+- Cron waits for the next minute on the monotonic clock, so after waking it first finishes the wait it began before
+  the freeze (up to 60 s), then looks at the time. So the daemon wakes a machine at least 60 s before a job; we use
+  90 s. Woken 30 s before, the job ran 26 s late.
+- Cron runs the fixed-time jobs it slept through (Debian's cron treats a forward jump under 3 hours like a
+  daylight-saving change). A machine woken by the alarm misses nothing; one woken early by a message also runs the jobs
+  it missed. Sleeps over 3 hours: c3.
+- A loopback TCP connection opened before the freeze kept working after both wakes (the same port, no error), so the
+  harness's connection to `ooz-bridge relay` over localhost survives a sleep.
+
+**Hermes as a daemon harness** (`hermes_ram.py`): Hermes v0.23.4 from its official installer, `hermes gateway run` as
+the session command, under a copy of the ooz binary on its own ports; DeepSeek V4.1 Flash through the ooz proxy and
+the Cloudflare tunnel; a 2 vCPU / 2 GiB machine with 490 MiB used, Hermes itself 320 MiB. Two runs.
+
+- Wiring: Hermes reads the model from `OPENAI_BASE_URL` / `OPENAI_API_KEY`, which ooz already sets for every harness,
+  plus `model.provider custom` and `model.base_url` in its config (`hermes config set`). Its API server, an
+  OpenAI-compatible chat endpoint, listens on localhost inside the machine and starts only with a key of 16 or more
+  characters. It served as the channel: messages reach Hermes from inside the machine, with no inbound traffic. The
+  same path can carry ooz's doorbell into Hermes.
+- Freeze 1.4 s and 0.5 s, wake 5.8 s and 1.4 s. After waking: the same Hermes process; its API answered within 27 s in
+  the first run and within 3 s in the second.
+- Hermes's own scheduler keeps its jobs in `~/.hermes/cron/jobs.json` with `next_run_at` as a wall-clock time
+  (`2026-11-24T09:23:00+00:00`) and checks them every 60 s on the monotonic clock. After the wake both jobs ran and
+  Hermes booked both "on time": the one due while the machine slept ran 16 s after waking, the one due 90 s after
+  waking ran 42 s late (within Hermes's own 60 s check). For a job missed by more than its grace window, Hermes runs one
+  catch-up by default (`cron.catch_up_missed`).
+- Every model call after the wake (both jobs and a chat) went through the proxy and the tunnel with no error or retry
+  in Hermes's logs, using the source's session token, which the relay replaces in milestone 2.
+- For the daemon: a Hermes machine wakes at the earliest `next_run_at` in `jobs.json` (and the system crontab, if
+  any), minus 90 s. Hermes installs in 2 min and takes 2.9 GB of disk; `ooz create` of it took 5 min.
+
+**E2B's limits** (docs.e2b.dev and e2b.dev/pricing, read 2026-11-24): disk is free, and no page puts a price on stored
+snapshots or paused machines; a paused machine is kept with no time limit; no limit on the number, size or age of
+snapshots is stated; pausing takes about 4 s per GiB of RAM and resuming about 1 s; forks must fit under the
+concurrent-machine limit (10 on Hobby, 100 on Pro); one machine runs at most 1 h at a stretch on Hobby and 24 h on Pro
+(a pause and resume starts the count again). No page says anything about clocks after a resume. So snapshots from
+frequent sleeps cost nothing as far as the docs say, and a daemon harness on Hobby must sleep at least once an hour.
+
+Not tested: inbound HTTP to a server in the machine (E2B's edge answered 403 already before any freeze; not needed:
+rings go to the daemon and Hermes's channel works inside the machine); RAM freeze driven by the daemon and the plugin
+(the scripts call the SDK); machines with several GB in memory; sleeps over a night.
