@@ -1,0 +1,14 @@
+Model providers: list them with their keys (like `docker context ls`)
+
+Usage: ooz provider [OPTIONS] <COMMAND>
+
+Commands:
+  ls  List built-in providers and those in ooz.toml: URL, key variable and whether .env sets it, how cost is known
+
+Options:
+  -h, --help  Print help
+
+Global options:
+  -C <DIR>     Run as if started in DIR
+      --json   Print JSON instead of text
+  -q, --quiet  Print only IDs

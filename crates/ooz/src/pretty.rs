@@ -467,3 +467,60 @@ pub fn diff_stat(v: &Value) {
         parts.join(", ")
     );
 }
+
+/// `ooz provider ls`: one row per provider, like `docker context ls`.
+pub fn providers(v: &Value) {
+    let rows: Vec<[String; 5]> = v
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|x| {
+            let key = match (s(x, "/key_env"), x["key_set"].as_bool() == Some(true)) {
+                ("", _) => "-".to_string(),
+                (k, true) => format!("{k} (set)"),
+                (k, false) => format!("{k} (missing)"),
+            };
+            let cost = match s(x, "/cost") {
+                "reported" => "reported by the provider",
+                "free" => "free (local)",
+                _ => "none: set [prices]",
+            };
+            [
+                s(x, "/name").to_string(),
+                s(x, "/url").to_string(),
+                key,
+                cost.to_string(),
+                s(x, "/source").to_string(),
+            ]
+        })
+        .collect();
+    let head = ["NAME", "URL", "KEY", "COST", "SOURCE"];
+    let w: Vec<usize> = (0..head.len())
+        .map(|i| {
+            rows.iter()
+                .map(|r| r[i].chars().count())
+                .chain([head[i].len()])
+                .max()
+                .unwrap_or(0)
+        })
+        .collect();
+    let line = |cells: Vec<&str>| {
+        let last = cells.len() - 1;
+        let parts: Vec<String> = cells
+            .iter()
+            .enumerate()
+            .map(|(i, c)| {
+                if i == last {
+                    c.to_string()
+                } else {
+                    format!("{c:<0$}", w[i])
+                }
+            })
+            .collect();
+        println!("{}", parts.join("  "));
+    };
+    line(head.to_vec());
+    for r in &rows {
+        line(r.iter().map(String::as_str).collect());
+    }
+}

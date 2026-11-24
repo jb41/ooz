@@ -97,7 +97,7 @@ workdir replace, setup and files add).
 
 | what | name | details |
 |---|---|---|
-| providers | `openrouter`, `openai`, `anthropic`, `together` | URL and key variable known (`OPENROUTER_API_KEY`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `TOGETHER_API_KEY`); `[providers.X]` overrides or adds |
+| providers | `openrouter`, `openai`, `anthropic`, `together`, `hf`, `deepseek`, `deepinfra`, `fireworks`, `chutes`, `groq`, `cerebras`, `moonshot`, `zai`, `gemini`, `xai`; local `ollama`, `vllm`, `llamacpp`, `lmstudio` (no key) | URL and key variable known (`OPENROUTER_API_KEY`, `HF_TOKEN`, `GROQ_API_KEY`, …: `ooz provider ls` lists them all); `[providers.X]` overrides or adds |
 | harness | `mini-swe-agent` | mini-swe-agent 2.4.6, one-shot; task from `--task`, else `/work/TASK.md`; trajectory in `/var/lib/ooz/trajectory-$OOZ_SESSION_ID.json` |
 | backends | `docker`, `e2b` | world plugins embedded in `ooz`, run with `uv`; `[backends.X] command` adds or replaces one |
 

@@ -283,6 +283,12 @@ no changes. Text files show as a unified diff (up to 100 files of 256 KB each; n
         re: Option<String>,
     },
 
+    /// Model providers: list them with their keys (like `docker context ls`)
+    Provider {
+        #[command(subcommand)]
+        cmd: ProviderCmd,
+    },
+
     /// Show help for a command or a topic, e.g. `ooz help run`, `ooz help providers`
     Help {
         /// A command or a topic (listed at the end of `ooz --help`); none = this overview
@@ -294,6 +300,12 @@ no changes. Text files show as a unified diff (up to 100 files of 256 KB each; n
 /// The CLI definition with the help topics listed after the typical flow.
 pub fn cli_command() -> clap::Command {
     Cli::command().after_help(format!("{FLOW}\n\n{}", help::topic_list().trim_end()))
+}
+
+#[derive(Subcommand)]
+enum ProviderCmd {
+    /// List built-in providers and those in ooz.toml: URL, key variable and whether .env sets it, how cost is known
+    Ls,
 }
 
 #[derive(clap::Args)]
@@ -654,6 +666,9 @@ async fn run() -> Result<()> {
         return help::show(cli_command(), what.as_deref());
     }
     let p = Project::find(&dir)?;
+    if let Cmd::Provider { cmd } = &cli.cmd {
+        return provider(&p, &out, cmd).await;
+    }
     match cli.cmd {
         Cmd::Up {
             services,
@@ -672,6 +687,29 @@ async fn run() -> Result<()> {
             command(&p, &c, &out, cmd).await
         }
     }
+}
+
+/// `ooz provider …`: works from ooz.toml and .env, without the daemon.
+async fn provider(p: &Project, out: &Out, cmd: &ProviderCmd) -> Result<()> {
+    match cmd {
+        ProviderCmd::Ls => {
+            let rows: Vec<Value> = p
+                .providers()
+                .into_iter()
+                .map(|i| {
+                    let key = &i.cfg.key_env;
+                    let set = !key.is_empty() && ooz_types::local::var(&p.env, key).is_some_and(|v| !v.is_empty());
+                    json!({
+                        "name": i.name, "url": i.cfg.url, "key_env": key, "key_set": set, "source": i.source,
+                        "cost": project::cost_source(&i.cfg.url),
+                    })
+                })
+                .collect();
+            let v = Value::Array(rows);
+            out.show(&v, |v| ids_of(v, "/name"), pretty::providers);
+        }
+    }
+    Ok(())
 }
 
 /// `ooz down`: running sessions are stopped first (`--stop`), left running for the next `ooz up` to re-attach
@@ -1162,6 +1200,7 @@ async fn command(p: &Project, c: &Client, out: &Out, cmd: Cmd) -> Result<()> {
         | Cmd::Down { .. }
         | Cmd::Logs { .. }
         | Cmd::Status
+        | Cmd::Provider { .. }
         | Cmd::Help { .. } => {
             unreachable!()
         }

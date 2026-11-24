@@ -17,17 +17,32 @@ assistant messages and strict providers reject.
 
 ## Built in
 
-| provider | URL | key variable in `.env` |
-|---|---|---|
-| `openrouter` | `https://openrouter.ai/api/v1` | `OPENROUTER_API_KEY` |
-| `openai` | `https://api.openai.com/v1` | `OPENAI_API_KEY` |
-| `anthropic` | `https://api.anthropic.com/v1` (Anthropic's OpenAI-compatible endpoint) | `ANTHROPIC_API_KEY` |
-| `together` | `https://api.together.xyz/v1` | `TOGETHER_API_KEY` |
+| provider | URL | key variable in `.env` | what for |
+|---|---|---|---|
+| `openrouter` | `https://openrouter.ai/api/v1` | `OPENROUTER_API_KEY` | every model, routing between hosts; reports each call's cost |
+| `openai` | `https://api.openai.com/v1` | `OPENAI_API_KEY` | OpenAI's models |
+| `anthropic` | `https://api.anthropic.com/v1` | `ANTHROPIC_API_KEY` | Claude, through Anthropic's OpenAI-compatible endpoint |
+| `together` | `https://api.together.xyz/v1` | `TOGETHER_API_KEY` | open-weight models |
+| `hf` | `https://router.huggingface.co/v1` | `HF_TOKEN` | Hugging Face Inference Providers: one key, many hosts, no markup; `model:cheapest`, `model:fastest` |
+| `deepseek` | `https://api.deepseek.com` | `DEEPSEEK_API_KEY` | DeepSeek from DeepSeek; half price off-peak |
+| `deepinfra` | `https://api.deepinfra.com/v1/openai` | `DEEPINFRA_API_KEY` | low prices for DeepSeek, GLM, Kimi, Llama |
+| `fireworks` | `https://api.fireworks.ai/inference/v1` | `FIREWORKS_API_KEY` | a wide open-weight catalog |
+| `chutes` | `https://llm.chutes.ai/v1` | `CHUTES_API_KEY` | cheap Kimi and GLM |
+| `groq` | `https://api.groq.com/openai/v1` | `GROQ_API_KEY` | fast gpt-oss |
+| `cerebras` | `https://api.cerebras.ai/v1` | `CEREBRAS_API_KEY` | fast gpt-oss and Qwen |
+| `moonshot` | `https://api.moonshot.ai/v1` | `MOONSHOT_API_KEY` | Kimi from Moonshot |
+| `zai` | `https://api.z.ai/api/paas/v4` | `ZAI_API_KEY` | GLM from Z.ai |
+| `gemini` | `https://generativelanguage.googleapis.com/v1beta/openai` | `GEMINI_API_KEY` | Gemini, through Google's OpenAI-compatible endpoint |
+| `xai` | `https://api.x.ai/v1` | `XAI_API_KEY` | Grok; reports each call's cost |
+| `ollama`, `vllm`, `llamacpp`, `lmstudio` | `http://localhost:11434/v1`, `:8000/v1`, `:8080/v1`, `:1234/v1` | none | a model on your computer |
 
-A built-in provider needs only its key in `.env` next to `ooz.toml`:
+`ooz provider ls` prints this list with the providers your `ooz.toml` adds, whether each key is set, and how its
+cost is known. A built-in provider needs only its key in `.env` next to `ooz.toml`:
 
 ```sh
-echo 'OPENROUTER_API_KEY=sk-or-…' >> .env      # then restart `ooz up`: the proxy reads .env at start
+echo 'GROQ_API_KEY=gsk_…' >> .env      # then restart `ooz up`: the proxy reads .env at start
+ooz provider ls
+ooz create --model groq/openai/gpt-oss-120b --label fast
 ```
 
 ## Another provider: `[providers.NAME]`

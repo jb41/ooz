@@ -57,6 +57,29 @@ fn main() {
         p.root.join(".ooz/plugins/conformance.py").is_file(),
         "ooz up writes the conformance check next to the plugins"
     );
+    let providers = p.json(&["provider", "ls"]);
+    let row = |n: &str| {
+        providers
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["name"] == n)
+            .cloned()
+            .unwrap_or_default()
+    };
+    assert_eq!(
+        (row("up")["source"].as_str(), row("up")["key_set"].as_bool()),
+        (Some("ooz.toml"), Some(true))
+    );
+    assert_eq!(row("nokey")["key_set"], false);
+    assert_eq!(
+        (
+            row("groq")["source"].as_str(),
+            row("llamacpp")["cost"].as_str()
+        ),
+        (Some("built in"), Some("free"))
+    );
+    println!("ok   provider ls: built-in and ooz.toml providers, keys set or missing");
     let n0 = create(&p);
     stop_reasons_and_proxy(&p, &up, &n0);
     fork_judge_label(&p);

@@ -287,20 +287,82 @@ pub fn parse_duration(s: &str) -> Result<u64> {
     Ok(total)
 }
 
+/// Built-in providers: name, OpenAI-compatible base URL, key variable in `.env` ("" = none, local servers).
+/// `[providers.NAME]` in ooz.toml adds others or replaces one. URLs from the providers' docs (checked 2026-11-23).
+pub const BUILTIN_PROVIDERS: &[(&str, &str, &str)] = &[
+    (
+        "openrouter",
+        "https://openrouter.ai/api/v1",
+        "OPENROUTER_API_KEY",
+    ),
+    ("openai", "https://api.openai.com/v1", "OPENAI_API_KEY"),
+    (
+        "anthropic",
+        "https://api.anthropic.com/v1",
+        "ANTHROPIC_API_KEY",
+    ),
+    (
+        "together",
+        "https://api.together.xyz/v1",
+        "TOGETHER_API_KEY",
+    ),
+    ("hf", "https://router.huggingface.co/v1", "HF_TOKEN"),
+    ("deepseek", "https://api.deepseek.com", "DEEPSEEK_API_KEY"),
+    (
+        "deepinfra",
+        "https://api.deepinfra.com/v1/openai",
+        "DEEPINFRA_API_KEY",
+    ),
+    (
+        "fireworks",
+        "https://api.fireworks.ai/inference/v1",
+        "FIREWORKS_API_KEY",
+    ),
+    ("chutes", "https://llm.chutes.ai/v1", "CHUTES_API_KEY"),
+    ("groq", "https://api.groq.com/openai/v1", "GROQ_API_KEY"),
+    ("cerebras", "https://api.cerebras.ai/v1", "CEREBRAS_API_KEY"),
+    ("moonshot", "https://api.moonshot.ai/v1", "MOONSHOT_API_KEY"),
+    ("zai", "https://api.z.ai/api/paas/v4", "ZAI_API_KEY"),
+    (
+        "gemini",
+        "https://generativelanguage.googleapis.com/v1beta/openai",
+        "GEMINI_API_KEY",
+    ),
+    ("xai", "https://api.x.ai/v1", "XAI_API_KEY"),
+    ("ollama", "http://localhost:11434/v1", ""),
+    ("vllm", "http://localhost:8000/v1", ""),
+    ("llamacpp", "http://localhost:8080/v1", ""),
+    ("lmstudio", "http://localhost:1234/v1", ""),
+];
+
 pub fn builtin_provider(name: &str) -> Option<ProviderCfg> {
-    let (url, key) = match name {
-        "openrouter" => ("https://openrouter.ai/api/v1", "OPENROUTER_API_KEY"),
-        "openai" => ("https://api.openai.com/v1", "OPENAI_API_KEY"),
-        "anthropic" => ("https://api.anthropic.com/v1", "ANTHROPIC_API_KEY"),
-        "together" => ("https://api.together.xyz/v1", "TOGETHER_API_KEY"),
-        _ => return None,
-    };
+    let (_, url, key) = BUILTIN_PROVIDERS.iter().find(|(n, _, _)| *n == name)?;
     Some(ProviderCfg {
-        url: url.into(),
-        key_env: key.into(),
+        url: (*url).into(),
+        key_env: (*key).into(),
         api: d_api(),
         params: toml::Table::new(),
     })
+}
+
+/// Whether a provider's responses carry the cost of each call (so the budget needs no prices): OpenRouter's
+/// `usage.cost`, xAI's `usage.cost_in_usd_ticks`. Local servers cost nothing.
+pub fn cost_source(url: &str) -> &'static str {
+    if url.contains("openrouter.ai") || url.contains("api.x.ai") {
+        "reported"
+    } else if url.starts_with("http://localhost") || url.starts_with("http://127.0.0.1") {
+        "free"
+    } else {
+        "none"
+    }
+}
+
+/// One row of `ooz provider ls`.
+pub struct ProviderInfo {
+    pub name: String,
+    pub cfg: ProviderCfg,
+    /// built in, ooz.toml, or ooz.toml replacing a built-in one
+    pub source: &'static str,
 }
 
 impl Project {
@@ -386,16 +448,53 @@ impl Project {
             .split_once('/')
             .filter(|(p, n)| !p.is_empty() && !n.is_empty())
             .ok_or_else(|| anyhow!("model {spec:?} must be provider/name, e.g. openrouter/deepseek/deepseek-v4.1-flash-1017\n→ ooz help providers"))?;
-        let p = self.cfg.providers.get(provider).cloned().or_else(|| builtin_provider(provider)).ok_or_else(|| {
-            anyhow!(
-                "unknown provider {provider:?}: built in are openrouter, openai, anthropic, together; \
-                 add [providers.{provider}] with url and key_env to {FILE}\n→ ooz help providers"
-            )
-        })?;
+        let p = self
+            .cfg
+            .providers
+            .get(provider)
+            .cloned()
+            .or_else(|| builtin_provider(provider))
+            .ok_or_else(|| {
+                let names: Vec<&str> = BUILTIN_PROVIDERS.iter().map(|(n, _, _)| *n).collect();
+                anyhow!(
+                    "unknown provider {provider:?}: built in are {}; \
+                 add [providers.{provider}] with url and key_env to {FILE}\n→ ooz help providers",
+                    names.join(", ")
+                )
+            })?;
         Ok(serde_json::json!({
             "provider": provider, "api": p.api, "url": p.url, "name": name, "key_env": p.key_env,
             "params": serde_json::to_value(&p.params)?,
         }))
+    }
+
+    /// Built-in providers, then the ones ooz.toml adds; a table with a built-in name replaces it.
+    pub fn providers(&self) -> Vec<ProviderInfo> {
+        let mut out: Vec<ProviderInfo> = BUILTIN_PROVIDERS
+            .iter()
+            .map(|(n, _, _)| match self.cfg.providers.get(*n) {
+                Some(c) => ProviderInfo {
+                    name: n.to_string(),
+                    cfg: c.clone(),
+                    source: "ooz.toml (replaces built in)",
+                },
+                None => ProviderInfo {
+                    name: n.to_string(),
+                    cfg: builtin_provider(n).expect("built in"),
+                    source: "built in",
+                },
+            })
+            .collect();
+        for (n, c) in &self.cfg.providers {
+            if builtin_provider(n).is_none() {
+                out.push(ProviderInfo {
+                    name: n.clone(),
+                    cfg: c.clone(),
+                    source: "ooz.toml",
+                });
+            }
+        }
+        out
     }
 
     /// The world for `create`: a named or file recipe, the default recipe, or (when world flags are given without
@@ -634,7 +733,7 @@ pub const INIT_TOML: &str = r#"# ooz project. `ooz up` starts the daemon and the
 
 [defaults]
 backend = "docker"                                    # where machines run: docker, e2b
-model = "openrouter/deepseek/deepseek-v4.1-flash-1017" # provider/name; built in: openrouter, openai, anthropic, together
+model = "openrouter/deepseek/deepseek-v4.1-flash-1017" # provider/name; `ooz provider ls` lists the built-in providers
 harness = "mini-swe-agent"                            # built-in harness, or a [harnesses.NAME] below
 # recipe = "NAME"                                     # a [recipes.NAME] below; without it: image python:3.12-slim-bookworm
 # judge = "NAME"                                      # a [judges.NAME] below

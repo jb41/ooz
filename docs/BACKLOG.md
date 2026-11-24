@@ -72,30 +72,13 @@ a file or as a key in `ooz.toml` (e.g. `[diff] ignore = [...]`). Not now; a cand
 - **ooz.toml:** pin gpt-oss-120b away from AkashML, `or-pinned` without Groq, DeepSeek on the `deepinfra/fp8` +
   `relace/fp4` pair.
 
-## More built-in model providers, then GitHub issues (agreed 2026-11-19, list agreed 2026-11-24)
+## Built-in model providers: test each, then GitHub issues (agreed 2026-11-19, list agreed 2026-11-24)
 
-Today four providers are built in (URL and key variable in the binary): openrouter, openai, anthropic, together.
-Add these so `--model <provider>/<model>` works with only a key in `.env` (Michał 24.11, from the provider research of
-23.11; URLs from the providers' docs, recheck each when it goes in):
-
-| provider | base URL | key variable |
-|---|---|---|
-| Hugging Face router | `https://router.huggingface.co/v1` | `HF_TOKEN` |
-| DeepSeek | `https://api.deepseek.com` | `DEEPSEEK_API_KEY` |
-| DeepInfra | `https://api.deepinfra.com/v1/openai` | `DEEPINFRA_API_KEY` |
-| Fireworks | `https://api.fireworks.ai/inference/v1` | `FIREWORKS_API_KEY` |
-| Chutes | `https://llm.chutes.ai/v1` | to check |
-| Groq | `https://api.groq.com/openai/v1` | `GROQ_API_KEY` |
-| Cerebras | `https://api.cerebras.ai/v1` | `CEREBRAS_API_KEY` |
-| Moonshot (Kimi) | `https://api.moonshot.ai/v1` | `MOONSHOT_API_KEY` |
-| Z.ai (GLM) | `https://api.z.ai/api/paas/v4` | to check |
-| Gemini | `https://generativelanguage.googleapis.com/v1beta/openai/` | `GEMINI_API_KEY` |
-| xAI | `https://api.x.ai/v1` | `XAI_API_KEY` |
-| local presets | Ollama `http://localhost:11434/v1`, vLLM `:8000`, llama.cpp (check the default port), LM Studio `:1234` | none |
-
-Test what can be tested; Michał makes accounts for the rest, then each gets the `ping` harness (two calls, a tool
-call, cents or less) and `ooz provider test`. Left as recipes in `ooz help providers`, not built in: Parasail,
-Novita, Baseten, Mistral, DigitalOcean, Vercel AI Gateway, Cloudflare, Alibaba, SambaNova, Nebius.
+Built in since 2026-11-24 (`ooz provider ls`): hf, deepseek, deepinfra, fireworks, chutes, groq, cerebras, moonshot,
+zai, gemini, xai and local ollama, vllm, llamacpp, lmstudio, next to openrouter, openai, anthropic, together. Left: test
+each with `ooz provider test` once Michał has its key (Chutes' and Z.ai's key variable names are ours, not from their
+docs); left as recipes in `ooz help providers`, not built in: Parasail, Novita, Baseten, Mistral, DigitalOcean, Vercel
+AI Gateway, Cloudflare, Alibaba, SambaNova, Nebius.
 
 Budget without a cost field (agreed 2026-11-24): only OpenRouter (`usage.cost`) and xAI (`usage.cost_in_usd_ticks`)
 report a call's cost. When a response has none, the proxy computes it from the tokens and `prices` on the provider

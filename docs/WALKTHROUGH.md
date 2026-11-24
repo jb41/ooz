@@ -38,7 +38,8 @@ cat ooz.toml                                                    # read it: defau
 ```
 
 `~/ooz-play` is now the project: `ooz.toml` says what to build and run, `.ooz/` (made on first `ooz up`) is the store.
-`ooz help ooz.toml` explains every key in it; `ooz --help` lists the commands and the other help topics.
+`ooz help ooz.toml` explains every key in it; `ooz --help` lists the commands and the other help topics;
+`ooz provider ls` shows the model providers ooz knows and whether `.env` has their keys.
 Every terminal below works in `~/ooz-play` with the PATH above. Remove stores from older ooz versions first: their
 records do not load any more.
 

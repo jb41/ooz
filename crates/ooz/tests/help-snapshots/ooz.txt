@@ -6,30 +6,31 @@ A session is one run of the harness from a node; when it ends, the machine is fr
 Usage: ooz [OPTIONS] <COMMAND>
 
 Commands:
-  init     Create ooz.toml and .ooz/ in this directory
-  up       Start the daemon and the model proxy
-  down     Stop what `ooz up` started
-  logs     Show daemon and proxy logs
-  status   Show services, addresses and the store
-  create   Build a machine, install a harness, freeze it into a node
-  run      Run the harness from a node; prints the new node when it ends
-  fork     Run several sessions from one node, optionally with another model or harness
-  stop     Stop running sessions (they still freeze into nodes)
-  wait     Watch sessions until they end and print their nodes (starts nothing)
-  judge    Score nodes with a test command run in fresh copies of their machines
-  label    Point a name at a node, or list names
-  note     Pin a note to a node
-  ls       List nodes (the tip of each lineage by default)
-  show     Show a node, session, entry or note and what is linked to it
-  lineage  Show the nodes from the first one to NODE
-  history  Show the conversation recorded for a node
-  diff     Show what changed on disk between two nodes, like `git diff`
-  ps       List sessions (running by default)
-  log      List records in the order they were written
-  cat      Print a stored file
-  viz      Write an HTML page that explores the store
-  post     Post a message to a #channel or an @agent
-  help     Show help for a command or a topic, e.g. `ooz help run`, `ooz help providers`
+  init      Create ooz.toml and .ooz/ in this directory
+  up        Start the daemon and the model proxy
+  down      Stop what `ooz up` started
+  logs      Show daemon and proxy logs
+  status    Show services, addresses and the store
+  create    Build a machine, install a harness, freeze it into a node
+  run       Run the harness from a node; prints the new node when it ends
+  fork      Run several sessions from one node, optionally with another model or harness
+  stop      Stop running sessions (they still freeze into nodes)
+  wait      Watch sessions until they end and print their nodes (starts nothing)
+  judge     Score nodes with a test command run in fresh copies of their machines
+  label     Point a name at a node, or list names
+  note      Pin a note to a node
+  ls        List nodes (the tip of each lineage by default)
+  show      Show a node, session, entry or note and what is linked to it
+  lineage   Show the nodes from the first one to NODE
+  history   Show the conversation recorded for a node
+  diff      Show what changed on disk between two nodes, like `git diff`
+  ps        List sessions (running by default)
+  log       List records in the order they were written
+  cat       Print a stored file
+  viz       Write an HTML page that explores the store
+  post      Post a message to a #channel or an @agent
+  provider  Model providers: list them with their keys (like `docker context ls`)
+  help      Show help for a command or a topic, e.g. `ooz help run`, `ooz help providers`
 
 Options:
   -h, --help     Print help

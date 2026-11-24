@@ -92,7 +92,7 @@ node, so a node never changes when you edit a file later. To use an edited harne
 
 | what | names | more |
 |---|---|---|
-| providers | `openrouter`, `openai`, `anthropic`, `together` | `ooz help providers` |
+| providers | `openrouter`, `openai`, `anthropic`, `together`, `hf`, `deepseek`, `deepinfra`, `fireworks`, `chutes`, `groq`, `cerebras`, `moonshot`, `zai`, `gemini`, `xai`, and local `ollama`, `vllm`, `llamacpp`, `lmstudio` | `ooz help providers`, `ooz provider ls` |
 | harness | `mini-swe-agent` | `ooz help harnesses` |
 | backends | `docker`, `e2b` | `ooz help backends` |
 
