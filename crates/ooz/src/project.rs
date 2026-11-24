@@ -761,7 +761,7 @@ pub const INIT_TOML: &str = r#"# ooz project. `ooz up` starts the daemon and the
 # Every value below is the default; delete what you do not change.
 
 [defaults]
-backend = "docker"                                    # where machines run: docker, e2b
+backend = "docker"                                    # where machines run; `ooz backend ls` lists them
 model = "openrouter/deepseek/deepseek-v4.1-flash-1017" # provider/name; `ooz provider ls` lists the built-in providers
 harness = "mini-swe-agent"                            # built-in harness, or a [harnesses.NAME] below
 # recipe = "NAME"                                     # a [recipes.NAME] below; without it: image python:3.12-slim-bookworm

@@ -351,7 +351,7 @@ struct CreateArgs {
     /// Where the harness and the judge run [default: /work]
     #[arg(long, help_heading = "World")]
     workdir: Option<String>,
-    /// Where machines run: docker, e2b [default: defaults.backend]
+    /// Where machines run: a built-in backend or a [backends.NAME] (`ooz backend ls`) [default: defaults.backend]
     #[arg(long, help_heading = "World")]
     backend: Option<String>,
     /// Harness: built-in (mini-swe-agent), [harnesses.NAME] or a TOML file [default: defaults.harness]

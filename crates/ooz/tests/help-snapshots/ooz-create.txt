@@ -13,7 +13,7 @@ World:
       --setup <CMD>         Run once while building, as root (repeatable)
       --file <LOCAL:PATH>   Copy a local file into the machine (repeatable)
       --workdir <WORKDIR>   Where the harness and the judge run [default: /work]
-      --backend <BACKEND>   Where machines run: docker, e2b [default: defaults.backend]
+      --backend <BACKEND>   Where machines run: a built-in backend or a [backends.NAME] (`ooz backend ls`) [default: defaults.backend]
 
 Harness:
       --harness <NAME|FILE>  Harness: built-in (mini-swe-agent), [harnesses.NAME] or a TOML file [default: defaults.harness]
