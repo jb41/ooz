@@ -1,6 +1,6 @@
 # Agent fork store: visualization sources
 
-Visualization: https://claude.ai/artifact/WRHqWLAw9vaeXmcdbfb3hn (version 6, 2026-11-18: English).
+Visualization: https://claude.ai/artifact/WRHqWLAw9vaeXmcdbfb3hn (version 7, 2026-11-24: current names: daemon, proxy, `OOZ_*`).
 
 - `gen.py` generates an example store (part A: Claude Code in a box, fork ×3, judge; part B: Hermes with an alarm
   and a doorbell) and fills the template with that data.

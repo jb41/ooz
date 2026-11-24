@@ -159,30 +159,30 @@ footer{color:var(--muted);font-size:12px;border-top:1px solid var(--line);paddin
     <h1>Agent fork store</h1>
     <p>Two examples side by side. Top: Claude Code in a box does a bash task: a node after each
       <code>claude -p</code>, then three copies from one node and a judge made of hidden tests. Bottom: Hermes as a
-      daemon: it falls asleep when idle, an alarm from its crontab wakes it, and later a doorbell, i.e. a message. Step
+      daemon harness: it falls asleep when idle, an alarm from its crontab wakes it, and later a doorbell, i.e. a message. Step
       through, click nodes, entries and any ID.</p>
     <div class="who-map" aria-label="Who does what">
       <article><h4>Machine at the provider</h4><ul>
         <li>harness installed with its official install command, runs its own loop</li>
         <li>its cron, files and memory</li>
-        <li><code>ooz-bridge</code>: an MCP server started by the harness, plus a CLI for the agent; daemons also run <code>ooz-bridge relay</code></li>
-        <li>session token: one-shot harnesses get it directly as the key, daemons through the relay</li></ul></article>
-      <article><h4>Proxy · <code>ooz-proxy</code></h4><ul>
+        <li><code>ooz-bridge</code>: an MCP server started by the harness, plus a CLI for the agent; daemon harnesses also run <code>ooz-bridge relay</code></li>
+        <li>session token: one-shot harnesses get it directly as the key, daemon harnesses through the relay</li></ul></article>
+      <article><h4>Proxy · <code>ooz up</code></h4><ul>
         <li>the only place with real keys</li>
         <li>knows from the token which session is calling, enforces its limit</li>
         <li>writes every call as entries (OpenAI Chat; translates from Anthropic)</li>
         <li>swaps the model, sees quiet moments</li></ul></article>
-      <article><h4>Core · <code>oozd</code></h4><ul>
+      <article><h4>Daemon · <code>ooz up</code></h4><ul>
         <li>store: nodes, entries, sessions, notes, labels, blobs</li>
         <li>start, freeze, fork and stop of machines at the provider</li>
         <li>alarm (crontab, agent requests) and doorbell (messages)</li>
         <li>does not drive turns</li></ul></article>
       <article><h4>Outside</h4><ul>
-        <li>sandbox provider: E2B, Daytona, own QEMU, through <code>ooz-world-*</code> plugins</li>
-        <li>model: our own inference server or OpenRouter</li>
-        <li>judges and rules call the core like any other client</li></ul></article>
+        <li>sandbox provider: E2B, Daytona, Modal, local Docker…, through <code>ooz-world-*</code> plugins</li>
+        <li>model: OpenRouter and other providers, or your own endpoint</li>
+        <li>judges and rules call the daemon like any other client</li></ul></article>
     </div>
-    <p class="flow">one-shot harness → proxy directly (session token as the key) · daemon after a fork from RAM → <code>ooz-bridge relay</code> on localhost attaches the new token → proxy: session, limit, real key, entries written → model</p>
+    <p class="flow">one-shot harness → proxy directly (session token as the key) · daemon harness after a fork from RAM → <code>ooz-bridge relay</code> on localhost attaches the new token → proxy: session, limit, real key, entries written → model</p>
     <div class="legend" aria-label="Record types">
       <div><span class="chip t-node">node</span><span>a frozen moment; immutable</span></div>
       <div><span class="chip t-entry">entry</span><span>an OpenAI message from harness traffic; chained by prev</span></div>
@@ -195,18 +195,18 @@ footer{color:var(--muted);font-size:12px;border-top:1px solid var(--line);paddin
       <summary>What changed since version 1, and the rules</summary>
       <div class="cols2">
         <ul>
-          <li><b>The harness lives in the machine and runs its own loop.</b> The core does not know what a turn is.</li>
+          <li><b>The harness lives in the machine and runs its own loop.</b> The daemon does not know what a turn is.</li>
           <li><b>The proxy writes entries:</b> each model call is the new messages from the request plus the response. A tool result shows up only in the next request.</li>
-          <li><b>Node history is a list of conversations.</b> A daemon runs several at once (chat, cron job, the 1337 channel). The proxy assigns a call to a conversation by their shared prefix.</li>
-          <li><b>A node after every finished</b> <code>claude -p</code> (disk only). For a daemon, when RAM is frozen at a quiet moment.</li>
+          <li><b>Node history is a list of conversations.</b> A daemon harness runs several at once (chat, cron job, the Telegram channel). The proxy assigns a call to a conversation by their shared prefix.</li>
+          <li><b>A node after every finished</b> <code>claude -p</code> (disk only). For a daemon harness, when RAM is frozen at a quiet moment.</li>
           <li><b>Alarm</b> is a <code>kind: wake</code> note (from the crontab or from an agent request over MCP). <b>Doorbell</b> is a message to a sleeping agent. The session records in <code>data.trigger</code> what woke it.</li>
           <li><b>The harness's stdout and stderr</b> go to a session blob, the exit code to the stop record.</li>
         </ul>
         <ul>
-          <li><b>by</b>: <code>user:name</code>, <code>session:ID</code> (the agent in that session), <code>rule:name</code>, <code>judge:name</code>, <code>core</code> (freezes, alarm, doorbell).</li>
+          <li><b>by</b>: <code>user:name</code>, <code>session:ID</code> (the agent in that session), <code>rule:name</code>, <code>judge:name</code>, <code>daemon</code> (freezes, alarm, doorbell).</li>
           <li><b>Nothing changes and nothing disappears.</b> A change is a new record; the exception is cleanup of snapshots and blobs.</li>
           <li><b>Entry content comes only from harness traffic</b> or from an explicit edit in a fork.</li>
-          <li><b>Only the core writes</b> (and the proxy on its behalf); indexes are a cache.</li>
+          <li><b>Only the daemon writes</b> (and the proxy on its behalf); indexes are a cache.</li>
           <li><b>An agent's name is a label</b> that follows its path (<code>advance</code> in the session).</li>
         </ul>
       </div>
@@ -417,9 +417,9 @@ const GLOSS = {
         ['why','Optional intent, written at fork time.'],
         ['model','Where the proxy routes calls: format, URL, name, and the name of the variable that holds the key on the proxy side.'],
         ['harness','Where to get the harness and how to run it; api is the format it speaks (the proxy translates); bridge is our entry points into the machine.'],
-        ['history','List of conversation heads, most recent first. Empty list: the model has not been called yet. A daemon has several conversations at once.'],
+        ['history','List of conversation heads, most recent first. Empty list: the model has not been called yet. A daemon harness has several conversations at once.'],
         ['world','Snapshot handle at the provider, what it holds (disk or disk+ram) and the recipe to rebuild it.'],
-        ['data','Any extra fields. The core does not read them.']],
+        ['data','Any extra fields. The daemon does not read them.']],
   entry:[['id','Entry ULID.'],
          ['prev','Previous entry in this conversation. null: start of the conversation. Several entries with the same prev: a branch.'],
          ['by','The session whose traffic produced the entry, or the author of an explicit edit.'],
@@ -433,11 +433,11 @@ const GLOSS = {
          ['label','The name, e.g. an agent\'s name. The latest record with this name wins.'],
          ['node','The node the label points at from now on.'],['data','Any extras.']],
   sessionStart:[['id','Session ID. The stop record points to it in the session field.'],
-                ['by','Who started it: a human, a rule or core (alarm, doorbell).'],['kind','start'],
-                ['from','The node whose snapshot the core restored the machine from.'],
+                ['by','Who started it: a human, a rule or the daemon (alarm, doorbell).'],['kind','start'],
+                ['from','The node whose snapshot the daemon restored the machine from.'],
                 ['sandbox','ID of the running machine at the provider. Lives only until stop.'],
                 ['data','run (what was started), token (ID only), seed, limits, advance, trigger (what woke it: alarm or message).']],
-  sessionStop:[['id','ULID of the stop record.'],['by','core: the core detected the end of the process or idleness.'],['kind','stop'],
+  sessionStop:[['id','ULID of the stop record.'],['by','daemon: the daemon detected the end of the process or idleness.'],['kind','stop'],
                ['session','Session ID, i.e. the start record.'],
                ['reason','exit (the process ended), sleep (put to sleep), limit, killed, error, lost.'],
                ['node','The node written at the end.'],
@@ -582,7 +582,7 @@ function renderAlarm(){
   return `<p class="muted">Agents (labels), their state and next alarm. An alarm is a note with kind: wake; a doorbell is a message to a sleeping agent. The session records in data.trigger what woke it, which also confirms delivery.</p>
     <div class="tablewrap"><table><thead><tr><th>agent</th><th>node</th><th>state</th><th>next alarm</th></tr></thead><tbody>${rows}</tbody></table></div>
     <h3>Wake history</h3>
-    ${evs?`<div class="tablewrap"><table><thead><tr><th>when</th><th>record</th><th>what</th></tr></thead><tbody>${evs}</tbody></table></div>`:'<p class="muted">Nothing yet. The core sets the first alarm in step 15.</p>'}`;
+    ${evs?`<div class="tablewrap"><table><thead><tr><th>when</th><th>record</th><th>what</th></tr></thead><tbody>${evs}</tbody></table></div>`:'<p class="muted">Nothing yet. The daemon sets the first alarm in step 15.</p>'}`;
 }
 function renderBlobs(){
   const bl=R.filter(x=>x.type==='blob'&&vis(x));

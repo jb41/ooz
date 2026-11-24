@@ -1,7 +1,7 @@
 """Fork store, version 2: harness in the machine, entries from the proxy, alarm and doorbell.
 
 Part A: Claude Code in a box, a bash task, a node after each `claude -p`, three copies, judge = hidden tests.
-Part B: Hermes as a daemon: sleeps when idle, alarm from the crontab, doorbell from a message.
+Part B: Hermes as a daemon harness: sleeps when idle, alarm from the crontab, doorbell from a message.
 
 python3 -I gen.py template.html explorer.html
 """
@@ -55,8 +55,8 @@ def step(actor, text):
 
 
 # ---------- config ----------
-DS = {"api": "openai-chat", "url": "https://api.1337mind.com/v1", "name": "deepseek-v4.1-flash",
-      "key_env": "M1337_KEY", "sampling": {"temperature": 0.7}}
+DS = {"api": "openai-chat", "url": "https://openrouter.ai/api/v1", "name": "deepseek/deepseek-v4.1-flash-1017",
+      "key_env": "OPENROUTER_API_KEY", "sampling": {"temperature": 0.7}}
 QW = {"api": "openai-chat", "url": "https://openrouter.ai/api/v1", "name": "qwen/qwen3.8-27b",
       "key_env": "OPENROUTER_API_KEY", "sampling": {"temperature": 0.7}}
 BRIDGE_CC = {"mcp": "/work/.mcp.json (ooz-bridge mcp)", "cli": "/opt/ooz/bin/ooz-bridge", "instructions": "/work/CLAUDE.md"}
@@ -66,15 +66,14 @@ H_CC = {"kind": "script", "where": "inside", "api": "anthropic-messages",
         "source": "https://claude.ai/install.sh", "version": "2.1.x",
         "install": "curl -fsSL https://claude.ai/install.sh | bash",
         "run": "claude -p \"$(cat AGENT_PROMPT.md)\" --dangerously-skip-permissions",
-        "env": {"ANTHROPIC_BASE_URL": "{proxy.url}", "ANTHROPIC_AUTH_TOKEN": "{session.token}",
-                "ANTHROPIC_MODEL": "{model.name}"},
+        "env": {"ANTHROPIC_MODEL": "${OOZ_MODEL_NAME}"},
         "bridge": BRIDGE_CC}
 H_HM = {"kind": "script", "where": "inside", "api": "openai-chat",
         "source": "https://hermes-agent.nousresearch.com/install.sh", "version": "0.22.x",
         "install": "curl -fsSL https://hermes-agent.nousresearch.com/install.sh | bash",
         "run": "hermes gateway",
         "config": {"model.base_url": "http://127.0.0.1:7337/v1", "model.api_key": "dummy",
-                   "model.default": "{model.name}"},
+                   "model.default": "${OOZ_MODEL_NAME}"},
         "bridge": BRIDGE_HM}
 REC_CC = {"image": "e2b-base", "setup": "curl -fsSL https://claude.ai/install.sh | bash && "
           "git clone https://github.com/example/csvsum /work && /opt/ooz/install.sh"}
@@ -82,7 +81,7 @@ REC_HM = {"image": "e2b-base", "tz": "Europe/Warsaw",
           "setup": "curl -fsSL https://hermes-agent.nousresearch.com/install.sh | bash && /opt/ooz/install.sh"}
 CC_SYS = "You are Claude Code, a coding agent… (Claude Code system prompt, about 14 KB, shortened for the example)"
 HM_SYS = "You are Hermes, a personal agent… (Hermes system prompt, shortened for the example)"
-S_DS, S_QW = "deepseek-v4.1-flash-1017", "qwen/qwen3.8-27b"
+S_DS, S_QW = "deepseek/deepseek-v4.1-flash-1017", "qwen/qwen3.8-27b"
 M = "user:michal"
 
 
@@ -145,7 +144,7 @@ def start(alias, step_no, t, by, frm, data):
 
 
 def stop(alias, step_no, t, sid, reason, node_id, data):
-    add("session", alias, step_no, {"id": ulid(t), "by": "core", "kind": "stop", "session": sid,
+    add("session", alias, step_no, {"id": ulid(t), "by": "daemon", "kind": "stop", "session": sid,
                                     "reason": reason, "node": node_id, "data": data})
 
 
@@ -165,7 +164,7 @@ TOOLS_CC = blob("b1", 3, "Claude Code tools (JSON from the request)", json.dumps
         ("mcp__ooz__sleep_until", "Asks to sleep until a given time")]], ensure_ascii=False, indent=1))
 
 # ================= part A: Claude Code in a box =================
-k = step(M, "Michał creates a box for Claude Code. The core builds the machine from the recipe: installs Claude Code with "
+k = step(M, "Michał creates a box for Claude Code. The daemon builds the machine from the recipe: installs Claude Code with "
             "its official install command, clones the repo with the task, adds AGENT_PROMPT.md, ooz-bridge (MCP server and "
             "agent CLI), the MCP config and a few lines in CLAUDE.md. It freezes the disk and shuts the machine down. The "
             "model has not been called yet, so the history of node N0 is an empty list.")
@@ -173,8 +172,8 @@ t = T(16, 9, 0, 0)
 N0 = node("N0", k, t, [], "create", M, DS, H_CC, [], world(snap["N0"], DISK, REC_CC))
 label("L1", k, plus(t, 1), M, "csv-1", N0)
 
-k = step(M, "Michał starts the agent: the core restores the N0 disk, starts claude -p and writes the start of session S1. "
-            "The session gets a token: the core puts it in the variable Claude Code reads its API key from (the store keeps "
+k = step(M, "Michał starts the agent: the daemon restores the N0 disk, starts claude -p and writes the start of session S1. "
+            "The session gets a token: the daemon puts it in the variable Claude Code reads its API key from (the store keeps "
             "only the token ID), and the proxy uses it to know that S1 is calling. From here on Claude Code runs its own loop.")
 S1 = start("S1", k, T(16, 9, 1, 0), M, N0, {"run": H_CC["run"], "token": "tok_7f3a…", "seed": 11,
                                             "limits": {"usd": 0.5, "minutes": 30}, "advance": "csv-1"})
@@ -205,7 +204,7 @@ p = call(k, T(16, 9, 2, 10), bS1, p, [tres(c3, "6 tests: 5 ok, 1 failed (quoted_
          S_DS, {"prompt": 16390, "cached": 16120, "completion": 44, "ms": 1500}, TOOLS_CC, ["e8", "e9"])
 N1_hist = p
 
-k = step("core", "The claude -p process has ended: the proxy has nothing in flight, nothing runs in the machine. The core "
+k = step("daemon", "The claude -p process has ended: the proxy has nothing in flight, nothing runs in the machine. The daemon "
                  "freezes only the disk (Claude Code's memory lives in files) and writes node N1. The process stdout goes to a "
                  "blob, the exit code to the stop record. Label csv-1 moves to N1, the machine goes away.")
 t = T(16, 9, 2, 20)
@@ -293,7 +292,7 @@ note("n5", k, plus(t, 2), RB, N1, "lesson",
      {"text": "S2 won: read the record until the quotes balance, then FPAT. S3 gave up, S4 broke the script with sed."})
 note("n6", k, plus(t, 3), RB, N4, "status", {"status": "dead", "text": "dead branch: 2/8 on hidden tests"})
 
-# ================= part B: Hermes, a daemon with an alarm =================
+# ================= part B: Hermes, a daemon harness with an alarm =================
 TOOLS_HM = blob("b9", 14, "Hermes tools (JSON from the request)", json.dumps([
     {"type": "function", "function": {"name": n, "description": d}} for n, d in [
         ("terminal", "Runs a shell command"), ("execute_code", "Runs code"),
@@ -301,13 +300,13 @@ TOOLS_HM = blob("b9", 14, "Hermes tools (JSON from the request)", json.dumps([
         ("mcp_ooz_sleep_until", "Asks to sleep until a given time")]], ensure_ascii=False, indent=1))
 
 k = step(M, "Michał creates a box for Hermes: install with its official install command, ooz-bridge (MCP, CLI, relay), "
-            "AGENTS.md, time zone Europe/Warsaw. The daemon will be forked from RAM, so Hermes's config holds the ooz-bridge "
+            "AGENTS.md, time zone Europe/Warsaw. Hermes will be forked from RAM, so Hermes's config holds the ooz-bridge "
             "relay address on localhost and a dummy key. Disk snapshot, node H0, label hermes-1.")
 t = T(16, 19, 0, 0)
 H0 = node("H0", k, t, [], "create", M, DS, H_HM, [], world(snap["H0"], DISK, REC_HM))
 label("L5", k, plus(t, 1), M, "hermes-1", H0)
 
-k = step(M, "Session S5 starts: the core restores the machine and runs hermes gateway. It is a daemon: it runs on its own, "
+k = step(M, "Session S5 starts: the daemon restores the machine and runs hermes gateway. It is a daemon harness: it runs on its own, "
             "has its own channel (Telegram) and decides by itself when to call the model.")
 S5 = start("S5", k, T(16, 19, 1, 0), M, H0, {"run": "hermes gateway", "token": "tok_e21d…", "limits": {"usd": 2.0},
                                              "advance": "hermes-1"})
@@ -326,22 +325,22 @@ pA = call(k, T(16, 19, 2, 20), bS5, pA, [tres(c8, "ok")], asst("Done: every day 
           {"prompt": 9380, "cached": 9120, "completion": 19, "ms": 1100}, TOOLS_HM, ["e26", "e27"])
 
 WAKE = "2026-11-17T05:59:30Z"
-k = step("core", "No model calls and no busy processes for 10 minutes. The core reads the crontab from the machine "
+k = step("daemon", "No model calls and no busy processes for 10 minutes. The daemon reads the crontab from the machine "
                  "(0 7 * * *, Europe/Warsaw), adds an alarm for 6:59:30 (a wake note), freezes RAM and disk at a quiet "
                  "moment and writes H1. The session ends with reason: sleep. A sleeping agent costs only snapshot storage.")
 t = T(16, 19, 12, 30)
 H1 = node("H1", k, t, [H0], "play", bS5, DS, H_HM, [pA], world(snap["H1"], RAM, REC_HM))
 label("L6", k, plus(t, 1), bS5, "hermes-1", H1)
-w1 = note("n7", k, plus(t, 2), "core", H1, "wake", {"at": WAKE, "source": "crontab", "line": "0 7 * * * ~/digest.sh",
+w1 = note("n7", k, plus(t, 2), "daemon", H1, "wake", {"at": WAKE, "source": "crontab", "line": "0 7 * * * ~/digest.sh",
                                                     "tz": "Europe/Warsaw"})
 stop("S5·stop", k, plus(t, 3), S5, "sleep", H1, {"calls": 2, "idle_s": 600, "usd": {"model": 0.0019, "sandbox": 0.0310},
                                                  "stdout": blob("b10", k, "gateway log S5", "telegram: 1 message\ncron: added 0 7 * * * ~/digest.sh\n")})
 
-k = step("core", "Alarm. At 6:59:30 (Europe/Warsaw) the core restores H1 with its RAM: the Hermes process carries on from "
-                 "where it was frozen, the machine clock jumps to now. Session S6 has in data.trigger what woke it. The core "
+k = step("daemon", "Alarm. At 6:59:30 (Europe/Warsaw) the daemon restores H1 with its RAM: the Hermes process carries on from "
+                 "where it was frozen, the machine clock jumps to now. Session S6 has in data.trigger what woke it. The daemon "
                  "writes a new token to a file, and ooz-bridge relay attaches it to the calls from Hermes, which still holds "
                  "the old one in memory.")
-S6 = start("S6", k, T(17, 5, 59, 30), "core", H1, {"run": "(resume from RAM)", "token": "tok_33f0…", "limits": {"usd": 2.0},
+S6 = start("S6", k, T(17, 5, 59, 30), "daemon", H1, {"run": "(resume from RAM)", "token": "tok_33f0…", "limits": {"usd": 2.0},
                                                    "advance": "hermes-1", "trigger": {"kind": "alarm", "note": w1}})
 bS6 = "session:" + S6
 
@@ -360,12 +359,12 @@ pB = call(k, T(17, 6, 0, 20), bS6, pB,
           {"prompt": 9310, "cached": 9050, "completion": 48, "ms": 1400}, TOOLS_HM, ["e31", "e32"])
 
 WAKE2 = "2026-11-18T05:59:30Z"
-k = step("core", "Quiet again. The core reads the crontab, sets the alarm for tomorrow, freezes and writes H2. H2's history "
+k = step("daemon", "Quiet again. The daemon reads the crontab, sets the alarm for tomorrow, freezes and writes H2. H2's history "
                  "now has two conversations: B (morning) and A (chat), each with its own head.")
 t = T(17, 6, 11, 0)
 H2 = node("H2", k, t, [H1], "play", bS6, DS, H_HM, [pB, pA], world(snap["H2"], RAM, REC_HM))
 label("L7", k, plus(t, 1), bS6, "hermes-1", H2)
-w2 = note("n8", k, plus(t, 2), "core", H2, "wake", {"at": WAKE2, "source": "crontab", "line": "0 7 * * * ~/digest.sh",
+w2 = note("n8", k, plus(t, 2), "daemon", H2, "wake", {"at": WAKE2, "source": "crontab", "line": "0 7 * * * ~/digest.sh",
                                                     "tz": "Europe/Warsaw"})
 stop("S6·stop", k, plus(t, 3), S6, "sleep", H2, {"calls": 2, "idle_s": 600, "usd": {"model": 0.0016, "sandbox": 0.0308},
                                                  "stdout": blob("b11", k, "gateway log S6", "cron: ~/digest.sh\ntelegram: sent 1 message\n")})
@@ -374,10 +373,10 @@ k = step(M, "Michał writes to the sleeping agent through our store (CLI or dash
             "i.e. the label name. The agent is asleep, so it will not read it by itself.")
 nmsg = note("n9", k, T(17, 11, 0, 0), M, None, "msg", {"to": "hermes-1", "via": "cli", "text": "Add new PRs to the morning summary too."})
 
-k = step("core", "Doorbell. The core sees a message to the sleeping hermes-1, restores H2 and starts S7 with data.trigger "
+k = step("daemon", "Doorbell. The daemon sees a message to the sleeping hermes-1, restores H2 and starts S7 with data.trigger "
                  "pointing at that message (this also confirms it was delivered). The bridge adapter hands it to Hermes "
                  "through its own channel; Hermes treats it as a new conversation C.")
-S7 = start("S7", k, T(17, 11, 0, 5), "core", H2, {"run": "(resume from RAM)", "token": "tok_9be2…", "limits": {"usd": 2.0},
+S7 = start("S7", k, T(17, 11, 0, 5), "daemon", H2, {"run": "(resume from RAM)", "token": "tok_9be2…", "limits": {"usd": 2.0},
                                                   "advance": "hermes-1", "trigger": {"kind": "msg", "notes": [nmsg]}})
 bS7 = "session:" + S7
 
@@ -387,26 +386,26 @@ k = step(bS7, "Hermes adds PRs to digest.sh and replies as usual, in its own cha
 c10 = tcall("terminal", {"command": "sed -i '1a gh pr list -R example/csvsum --state open --json number,title >> /tmp/issues.json' ~/digest.sh"})
 pC = call(k, T(17, 11, 0, 20), bS7, None,
           [{"role": "system", "content": HM_SYS},
-           {"role": "user", "content": "[channel 1337, from user:michal] Add new PRs to the morning summary too."}],
+           {"role": "user", "content": "[telegram, from user:michal] Add new PRs to the morning summary too."}],
           asst("Adding PRs to the script.", [c10]), S_DS, {"prompt": 9070, "cached": 8990, "completion": 64, "ms": 1700},
           TOOLS_HM, ["e33", "e34", "e35"])
 pC = call(k, T(17, 11, 0, 40), bS7, pC, [tres(c10, "ok")], asst("Done: from tomorrow the summary includes PRs too."), S_DS,
           {"prompt": 9190, "cached": 9070, "completion": 15, "ms": 900}, TOOLS_HM, ["e36", "e37"])
 note("n10", k, T(17, 11, 0, 42), bS7, None, "msg", {"to": M, "re": nmsg, "via": "channel", "text": "Done: from tomorrow the summary includes PRs too."})
 
-k = step("core", "The agent falls asleep again: alarm for tomorrow from the crontab, freeze, node H3 with three "
+k = step("daemon", "The agent falls asleep again: alarm for tomorrow from the crontab, freeze, node H3 with three "
                  "conversations. The agent's path is H0 → H1 → H2 → H3, and label hermes-1 followed it step by step.")
 t = T(17, 11, 11, 0)
 H3 = node("H3", k, t, [H2], "play", bS7, DS, H_HM, [pC, pB, pA], world(snap["H3"], RAM, REC_HM))
 label("L8", k, plus(t, 1), bS7, "hermes-1", H3)
-note("n11", k, plus(t, 2), "core", H3, "wake", {"at": WAKE2, "source": "crontab", "line": "0 7 * * * ~/digest.sh",
+note("n11", k, plus(t, 2), "daemon", H3, "wake", {"at": WAKE2, "source": "crontab", "line": "0 7 * * * ~/digest.sh",
                                                 "tz": "Europe/Warsaw"})
 stop("S7·stop", k, plus(t, 3), S7, "sleep", H3, {"calls": 2, "idle_s": 600, "usd": {"model": 0.0012, "sandbox": 0.0312},
-                                                 "stdout": blob("b12", k, "gateway log S7", "channel 1337: 1 message\nchannel 1337: reply sent\n")})
+                                                 "stdout": blob("b12", k, "gateway log S7", "telegram: 1 message\ntelegram: reply sent\n")})
 
 POS = {"N0": [0, 0], "N1": [1, 0], "N2": [2, -1], "N3": [2, 0], "N1m": [2, 1], "N4": [3, 1],
        "H0": [0, 3], "H1": [1, 3], "H2": [2, 3], "H3": [3, 3]}
-LANES = [{"row": -1, "title": "Claude Code in a box · bash task"}, {"row": 3, "title": "Hermes · daemon with alarm and doorbell"}]
+LANES = [{"row": -1, "title": "Claude Code in a box · bash task"}, {"row": 3, "title": "Hermes · daemon harness with alarm and doorbell"}]
 
 data = {"recs": recs, "steps": steps, "pos": POS, "lanes": LANES}
 blob_js = json.dumps(data, ensure_ascii=False, separators=(",", ":")).replace("</", "<\\/")
