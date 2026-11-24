@@ -93,7 +93,7 @@ Copies judged separately should not share channels.
 | first harness | mini-swe-agent (OpenAI format, one-shot); Claude Code second, once the proxy learns the Anthropic format |
 | first provider | a commercial one: E2B |
 | milestone 1 | part A of the explorer for real: E2B, file-backed store, proxy that records calls, CLI, fork ×3, judge with tests |
-| milestone 2 | part B: daemon harnesses, RAM freeze, alarm and doorbell, after the RAM freeze test on E2B |
+| milestone 2 | part B: daemon harnesses, RAM freeze, alarm and doorbell, after the RAM freeze test on E2B (passed 2026-11-24: "RAM freeze on E2B works" below) |
 | daemon and proxy in milestone 1 | on the Mac, reachable from machines through a tunnel (e.g. Cloudflare Tunnel); a server only when someone outside the team starts using it |
 | projects | to start, one store = one project |
 | child budget for `fork_self` | comes out of the parent's pool |
@@ -200,3 +200,47 @@ task, mini's own step and cost limits off (ooz's budget and timeout end the sess
 system prompt. No tuning for a kind of task (prompt, command timeout, format-error limit), even where the c4 races
 suffered from mini's defaults (30 s per command, 3 format errors in a row end the session): someone who picks the
 preset expects mini's behavior. A project that wants other settings can define its own `[harnesses.NAME]`.
+
+## RAM freeze on E2B works (tested 2026-11-24)
+
+The test milestone 2 waited for. A standalone script on E2B SDK 2.64.0 and the `base` template (2 vCPU, 512 MiB, 57 MiB
+used) made the same SDK calls the `ooz-world-e2b` plugin makes for `freeze` with `holds: ["disk", "ram"]` and for
+`restore`, directly, not through the daemon. In the machine: a counter with a random secret that exists only in
+memory, an idle keep-alive HTTPS connection reused every 3 s, an HTTP server and a `sleep 30`. About a cent; nothing
+left behind.
+
+| way | time | after waking |
+|---|---|---|
+| `create_snapshot(mode="full")`, kill, a minute with no machine, `Sandbox.create(snapshot)` ×2 | freeze 0.5 s, restore 0.7 s per copy (in parallel) | the same processes (same PIDs), the counter goes on from the snapshot, the same secret in both copies |
+| `pause(mode="full")` for 30 s, then `connect()` | 0.3 s and 0.4 s | the same, under the same sandbox id |
+| `fork(count=2)` of a running machine | 1.5 s for both | the same; the source keeps running under its id |
+
+What it means for milestone 2:
+
+- **The wall clock is right after waking; the monotonic clock stops while frozen.** After a minute asleep the
+  machine's clock was within 0.3 s of real time, but frozen time does not exist for processes: the `sleep 30` started
+  just before the snapshot fired 29 s after waking, 94 s after it started. So alarms go by wall-clock time: the daemon
+  wakes a machine from its crontab and from `sleep_until` (a wall-clock time), and does not count on a harness's
+  internal timers, which come late by exactly the time asleep. A harness that schedules "in one hour" by itself and
+  then sleeps 8 hours fires one hour after it wakes.
+- **Every freeze drops the machine's open TCP connections, the source's too.** A snapshot and a fork pause the running
+  source briefly (M1.md saw the same for disk snapshots). The failure is fast (a few ms, "remote end closed
+  connection") and the next connection works at once; nothing hangs until a timeout. So the daemon freezes only at a
+  quiet moment (no calls in flight), as planned, and `ooz-bridge relay` owns the machine's connection to the proxy:
+  it reconnects after a wake and retries a call cut by a freeze, so the harness, which talks to the relay over
+  localhost inside the machine, does not see the drop (a localhost connection stays inside the frozen machine; not
+  tested yet). For "Fork self" (BACKLOG.md): on E2B the freeze also cuts the `ooz-bridge fork` call that asked for it,
+  so the daemon answers first and freezes after.
+- **Copies are identical in memory.** The same secret in all four copies, so every copy holds its parent's session
+  token: the relay with a new token per copy is required, as planned.
+- **Sleep is cheap in time.** Freeze and wake take under a second each, so a daemon harness can sleep at every quiet
+  moment. Measured on a small machine; a harness with gigabytes in memory may take longer.
+- **Sleep = `create_snapshot(mode="full")` and kill, not pause.** The snapshot id is a node: kept after the machine is
+  gone and a point to fork from later; a paused machine gives no id to fork from. The plugin already does this for
+  `holds: ["disk", "ram"]`; the daemon does not ask for it yet. `fork(count)` fits "fork self" with RAM: one freeze for
+  up to 20 copies.
+
+Not tested: inbound HTTP to a server in the machine (E2B's edge answered 403 already on the original machine, before
+any freeze; a restored copy has a new sandbox id, so a new address anyway); the Cloudflare tunnel to our proxy (an idle
+connection to Google stood in); the path through the daemon and the plugin; a real daemon harness (Hermes); the cron
+daemon; large memory; sleep longer than a minute.
