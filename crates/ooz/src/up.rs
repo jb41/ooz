@@ -35,6 +35,10 @@ const PLUGINS: &[(&str, &str)] = &[
         "modal",
         include_str!("../../../plugins/ooz-world-modal/ooz-world-modal.py"),
     ),
+    (
+        "vercel",
+        include_str!("../../../plugins/ooz-world-vercel/ooz-world-vercel.py"),
+    ),
 ];
 /// Written next to the plugins so a new plugin can be checked without the repository (`ooz help backends`).
 const CONFORMANCE: &str = include_str!("../../../plugins/conformance.py");

@@ -100,7 +100,7 @@ service once Michał has a key (provider research of 2026-11-23; speeds are the 
 |---|---|---|
 | Daytona | same price as E2B, any OCI image, open source; disk snapshot needs a stopped sandbox; memory fork in the VM class (`_experimental_fork`) | written on SDK 2.1 (API v2, released 2026-11-13, changes the above: a running sandbox's disk is captured as an image and keeps running; a snapshot holds memory and disk); untested, no key |
 | Modal | any image, Python SDK; disk snapshots; memory snapshot is alpha and stops the source | written (`snapshot_filesystem`, images kept until deleted; memory snapshots not used: they terminate the source and lose exec processes); untested, no key |
-| Vercel Sandbox | Firecracker; images only through Vercel's registry, amd64; a snapshot stops the sandbox, so freeze = snapshot + resume | |
+| Vercel Sandbox | Firecracker; images only through Vercel's registry, amd64; a snapshot stops the sandbox, so freeze = snapshot + resume | written (persistent sandboxes: freeze = `snapshot()`, the next call resumes from it; images must be in VCR); untested, no key |
 | Freestyle | live fork of a running VM (<50 ms claimed); only its own base images, so the recipe image runs in Docker inside the VM | |
 | Blaxel | registry image with its `sandbox-api` binary; standby keeps RAM at $0 compute; fork is a private preview | |
 | Morph | branches a running instance with its processes; no OCI images (its base images plus build steps) | |
