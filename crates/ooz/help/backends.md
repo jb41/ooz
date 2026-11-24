@@ -14,6 +14,7 @@ calls into the provider's API. Adding a provider means writing one plugin; nothi
 | `docker` | Docker running on this computer | – | disk | conformance passes |
 | `e2b` | `E2B_API_KEY` in `.env` | `template` (a ready E2B template instead of building one from the image), `cpu`, `memory_mb`, `timeout_s` (sandbox lifetime, default 3600) | disk, or disk and memory | conformance passed 2026-11-23 |
 | `daytona` | `DAYTONA_API_KEY` (a project key) in `.env` | `image` (a Daytona image instead of pulling the recipe's), `cpu` (cores), `memory_mb`, `disk_gb`, `region`, `timeout_s` (default 3600) | disk; or disk and memory, except on a copy made from a disk-only freeze | untested |
+| `modal` | `MODAL_TOKEN_ID` and `MODAL_TOKEN_SECRET` in `.env` | `cpu`, `memory_mb`, `region`, `timeout_s` (default 3600), `app` (Modal app, default `ooz`) | disk (Modal's memory snapshots end the source sandbox) | untested |
 
 All are Python scripts embedded in `ooz`; `ooz up` writes them to `.ooz/plugins/` and runs them with
 `uv run --script`. `.ooz/plugins/ooz-world-docker.py` (about 200 lines, Docker SDK) is a complete working plugin to
