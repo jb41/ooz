@@ -10,13 +10,13 @@ before the next job; cron inside the machine must then run that job on time. One
   c1  asleep ~3.5 min, woken 30 s before a job    (cron's "small jump": < 5 min)
   c2  asleep ~22 min,  woken 90 s before a job    (cron's "medium jump": 5 min .. 3 h)
   c3  asleep > 3 h,    woken 90 s before a job    (cron's "large jump": > 3 h)
-  c4  (by hand, later) woken 30 s before a full hour
+  c4  (by hand, later) woken before a given full hour, e.g. the next morning
 
 Each copy also has jobs whose time passed while it was asleep (do they run on waking?), an every-minute job, a
 loopback TCP connection held open across the freeze (what ooz-bridge relay relies on) and the tick probe (clocks).
 
     uv run --script ram_cron.py all          # setup, then c1, c2, c3; keeps the snapshot
-    uv run --script ram_cron.py restore c4   # later: the next full hour minus 30 s
+    uv run --script ram_cron.py restore c4 2026-11-25T06:00:00+00:00 90   # later: a full hour (default: the next), lead in s
     uv run --script ram_cron.py cleanup      # delete the snapshot
 """
 import json
@@ -170,12 +170,13 @@ def setup():
     log("source killed; the snapshot is the only copy")
 
 
-def restore(name):
+def restore(name, target_iso=None, lead_s=30):
     st = load()
-    if name == "c4":
+    if name not in st["restores"]:  # c4 and later: the given time (a full hour: the hourly job) or the next full hour
         now = datetime.now(timezone.utc)
-        target = now.replace(minute=0, second=0, microsecond=0) + timedelta(hours=1)
-        st["restores"]["c4"] = {"target": target.timestamp(), "lead_s": 30}
+        target = (datetime.fromisoformat(target_iso) if target_iso
+                  else now.replace(minute=0, second=0, microsecond=0) + timedelta(hours=1))
+        st["restores"][name] = {"target": target.timestamp(), "lead_s": int(lead_s)}
         save(st)
     r = st["restores"][name]
     wake = r["target"] - r["lead_s"]
@@ -220,6 +221,6 @@ if __name__ == "__main__":
             restore(n)
         log("done; snapshot kept for c4 (restore c4, then cleanup)")
     elif cmd == "restore":
-        restore(sys.argv[2])
+        restore(*sys.argv[2:5])
     elif cmd == "cleanup":
         cleanup()

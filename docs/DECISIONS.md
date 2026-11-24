@@ -62,7 +62,9 @@ lines between them. The node is what matters most.
 ## Alarm, doorbell, messages
 
 - Alarm: a note with `kind: wake`; sources: crontab and timers read from the machine, an agent request over MCP
-  (`sleep_until`, the loosest option), a rule.
+  (`sleep_until`, the loosest option), a rule. For Hermes the timers are `next_run_at` in `~/.hermes/cron/jobs.json`.
+  The daemon wakes the machine 90 s before the earliest one (2026-11-24: cron needs up to 60 s after a wake, see "RAM
+  freeze on E2B works").
 - Doorbell: a message to a sleeping agent (`data.to` = its label). Inbox rules: deduplication, merging messages that
   arrived during sleep into one wake-up, at most one live session per agent. Channels wake no one; messages to me and
   replies to mine do.
@@ -73,6 +75,14 @@ lines between them. The node is what matters most.
   the harness's job: the agent builds them itself; ooz only receives the ring. Details in API.md §6.
 - A session woken by a message replies without any model on our side: through an explicit `post` by the agent, through
   a channel adapter (daemon harnesses) or through the final output of a one-shot harness.
+- Messages to a daemon harness (Michał, 2026-11-24, milestone 2): the ooz store is the agent's mailbox, so a message
+  never depends on the machine being awake. It waits as a note to the agent's label; a sleeping agent is restored from
+  its last RAM node after the merge window, an awake one gets it at once, and the delivery is the same in both cases:
+  the daemon starts `ooz-bridge deliver` in the machine through the provider's API, the bridge hands the messages to
+  the harness's own channel on localhost and posts the harness's answer back as a reply. For Hermes that channel is its
+  API server (`POST /v1/runs`), so nothing on Hermes's side is our code. The harness's own outside channels (Hermes's
+  Telegram, Discord, …) stay its own and wake no one in milestone 2, because ooz does not see that traffic. Details in
+  API.md §6.
 - "Dreaming" (offline memory cleanup) is a plain rule on the store; a separate research topic, for later.
 
 ## Judge

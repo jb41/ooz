@@ -149,7 +149,8 @@ in the machine itself:
 - **Later, remote MCP:** harnesses that support MCP over HTTP can connect straight to the daemon's MCP with the token
   in a header; then none of our processes runs in the machine.
 - **Milestone 2:** `ooz-bridge relay`, a model relay on localhost for daemon harnesses forked with RAM; the daemon
-  starts it before the harness.
+  starts it before the harness. `ooz-bridge deliver`, started by the daemon to hand messages to a daemon harness's own
+  channel and post its answers back (§6).
 
 The harness and the model decide which path the agent takes; both lead to the same daemon API.
 
@@ -269,6 +270,26 @@ from the records. First implementation: a directory with JSONL files and `blobs/
   (`data.to` = the label, `by: ring:<token name>`), so the inbox rules above apply unchanged. To decide: who issues
   ring tokens (the agent through the bridge, a person through the CLI, or both), the exact path, and that the daemon
   must be reachable from outside (`[daemon] public_url` or the tunnel).
+- **Delivery into a daemon harness** (Michał, 2026-11-24, milestone 2). The store is the mailbox; the path is the same
+  whether the agent slept or not, a sleeping agent is only restored first:
+  1. The daemon takes the messages for the label (after the merge window, if the agent slept) and starts
+     `ooz-bridge deliver NOTE…` in the machine through the world plugin (`spawn`), the way it starts the harness.
+     Nothing of ours listens in the machine and nothing comes in from outside.
+  2. The bridge hands the messages to the harness's channel on localhost. For Hermes that is its API server:
+     `POST /v1/runs` on `127.0.0.1:8642` with `API_SERVER_KEY` (16 characters or more, written into Hermes's `.env` when
+     the session starts). `input` is the message text with its sender, `session_id` the ooz conversation (the `re`
+     chain), `Idempotency-Key` the note id, so a second delivery after a crash or a restore starts no second run. The
+     call returns a run id at once.
+  3. The bridge waits for the run (`GET /v1/runs/{id}` or its event stream) and posts the final answer as a note to the
+     sender, with `re` = the message and `via: channel`. A failed run posts an error note, so the sender is not left
+     waiting.
+  4. A delivery in progress counts as a busy process, so the daemon never freezes in the middle of one (see Quiet).
+
+  The harness spec says how to reach its channel (key name to be chosen; for Hermes the API server's address and key).
+  A harness without a channel falls back to `ooz-bridge inbox`, which the agent reads itself. Hermes keeps API
+  sessions apart from its Telegram or Discord conversations (it refuses to bind them), so messages through ooz are
+  their own threads in Hermes. Later, so that outside channels can wake the agent too: an `ooz` platform adapter for
+  Hermes (a plugin, no change to Hermes's code), or a Telegram webhook pointed at a ring URL.
 - **Quiet:** no calls in flight (reported by the proxy) and no busy processes (checked in the machine); for one-shot
   harnesses: process exit.
 - **Policies per harness type:** one-shot → on exit, disk snapshot and stop (`exit`); daemon harness → after N quiet
