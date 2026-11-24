@@ -152,7 +152,7 @@ footer{color:var(--muted);font-size:12px;border-top:1px solid var(--line);paddin
     <h1>ooz map</h1>
     <p>Where each piece runs, who holds which key and which way traffic flows. Pick a scenario and step through it:
       the connections light up and a dot shows the direction. Click any element to see where it runs, what it
-      holds and what it sees. Each box carries the name of its binary (list in <code>docs/MODULES.md</code>). Dashed lines are milestone 2.</p>
+      holds and what it sees. Each box carries its program or <code>ooz</code> command (list in <code>docs/MODULES.md</code>). Dashed lines are milestone 2.</p>
   </header>
 
   <section class="main">
@@ -185,20 +185,20 @@ footer{color:var(--muted);font-size:12px;border-top:1px solid var(--line);paddin
     <div class="where">
       <article class="z-ours"><h4>Your Mac (in milestone 1)</h4><ul>
         <li><code>ooz</code>: the CLI, driven by you, a script or an orchestrator agent</li>
-        <li><code>oozd</code>: the core (API, scheduler, session tokens, file-based store)</li>
-        <li><code>ooz-proxy</code>: the proxy, a separate process next to <code>oozd</code></li>
-        <li><code>ooz-world-e2b</code>: the world plugin, a child process of <code>oozd</code></li>
-        <li>Cloudflare tunnel: the public address of <code>oozd</code> and <code>ooz-proxy</code></li></ul></article>
+        <li>the daemon (<code>ooz up</code>): API, scheduler, session tokens, the store in <code>.ooz/</code></li>
+        <li>the proxy: in the daemon's process (<code>ooz up</code>), or alone on another host (<code>ooz up proxy</code>)</li>
+        <li><code>ooz-world-e2b</code>: the world plugin, a child process of the daemon</li>
+        <li>Cloudflare quick tunnel: the public address of the daemon and the proxy, unless <code>public_url</code> is set</li></ul></article>
       <article class="z-prov"><h4>Each machine at the provider</h4><ul>
-        <li>the harness and its files</li>
-        <li><code>ooz-bridge</code>: the bridge (MCP server started by the harness, agent CLI)</li>
-        <li><code>/run/ooz/session.json</code> with this session's token, message cursors</li>
+        <li>the harness and its files, started with the <code>OOZ_*</code> variables</li>
+        <li><code>ooz-bridge</code>: the agent CLI (<code>ooz-bridge msg …</code>); later also an MCP server started by the harness</li>
+        <li><code>/run/ooz/session.json</code> (token and addresses) and <code>/var/lib/ooz/cursors.json</code> (message cursors)</li>
         <li>in milestone 2: <code>ooz-bridge relay</code>, a model relay on localhost</li></ul></article>
       <article class="z-prov"><h4>At the provider, outside the machines</h4><ul>
         <li>provider API: start, exec, files, snapshots</li>
         <li>snapshots, i.e. nodes on the provider's disk</li></ul></article>
       <article class="z-ext"><h4>Outside</h4><ul>
-        <li>models: our node (api.1337mind.com), OpenRouter</li>
+        <li>models: OpenRouter and the other built-in providers, or your own endpoint (<code>[providers.NAME]</code>)</li>
         <li>the rest of the internet: git, apt, harness channels</li></ul></article>
     </div>
   </section>
@@ -208,104 +208,105 @@ footer{color:var(--muted);font-size:12px;border-top:1px solid var(--line);paddin
     <div class="tablewrap"><table><thead><tr><th>element</th><th>where it runs</th><th>holds</th><th>sees</th></tr></thead><tbody id="keys"></tbody></table></div>
   </section>
 
-  <footer>Architecture draft for discussion, 17 November 2026. Details in <code>docs/MODULES.md</code>, <code>docs/API.md</code> and <code>docs/DECISIONS.md</code> of the ooz repo.</footer>
+  <footer>Architecture drawn 17 November 2026, updated 24 November 2026 to the current names (one <code>ooz</code> binary, <code>OOZ_*</code> variables). Details in <code>docs/MODULES.md</code>, <code>docs/SPECS.md</code> and <code>docs/DECISIONS.md</code> of the ooz repo.</footer>
 </div>
 
 <script>
 const C = {
   cli:    {zone:'ours', x:32,  y:70,  w:138, h:60,  t:'ooz (CLI)', s:'you, a script, an orchestrator',
-           where:'Your Mac or any computer with the project key', holds:'project key', sees:'everything in the project, through the oozd API', talks:'oozd (1)'},
-  proxy:  {zone:'ours', x:182, y:70,  w:138, h:70,  t:'ooz-proxy', s:'proxy · real model keys',
-           where:'next to oozd (Mac, later a server); a separate process, can run elsewhere', holds:'real model keys', sees:'all harness traffic to models', talks:'harnesses (7, 11), oozd (2), models (3)'},
-  core:   {zone:'ours', x:32,  y:160, w:288, h:300, t:'oozd (core)', s:'', box:true,
-           where:'Your Mac in milestone 1, later our server', holds:'sandbox provider key (passes it to the plugin); issues and revokes session tokens', sees:'the whole store', talks:'ooz (1), ooz-proxy (2), ooz-world-e2b (4), ooz-bridge in the machines (9)'},
-  api:    {zone:'ours', x:48,  y:186, w:256, h:44,  t:'oozd API', s:'HTTP · MCP · ooz CLI · Python',
-           where:'inside the oozd process', holds:'–', sees:'–', talks:'the same operations for ooz, the Python package, rules, judges, visualizations and ooz-bridge'},
+           where:'Your Mac or any computer with the project key', holds:'project key (.ooz/keys/project.key)', sees:'everything in the project, through the daemon API', talks:'the daemon (1)'},
+  proxy:  {zone:'ours', x:182, y:70,  w:138, h:70,  t:'proxy', s:'ooz up · real model keys',
+           where:"in the daemon's process (ooz up), or alone on another host (ooz up proxy)", holds:'real model keys from .env, proxy key', sees:'all harness traffic to models', talks:'harnesses (7, 11), the daemon (2), models (3)'},
+  core:   {zone:'ours', x:32,  y:160, w:288, h:300, t:'daemon (ooz up)', s:'', box:true,
+           where:'Your Mac in milestone 1, later our server', holds:'sandbox provider key (passes it to the plugin); issues and revokes session tokens', sees:'the whole store', talks:'ooz (1), the proxy (2), ooz-world-e2b (4), ooz-bridge in the machines (9)'},
+  api:    {zone:'ours', x:48,  y:186, w:256, h:44,  t:'daemon API', s:'HTTP · ooz CLI · ooz-bridge · Python',
+           where:'inside the daemon', holds:'–', sees:'–', talks:'the same operations for ooz, the Python package, rules, judges, visualizations and ooz-bridge'},
   sched:  {zone:'ours', x:48,  y:240, w:256, h:44,  t:'scheduler', s:'alarm · doorbell · silence',
-           where:'inside the oozd process', holds:'alarm queue, inboxes of sleeping agents', sees:'wake and msg notes, silence from ooz-proxy', talks:'ooz-world-e2b (4), to restore or freeze a machine'},
+           where:'inside the daemon', holds:'alarm queue, inboxes of sleeping agents', sees:'wake and msg notes, silence from the proxy', talks:'ooz-world-e2b (4), to restore or freeze a machine'},
   tokens: {zone:'ours', x:48,  y:294, w:256, h:40,  t:'session tokens', s:'issues · revokes · limits',
-           where:'inside the oozd process', holds:'tokens of all live sessions', sees:'budget and usage of each session', talks:'ooz-proxy asks about a token (2)'},
-  store:  {zone:'ours', x:48,  y:344, w:256, h:100, t:'store', s:'*.jsonl · blobs/ (files on disk)',
-           where:'disk next to oozd; only oozd writes', holds:'nodes, entries, sessions, notes, labels, blobs', sees:'–', talks:'only oozd'},
-  plugin: {zone:'ours', x:32,  y:490, w:288, h:52,  t:'ooz-world-e2b', s:'world plugin · child process of oozd',
-           where:'next to oozd; a separate program, the driver for one provider', holds:'E2B key', sees:'machines and snapshots through the provider API', talks:'oozd (4), provider API (5)'},
+           where:'inside the daemon', holds:'tokens of all live sessions', sees:'budget and usage of each session', talks:'the proxy asks about a token (2)'},
+  store:  {zone:'ours', x:48,  y:344, w:256, h:100, t:'store', s:'.ooz/: *.jsonl · blobs/',
+           where:'.ooz/ next to ooz.toml; only the daemon writes', holds:'nodes, entries, sessions, notes, labels, blobs', sees:'–', talks:'only the daemon'},
+  plugin: {zone:'ours', x:32,  y:490, w:288, h:52,  t:'ooz-world-e2b', s:'world plugin · child process of the daemon',
+           where:'next to the daemon; a separate program (Python, run with uv), the driver for one provider', holds:'E2B key (E2B_API_KEY from .env)', sees:'machines and snapshots through the provider API', talks:'the daemon (4), provider API (5)'},
   tunnel: {zone:'tun',  x:352, y:90,  w:40,  h:380, t:'tunnel', s:'',
-           where:'Cloudflare, between the internet and your Mac', holds:'–', sees:'encrypted traffic to oozd and ooz-proxy', talks:'gives a public address without opening ports; machines only connect outward'},
+           where:'Cloudflare quick tunnel (cloudflared, started by ooz up), between the internet and your Mac', holds:'–', sees:'encrypted traffic to the daemon and the proxy', talks:'gives a public address without opening ports, when public_url is not set; machines only connect outward'},
   vm:     {zone:'prov', x:424, y:70,  w:332, h:290, t:'machine of session S2', s:'', box:true,
            where:'at the provider (E2B)', holds:"the agent's world: files, processes", sees:'the internet', talks:'nobody from outside connects to it, except the provider API (6)'},
   harness:{zone:'prov', x:440, y:104, w:300, h:48,  t:'harness: mini-swe-agent', s:"vendor's install command · own loop",
-           where:'in the machine', holds:'session token (in milestone 1 as the API key)', sees:'its files, the internet, ooz-bridge tools', talks:'ooz-proxy (7), ooz-bridge (8), internet (10); in milestone 2 through ooz-bridge relay (11)'},
-  bridge: {zone:'prov', x:440, y:166, w:300, h:58,  t:'ooz-bridge (bridge)', s:'ooz-bridge mcp (stdio) · agent CLI',
-           where:'in the machine; MCP is a child process of the harness, the CLI is started from the shell', holds:'session token from /run/ooz/session.json', sees:'only what the token allows: project messages and blobs, its own session', talks:'harness (8), oozd (9)'},
-  files:  {zone:'prov', x:440, y:236, w:300, h:40,  t:'session files', s:'/run/ooz/session.json · cursors · repo',
-           where:'machine disk, so they end up in the snapshot', holds:'session ID, oozd address, token, cursors', sees:'–', talks:'ooz-bridge reads them'},
-  relay:  {zone:'prov', x:440, y:288, w:300, h:44,  t:'ooz-bridge relay (milestone 2)', s:'relay on localhost · new token after a fork from RAM', m2:true,
-           where:"in the daemon's machine", holds:"the copy's new token (reads it from the file)", sees:'harness traffic to the model', talks:'harness (11), ooz-proxy (11); the agent can inspect it, so it is not a security boundary'},
+           where:'in the machine', holds:'session token: OOZ_SESSION_TOKEN, also as OPENAI_API_KEY', sees:'its files, the internet, ooz-bridge tools', talks:'the proxy (7), ooz-bridge (8), internet (10); in milestone 2 through ooz-bridge relay (11)'},
+  bridge: {zone:'prov', x:440, y:166, w:300, h:58,  t:'ooz-bridge (bridge)', s:'agent CLI: ooz-bridge msg … · later MCP (stdio)',
+           where:'in the machine, started from the shell; later also ooz-bridge mcp, a child process of the harness', holds:'session token: OOZ_SESSION_TOKEN, else /run/ooz/session.json', sees:'only what the token allows: project messages and blobs, its own session', talks:'harness (8), the daemon (9)'},
+  files:  {zone:'prov', x:440, y:236, w:300, h:40,  t:'session files', s:'/run/ooz/session.json · cursors.json · repo',
+           where:'machine disk, so they end up in the snapshot', holds:'session.json: daemon_url, session_token, session_id, node_id; /var/lib/ooz/cursors.json: message cursors', sees:'–', talks:'ooz-bridge reads them'},
+  relay:  {zone:'prov', x:440, y:288, w:300, h:44,  t:'ooz-bridge relay (milestone 2)', s:'localhost relay · new token after a RAM fork', m2:true,
+           where:"in the machine of a daemon harness (Hermes)", holds:"the copy's new token (reads it from the file)", sees:'harness traffic to the model', talks:'harness (11), the proxy (11); the agent can inspect it, so it is not a security boundary'},
   vms:    {zone:'prov', x:424, y:378, w:332, h:40,  t:'machines S3, S4, judge…', s:'',
            where:'at the provider', holds:'copies of the world', sees:'–', talks:'like the S2 machine; the judge machine gets no token and no ooz-bridge'},
-  snaps:  {zone:'prov', x:424, y:430, w:332, h:46,  t:'snapshots = nodes', s:'disk; in milestone 2 also RAM',
+  snaps:  {zone:'prov', x:424, y:430, w:332, h:46,  t:'snapshots = nodes', s:'disk, or disk and RAM',
            where:"the provider's store", holds:'frozen worlds', sees:'–', talks:'the provider API restores them (6)'},
   papi:   {zone:'prov', x:424, y:490, w:332, h:52,  t:'provider API', s:'start · exec · files · snapshots',
            where:'at the provider', holds:'all its machines and snapshots', sees:'contents of machines and snapshots', talks:'ooz-world-e2b (5), machines and snapshots (6)'},
   net:    {zone:'ext',  x:800, y:70,  w:172, h:60,  t:'internet', s:'git, apt, harness channels',
            where:'outside', holds:'–', sees:"the machine's ordinary traffic", talks:'machines (10), not through us'},
-  m1337:  {zone:'ext',  x:800, y:246, w:172, h:52,  t:'api.1337mind.com', s:'our DeepSeek node',
-           where:'our 1337mind infrastructure', holds:'the model', sees:'request content', talks:'ooz-proxy (3)'},
-  openr:  {zone:'ext',  x:800, y:312, w:172, h:52,  t:'OpenRouter', s:'other models',
-           where:'outside', holds:"its providers' models", sees:'request content', talks:'ooz-proxy (3)'}
+  models: {zone:'ext',  x:800, y:246, w:172, h:52,  t:'model providers', s:'OpenRouter, OpenAI, Anthropic, DeepSeek…',
+           where:'outside: built-in providers (ooz provider ls)', holds:'the models', sees:'request content', talks:'the proxy (3)'},
+  own:    {zone:'ext',  x:800, y:312, w:172, h:52,  t:'own endpoint', s:'[providers.NAME] · ollama, vLLM, llama.cpp',
+           where:'anywhere the proxy can reach, e.g. 127.0.0.1', holds:'your model', sees:'request content', talks:'the proxy (3)'}
 };
 const K = [
-  {n:1, t:'ooz → oozd', d:'locally (library) or HTTP; project key', p:['M101,130 L101,160'], b:[101,146]},
-  {n:2, t:'ooz-proxy ↔ oozd', d:'token check and sending full calls (POST /v1/calls); same machine', p:['M251,140 L251,160'], b:[268,150]},
-  {n:3, t:'ooz-proxy → models', d:'HTTPS with the real keys; the only place that has them', p:['M251,70 L251,28 L986,28 L986,272 L972,272','M986,272 L986,338 L972,338'], b:[620,28]},
-  {n:4, t:'oozd → ooz-world-e2b', d:'JSON-RPC over stdin/stdout; the plugin is a child process of oozd', p:['M176,460 L176,490'], b:[192,475]},
+  {n:1, t:'ooz → daemon', d:'HTTP to [daemon] listen; project key from .ooz/keys/project.key', p:['M101,130 L101,160'], b:[101,146]},
+  {n:2, t:'proxy ↔ daemon', d:'token check and sending full calls (POST /v1/calls) over HTTP with the proxy key; the same process under ooz up, or another host through [proxy] daemon_url', p:['M251,140 L251,160'], b:[268,150]},
+  {n:3, t:'proxy → models', d:'HTTPS with the real keys from .env, which never reach a machine', p:['M251,70 L251,28 L986,28 L986,272 L972,272','M986,272 L986,338 L972,338'], b:[620,28]},
+  {n:4, t:'daemon → ooz-world-e2b', d:'JSON-RPC over stdin/stdout; the plugin is a child process of the daemon', p:['M176,460 L176,490'], b:[192,475]},
   {n:5, t:'ooz-world-e2b → provider API', d:'HTTPS with the E2B key; outbound connection from the Mac, not through the tunnel', p:['M320,516 L424,516'], b:[406,516]},
   {n:6, t:'provider API → machines and snapshots', d:'provider internals: start, exec, files, process launch, freeze, restore', p:['M756,516 L768,516 L768,214 L756,214','M768,516 L768,398 L756,398','M768,516 L768,453 L756,453'], b:[768,300]},
-  {n:7, t:'harness → ooz-proxy', d:'HTTPS through the tunnel; session token as the API key (milestone 1)', p:['M440,128 L352,128 C336,128 336,105 320,105'], b:[372,128]},
-  {n:8, t:'harness ↔ ooz-bridge', d:'MCP over stdio (the harness starts ooz-bridge mcp itself, from its config) or shell (ooz-bridge msg …)', p:['M590,152 L590,166'], b:[606,159]},
-  {n:9, t:'ooz-bridge → oozd', d:'HTTPS through the tunnel; session token from /run/ooz/session.json; agent tools only', p:['M440,195 L352,195 C336,195 336,212 320,212'], b:[372,195]},
+  {n:7, t:'harness → proxy', d:'OOZ_PROXY_URL (= OPENAI_BASE_URL), HTTPS through the tunnel; OOZ_SESSION_TOKEN as OPENAI_API_KEY', p:['M440,128 L352,128 C336,128 336,105 320,105'], b:[372,128]},
+  {n:8, t:'harness ↔ ooz-bridge', d:'shell (ooz-bridge msg post, msg read, inbox); later MCP over stdio (the harness starts ooz-bridge mcp itself, from its config)', p:['M590,152 L590,166'], b:[606,159]},
+  {n:9, t:'ooz-bridge → daemon', d:'OOZ_URL, HTTPS through the tunnel; OOZ_SESSION_TOKEN (or /run/ooz/session.json); agent tools only', p:['M440,195 L352,195 C336,195 336,212 320,212'], b:[372,195]},
   {n:10, t:'machine → internet', d:"the machine's ordinary traffic (git, apt, harness channels), not through us", p:['M740,70 L740,54 L790,54 L790,100 L800,100'], b:[765,54]},
-  {n:11, t:'harness → ooz-bridge relay → ooz-proxy (milestone 2)', d:"localhost in the machine, then HTTPS through the tunnel; the relay attaches the copy's new token after a fork from RAM", p:['M740,128 L748,128 L748,310 L740,310','M440,310 L352,310 C330,310 330,120 320,120'], b:[372,310], m2:true}
+  {n:11, t:'harness → ooz-bridge relay → proxy (milestone 2)', d:"localhost in the machine, then HTTPS through the tunnel; the relay attaches the copy's new token after a fork from RAM", p:['M740,128 L748,128 L748,310 L740,310','M440,310 L352,310 C330,310 330,120 320,120'], b:[372,310], m2:true}
 ];
 const S = [
   {id:'create', t:'ooz create', steps:[
-    {c:['cli','core','api'], k:[1], x:'You type ooz create with a recipe, a harness and a model. ooz calls oozd: locally or over HTTP, with the project key.'},
-    {c:['core','plugin'], k:[4], x:'oozd starts ooz-world-e2b as a child process and calls create(recipe).'},
+    {c:['cli','core','api'], k:[1], x:'You type ooz create with a recipe, a harness and a model. ooz calls the daemon over HTTP, with the project key.'},
+    {c:['core','plugin'], k:[4], x:'The daemon starts ooz-world-e2b as a child process and calls create(recipe).'},
     {c:['plugin','papi'], k:[5], x:'The plugin talks to the E2B API with its own key. E2B starts a new machine.'},
-    {c:['papi','vm','harness','bridge','files'], k:[6], x:"Through exec and files, oozd installs the harness with its vendor's install command and uploads ooz-bridge, the MCP config, AGENTS.md and the task files. It leaves nothing running."},
+    {c:['papi','vm','harness','bridge','files'], k:[6], x:"Through exec and files, the daemon copies the recipe files, runs setup and the harness's install command (the vendor's own) and uploads ooz-bridge. It leaves nothing running."},
     {c:['papi','snaps'], k:[6], x:'Freeze: a disk snapshot at the provider. The machine goes away.'},
-    {c:['core','store'], k:[], x:'oozd appends node N0 to the store and returns its ID as the result of ooz create.'}]},
+    {c:['core','store'], k:[], x:'The daemon appends node N0 to the store and returns its ID as the result of ooz create.'}]},
   {id:'run', t:'ooz run and the model', steps:[
-    {c:['cli','core','tokens'], k:[1], x:'ooz run <node>. oozd records the session start and issues its token.'},
-    {c:['core','plugin','papi','snaps','vm','files'], k:[4,5,6], x:"ooz-world-e2b restores the machine from the snapshot. oozd writes the token to /run/ooz/session.json and to the harness's API key variable, then starts the harness and collects its stdout."},
-    {c:['harness','tunnel','proxy'], k:[7], x:'mini-swe-agent calls the model at the ooz-proxy address, through the tunnel, with the session token as the key. The agent sees this token; it is worth at most the session budget.'},
-    {c:['proxy','tokens'], k:[2], x:'ooz-proxy asks oozd: whose token is this, what is the model route, how much budget is left.'},
-    {c:['proxy','m1337'], k:[3], x:'It forwards the request to the model with the real key, which only it has.'},
-    {c:['proxy','core','store'], k:[2], x:'After the response, it sends oozd the full request with the response. oozd assigns the conversation and appends entries.'}]},
+    {c:['cli','core','tokens'], k:[1], x:'ooz run <node>. The daemon records the session start and issues its token.'},
+    {c:['core','plugin','papi','snaps','vm','files'], k:[4,5,6], x:"ooz-world-e2b restores the machine from the snapshot. The daemon sets the OOZ_* variables (the token goes into OOZ_SESSION_TOKEN and OPENAI_API_KEY), writes /run/ooz/session.json, then starts the harness and collects its stdout."},
+    {c:['harness','tunnel','proxy'], k:[7], x:'mini-swe-agent calls the model at OOZ_PROXY_URL (its OPENAI_BASE_URL), through the tunnel, with the session token as the key. The agent sees this token; it is worth at most the session budget.'},
+    {c:['proxy','tokens'], k:[2], x:'The proxy asks the daemon: whose token is this, what is the model route, how much budget is left.'},
+    {c:['proxy','models'], k:[3], x:'It forwards the request to the model with the real key, which never reaches the machine.'},
+    {c:['proxy','core','store'], k:[2], x:'After the response, it sends the daemon the full request with the response. The daemon assigns the conversation and appends entries.'}]},
   {id:'msg', t:'messages', steps:[
-    {c:['harness','bridge'], k:[8], x:'At startup the harness started ooz-bridge mcp as its child process: that is how MCP over stdio works. The model calls the post tool.'},
-    {c:['bridge','tunnel','core','api'], k:[9], x:'ooz-bridge sends the message to the oozd API through the tunnel, with the session token. The token allows only agent tools in this project.'},
-    {c:['store'], k:[], x:'oozd appends a msg note with via: mcp.'},
-    {c:['harness','bridge','files'], k:[8], x:'Another harness prefers the shell: ooz-bridge msg read #csv. It takes the cursor from a file in the machine.'},
-    {c:['bridge','tunnel','core'], k:[9], x:'Same path to oozd. The new cursor lands in a file in the machine, so a fork inherits it.'}]},
+    {c:['harness','bridge','files'], k:[8], x:'The agent runs ooz-bridge msg post #csv "…" from its shell. ooz-bridge takes OOZ_URL and OOZ_SESSION_TOKEN from its environment.'},
+    {c:['bridge','tunnel','core','api'], k:[9], x:'ooz-bridge sends the message to the daemon API through the tunnel, with the session token. The token allows only agent tools in this project.'},
+    {c:['store'], k:[], x:'The daemon appends a msg note.'},
+    {c:['harness','bridge','files'], k:[8], x:'Later the agent reads the channel: ooz-bridge msg read #csv. It takes its cursor from /var/lib/ooz/cursors.json in the machine.'},
+    {c:['bridge','tunnel','core'], k:[9], x:'Same path to the daemon. The new cursor lands in that file, so a fork inherits it.'},
+    {c:['harness','bridge'], k:[8], x:'Later work: a harness that speaks MCP starts ooz-bridge mcp as its child process (MCP over stdio), and the model calls a post tool instead of the shell. Same path to the daemon.'}]},
   {id:'exit', t:'process exit', steps:[
-    {c:['papi','vm','harness'], k:[6], x:'Through ooz-world-e2b, oozd sees that the harness process has exited and ooz-proxy has nothing in flight.'},
+    {c:['papi','vm','harness'], k:[6], x:'Through ooz-world-e2b, the daemon sees that the harness process has exited and the proxy has nothing in flight.'},
     {c:['plugin','papi','snaps'], k:[4,5,6], x:'Freeze: a disk snapshot. The machine goes away.'},
-    {c:['store','tokens'], k:[], x:'oozd appends the node, the session stop and the process stdout in a blob, and revokes the token.'}]},
+    {c:['store','tokens'], k:[], x:'The daemon appends the node, the session stop and the process stdout in a blob, and revokes the token.'}]},
   {id:'fork', t:'fork ×3', steps:[
     {c:['cli','core','tokens'], k:[1], x:'ooz fork <node> -n 3. Three session starts, each with its own token.'},
     {c:['plugin','papi','snaps','vm','vms'], k:[4,5,6], x:'ooz-world-e2b restores three machines from one snapshot (E2B makes up to 20 copies per call).'},
-    {c:['harness','vms','tunnel','proxy'], k:[7], x:'Three harnesses call ooz-proxy in parallel. The token tells which copy is asking, so entries go to the right session.'}]},
+    {c:['harness','vms','tunnel','proxy'], k:[7], x:'Three harnesses call the proxy in parallel. The token tells which copy is asking, so entries go to the right session.'}]},
   {id:'judge', t:'judge', steps:[
     {c:['cli','core'], k:[1], x:'ooz judge <node> --with hidden.toml, or the best_of_n rule.'},
-    {c:['plugin','papi','snaps','vms'], k:[4,5,6], x:"oozd restores the node's world in a fresh machine and uploads the hidden tests. This machine gets no session token and no ooz-bridge."},
+    {c:['plugin','papi','snaps','vms'], k:[4,5,6], x:"The daemon restores the node's disk in a fresh machine and copies the judge files to /judge/. This machine gets no session token, so ooz-bridge in it cannot reach the daemon."},
     {c:['papi','vms'], k:[6], x:'The judge script runs. It prints JSON with the result to stdout.'},
-    {c:['store'], k:[], x:'oozd appends the verdict, with the test output in a blob. The judge machine goes away.'}]},
-  {id:'m2', t:'milestone 2: daemon', steps:[
-    {c:['papi','vm','sched'], k:[6], x:'The daemon (Hermes) runs on its own. ooz-proxy sees no calls and nothing is working in the machine, so the scheduler reads the crontab through exec.'},
+    {c:['store'], k:[], x:'The daemon appends the verdict, with the test output in a blob. The judge machine goes away.'}]},
+  {id:'m2', t:'milestone 2: daemon harness', steps:[
+    {c:['papi','vm','sched'], k:[6], x:'A daemon harness (Hermes) runs on its own. The proxy sees no calls and nothing is working in the machine, so the scheduler reads the crontab through exec.'},
     {c:['sched','plugin','papi','snaps'], k:[4,5,6], x:'The scheduler appends an alarm and freezes RAM and disk. For a sleeping agent we pay only for snapshot storage.'},
-    {c:['sched','tokens','plugin','papi','snaps','vm','files'], k:[4,5,6], x:'When the alarm fires, the scheduler restores the machine with its RAM. oozd writes a new token for the copy into the file and revokes the old one.'},
-    {c:['harness','relay','tunnel','proxy'], k:[11], x:'Hermes has the old token in memory, so it calls ooz-bridge relay on localhost. The relay attaches the new token from the file and forwards to ooz-proxy.'},
+    {c:['sched','tokens','plugin','papi','snaps','vm','files'], k:[4,5,6], x:'When the alarm fires, the scheduler restores the machine with its RAM. The daemon writes a new token for the copy into the file and revokes the old one.'},
+    {c:['harness','relay','tunnel','proxy'], k:[11], x:'Hermes has the old token in memory, so it calls ooz-bridge relay on localhost. The relay attaches the new token from the file and forwards to the proxy.'},
     {c:['vm','net'], k:[10], x:"Hermes's channels (Telegram) and the rest of the internet take the normal path, not through us."}]}
 ];
 
@@ -360,7 +361,7 @@ function stopPlay(){ if(timer){ clearInterval(timer); timer=null; } $('#bPlay').
 
 $('#scen').innerHTML = S.map((s,i)=>`<button type="button" data-i="${i}" aria-pressed="false">${esc(s.t)}</button>`).join('');
 $('#legend').innerHTML = K.map(k=>`<li data-n="${k.n}"><span class="n">${k.n}</span><span><b>${esc(k.t)}</b>${k.m2?' <span class="muted">(milestone 2)</span>':''}<br><span class="muted">${esc(k.d)}</span></span></li>`).join('');
-const rows = ['cli','core','proxy','plugin','harness','bridge','relay','papi','m1337'];
+const rows = ['cli','core','proxy','plugin','harness','bridge','relay','papi','models'];
 $('#keys').innerHTML = rows.map(id=>{ const c=C[id]; return `<tr><td>${esc(c.t)}</td><td>${esc(c.where)}</td><td>${esc(c.holds)}</td><td>${esc(c.sees)}</td></tr>`; }).join('');
 $('#scen').addEventListener('click', e=>{ const b=e.target.closest('button'); if(!b) return; stopPlay(); sc=+b.dataset.i; st=0; render(); });
 $('#bNext').addEventListener('click', ()=>{ stopPlay(); next(); });

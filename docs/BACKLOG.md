@@ -123,10 +123,10 @@ is an orchestrator's job: `ooz` with a budget-limited key inside the machine, no
 `https://<daemon>/mcp` with the session token in the header: the same tools as `ooz-bridge mcp`, served by the
 daemon process, nothing of ours running in the machine. For harnesses that speak MCP over HTTP.
 
-## Map and explorer pages
+## Explorer page
 
-`docs/map/map.html` and `docs/explorer/` still show the 2026-11-17 design names (`oozd`, `ooz-proxy`, `{proxy.url}`).
-Update them to the daemon / proxy / `OOZ_*` names and republish both artifacts.
+`docs/explorer/` still shows the 2026-11-17 design names (`oozd`, `ooz-proxy`, `{proxy.url}`). Update it to the
+daemon / proxy / `OOZ_*` names and republish the artifact (the map was updated 2026-11-24).
 
 ## More built-in harnesses: Claude Code, then Codex CLI (agreed 2026-11-18, Codex added 2026-11-23)
 
