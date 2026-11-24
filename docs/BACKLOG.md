@@ -47,11 +47,6 @@ a file or as a key in `ooz.toml` (e.g. `[diff] ignore = [...]`). Not now; a cand
 
 ## Proxy: drop message fields upstreams reject; warn when a call leaves its pin (agreed 2026-11-23, c4 races)
 
-- LiteLLM (inside mini) adds `provider_specific_fields` to the assistant messages it sends back. Groq answers 400 to
-  it: 118 times in race 2, 4 sessions died. The proxy should drop that field before forwarding (keep `reasoning*`,
-  which providers use to continue the model's reasoning). Agreed 2026-11-24: one rule for every route, no rules for
-  single providers (Michał: do not optimize for particular providers). Fireworks (422) and SambaNova (400) also reject
-  unknown fields; the ping test of every built-in provider checks it.
 - The call record already has `served.provider`. When a route pins providers (`provider.order` / `provider.only` in
   `params`) and a call is served by another one, show it in three places (agreed 2026-11-24): one proxy log line at
   the first such call of a session (`session 3f1a9c: served by Wafer, outside the pin [deepinfra/fp8, relace/fp4]`), a

@@ -185,6 +185,10 @@ fn stop_reasons_and_proxy(p: &Project, up: &Upstream, n0: &str) {
             q["body"]["model"], "fake-model",
             "the route's model name, not the harness's"
         );
+        assert!(
+            !q["body"].to_string().contains("provider_specific_fields"),
+            "the proxy drops provider_specific_fields: {q}"
+        );
     }
     println!(
         "ok   proxy: plain and streamed calls reach the provider with the real key, entries recorded"
@@ -667,7 +671,7 @@ timeout = "30s"
 s=false; [ "$1" = stream ] && s=true
 curl -s -w '\nHTTP %{http_code}\n' "$OPENAI_BASE_URL/chat/completions" \
   -H "Authorization: Bearer $OPENAI_API_KEY" -H 'Content-Type: application/json' \
-  -d "{\"model\":\"x\",\"stream\":$s,\"messages\":[{\"role\":\"user\",\"content\":\"hi $OOZ_SESSION_ID $$\"}]}"
+  -d "{\"model\":\"x\",\"stream\":$s,\"messages\":[{\"role\":\"user\",\"content\":\"hi $OOZ_SESSION_ID $$\"},{\"role\":\"assistant\",\"content\":\"earlier\",\"provider_specific_fields\":{}},{\"role\":\"user\",\"content\":\"again\"}]}"
 "#,
         )
         .unwrap();

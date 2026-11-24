@@ -37,6 +37,47 @@ struct Proxy {
     cache: Mutex<HashMap<String, (Instant, Value)>>,
 }
 
+/// Message fields one client library adds that strict providers reject (HTTP 400/422). Dropped for every route: one
+/// rule, no per-provider cases. LiteLLM (inside mini-swe-agent) sends `provider_specific_fields` back with earlier
+/// assistant messages; Groq refused it 118 times in race 2. `reasoning*` stays: providers use it to continue the
+/// model's reasoning.
+const DROPPED_MESSAGE_FIELDS: &[&str] = &["provider_specific_fields"];
+
+/// The request the proxy sends upstream for a route: the route's model name, the route's `params` where the request
+/// does not set them, usage in streamed answers, no fields from `DROPPED_MESSAGE_FIELDS`. Also used by
+/// `ooz provider test`, so the test sends what a session would send.
+pub fn upstream_request(route: &Value, mut req: Value) -> Value {
+    let upstream = route["url"].as_str().unwrap_or("");
+    req["model"] = route["name"].clone();
+    if let (Some(o), Some(s)) = (
+        req.as_object_mut(),
+        route.get("params").and_then(Value::as_object),
+    ) {
+        for (k, v) in s {
+            o.entry(k.clone()).or_insert(v.clone());
+        }
+    }
+    if req.get("stream").and_then(Value::as_bool).unwrap_or(false) {
+        req["stream_options"]["include_usage"] = json!(true);
+    }
+    if upstream.contains("openrouter.ai") {
+        req["usage"] = json!({"include": true});
+    }
+    for m in req
+        .get_mut("messages")
+        .and_then(Value::as_array_mut)
+        .into_iter()
+        .flatten()
+    {
+        if let Some(o) = m.as_object_mut() {
+            for f in DROPPED_MESSAGE_FIELDS {
+                o.remove(*f);
+            }
+        }
+    }
+    req
+}
+
 fn err(status: StatusCode, kind: &str, msg: &str) -> Response {
     (
         status,
@@ -182,7 +223,7 @@ async fn chat(State(p): S, h: HeaderMap, body: Bytes) -> Response {
             "session budget or call limit reached",
         );
     }
-    let mut req: Value = match serde_json::from_slice(&body) {
+    let req: Value = match serde_json::from_slice(&body) {
         Ok(v) => v,
         Err(e) => {
             return err(
@@ -198,22 +239,8 @@ async fn chat(State(p): S, h: HeaderMap, body: Bytes) -> Response {
         .unwrap_or("")
         .trim_end_matches('/')
         .to_string();
-    req["model"] = route["name"].clone();
-    if let (Some(o), Some(s)) = (
-        req.as_object_mut(),
-        route.get("params").and_then(Value::as_object),
-    ) {
-        for (k, v) in s {
-            o.entry(k.clone()).or_insert(v.clone());
-        }
-    }
+    let req = upstream_request(route, req);
     let stream = req.get("stream").and_then(Value::as_bool).unwrap_or(false);
-    if stream {
-        req["stream_options"]["include_usage"] = json!(true);
-    }
-    if upstream.contains("openrouter.ai") {
-        req["usage"] = json!({"include": true});
-    }
     let key_env = route["key_env"].as_str().unwrap_or("");
     let key = ooz_types::local::var(&p.dotenv, key_env).unwrap_or_default();
     if key.is_empty()
@@ -475,6 +502,27 @@ pub async fn serve(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn upstream_request_shapes_every_route_the_same_way() {
+        let route = json!({"url": "https://api.groq.com/openai/v1", "name": "openai/gpt-oss-120b",
+                           "params": {"temperature": 0.2, "provider": {"only": ["groq"]}}});
+        let req = json!({"model": "x", "stream": true, "temperature": 1.0, "messages": [
+            {"role": "user", "content": "hi"},
+            {"role": "assistant", "content": "ok", "reasoning": "r", "provider_specific_fields": {"refusal": null}},
+        ]});
+        let out = upstream_request(&route, req);
+        assert_eq!(out["model"], "openai/gpt-oss-120b");
+        assert_eq!(out["temperature"], 1.0, "the request wins over params");
+        assert_eq!(out["provider"]["only"][0], "groq");
+        assert_eq!(out["stream_options"]["include_usage"], true);
+        assert!(out["messages"][1].get("provider_specific_fields").is_none());
+        assert_eq!(out["messages"][1]["reasoning"], "r", "reasoning stays");
+        assert!(
+            out.get("usage").is_none(),
+            "usage.include only for OpenRouter"
+        );
+    }
 
     #[test]
     fn assembles_streamed_text_reasoning_tools_and_usage() {
