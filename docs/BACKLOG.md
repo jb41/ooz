@@ -6,6 +6,27 @@ Agreed work that waits for its moment. Newest first, except the last two section
 The sections marked "c4 races" come from the Connect Four races of 2026-11-19..23; the numbers behind them are in
 examples/c4/README.md ("Results so far").
 
+## `ooz --skill`: the manual for agents, printed by the binary (agreed 2026-11-24, Michał)
+
+Copied from herdr-core: `hc --skill` and `herdr-app --skill` print, in one read, what an agent needs to use the tool,
+for the version that is installed. Their installable skill (`skills/herdr-core/SKILL.md` in the repo, installed with
+`npx skills add herdrdev/herdr-core`) is only a pointer: "if you run inside herdr-core, run `hc --skill` and follow
+it". The text lives in the binary, so it never goes stale and works offline (the same reasons as in DECISIONS.md
+"Documentation lives in the binary").
+
+For ooz:
+- `ooz --skill` prints a text written for a model that drives ooz from outside (e.g. Claude Code on a laptop running
+  a race), not a copy of `--help`: which command for which job (create, run, fork, wait, judge; ls, lineage, show,
+  history, diff to read results), long work starts with `-d -q` and comes back through `ooz wait` instead of sleeping
+  and polling, what costs money (sessions, `judge`, `provider test`) and what is free, read the verdict and the node
+  before claiming success, never `ooz down` or `ooz stop` what it did not start, details in `ooz help <topic>`.
+- The text lives in `crates/ooz/help/` like the topics, so the docs tests check its examples.
+- A pointer skill in the repo, `skills/ooz/SKILL.md`: a description that says when to use ooz, and a body that says
+  "run `ooz --skill` and follow it". Installable with `npx skills add` (the vercel-labs/skills CLI).
+
+To decide: whether agents inside machines get their own `ooz-bridge --skill` (post, the graph reads below), or that
+text stays in the session's prompt.
+
 ## Graph reads for agents in `ooz-bridge` (agreed 2026-11-23, Michał)
 
 Agents in machines can ask the store the questions a person asks with `ooz lineage`, `ooz ls` and `board.sh`:
