@@ -85,7 +85,8 @@ def vm_sh(live, cmd, timeout=None, stdin=None):
     inst = _instances.get(live) or vm_check(live)
     t = min(int(timeout or VM_EXEC_MAX), VM_EXEC_MAX)
     try:
-        r = inst.exec(["sh", "-c", cmd], timeout=t + 30)
+        # One string: the SDK joins a list with spaces, which loses the quoting of `sh -c CMD`.
+        r = inst.exec(f"sh -c {shlex.quote(cmd)}", timeout=t + 30)
     except TimeoutError as e:
         return 124, "", str(e)
     return r.exit_code, r.stdout or "", r.stderr or ""
@@ -103,7 +104,20 @@ def vm_start(snapshot_id, meta=None, timeout_s=LIFETIME_S):
     metadata = {f"ooz_{k}": str(v) for k, v in (meta or {}).items() if v is not None}
     inst = morph().instances.start(snapshot_id, metadata=metadata or None, ttl_seconds=int(timeout_s),
                                    ttl_action="stop")
-    inst.wait_until_ready(timeout=600)
+    # Our own deadline: an instance can stay "pending" for good, and the SDK's wait did not end then (24.11).
+    deadline = time.time() + READY_S
+    while True:
+        status = str(getattr(inst, "status", "")).lower().rsplit(".", 1)[-1]
+        if status == "ready":
+            break
+        if status in ("error", "stopped", "stopping") or time.time() > deadline:
+            try:
+                morph().instances.stop(inst.id)
+            except Exception:
+                pass
+            raise RpcError(PROVIDER, f"morph instance {inst.id} did not become ready within {READY_S} s ({status})")
+        time.sleep(2)
+        inst = morph().instances.get(inst.id)
     _instances[inst.id] = inst
     return inst.id
 
@@ -111,6 +125,7 @@ def vm_start(snapshot_id, meta=None, timeout_s=LIFETIME_S):
 # --- the container in it (the same in every Docker-in-VM world) --------------------------------------------------
 
 CONTAINER = "ooz"
+READY_S = 300  # how long a new instance may take to become ready
 
 
 def vm_bg(live, script, timeout):
@@ -282,7 +297,21 @@ def restore(p):
             raise RpcError(NOT_FOUND, f"no such snapshot: {p['snapshot']}")
         raise
     with ThreadPoolExecutor(max_workers=min(n, 8)) as ex:
-        return {"lives": list(ex.map(lambda _: vm_start(p["snapshot"], p.get("meta")), range(n)))}
+        futures = [ex.submit(vm_start, p["snapshot"], p.get("meta")) for _ in range(n)]
+    lives, error = [], None
+    for f in futures:
+        try:
+            lives.append(f.result())
+        except Exception as e:  # noqa: BLE001 - one failed copy must not leave the others running
+            error = error or e
+    if error is not None:
+        for live in lives:
+            try:
+                morph().instances.stop(live)
+            except Exception:
+                pass
+        raise error
+    return {"lives": lives}
 
 
 def destroy(p):
