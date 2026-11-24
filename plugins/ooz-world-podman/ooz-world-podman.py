@@ -120,6 +120,14 @@ def caps(_):
             "screen": False, "gpu": False, "os": ["linux"], "arch": arch}
 
 
+SPAWN_DIR = "/var/lib/ooz/spawn"
+# PID 1 of every machine. It starts the scripts `spawn` drops into SPAWN_DIR as its own children, so the harness is
+# in the process tree of PID 1, the tree a CRIU checkpoint saves (a process started with `podman exec` is not in it
+# and would be missing from every memory copy).
+INIT = (f"mkdir -p {SPAWN_DIR}; while :; do for f in {SPAWN_DIR}/*.sh; do [ -e \"$f\" ] || continue; "
+        "mv \"$f\" \"$f.run\" || continue; sh \"$f.run\" & done; sleep 0.1; done")
+
+
 def start(image, env=None, meta=None):
     meta = meta or {}
     args = ["run", "-d", "--pull", "missing", "--label", "ooz=machine"]
@@ -128,7 +136,7 @@ def start(image, env=None, meta=None):
         args += ["--name", f"ooz-{re.sub(r'[^a-zA-Z0-9_.-]+', '-', str(meta['name']))[:40]}-{uuid.uuid4().hex[:4]}"]
     for k, v in (env or {}).items():
         args += ["-e", f"{k}={v}"]
-    return run(args + ["--entrypoint", "sleep", image, "infinity"], timeout=1800).decode().strip().splitlines()[-1]
+    return run(args + ["--entrypoint", "sh", image, "-c", INIT], timeout=1800).decode().strip().splitlines()[-1]
 
 
 def create(p):
@@ -153,8 +161,13 @@ def spawn(p):
         raise RpcError(PROVIDER, err.strip())
     stdin = f" < {base}.in" if p.get("stdin") is not None else " < /dev/null"
     wrapper = f"cd {wd} && sh -c {shlex.quote(p['cmd'])}{stdin} > {base}.out 2> {base}.err; echo $? > {base}.exit"
-    args = ["exec", "-d"] + sum((["-e", f"{k}={v}"] for k, v in (p.get("env") or {}).items()), [])
-    run(args + [machine(p["live"]), "sh", "-c", wrapper])
+    exports = "".join(f"export {k}={shlex.quote(str(v))}\n" for k, v in (p.get("env") or {}).items())
+    # Handed to PID 1 (see INIT), which runs it as its child.
+    q = f"{SPAWN_DIR}/{proc}"
+    code, _, err = sh(p["live"], f"mkdir -p {SPAWN_DIR} && cat > {q}.tmp && mv {q}.tmp {q}.sh",
+                      data=f"{exports}{wrapper}\n".encode())
+    if code != 0:
+        raise RpcError(PROVIDER, err.strip())
     return {"proc": proc}
 
 
@@ -221,8 +234,20 @@ def restore(p):
     for _ in range(n):  # one archive, many containers: each gets its own name and address
         label = re.sub(r"[^a-zA-Z0-9_.-]+", "-", str((p.get("meta") or {}).get("name") or "copy"))[:40]
         name = f"ooz-{label}-{uuid.uuid4().hex[:6]}"
-        run(["container", "restore", "--import", archive, "--name", name, "--tcp-close", "--file-locks",
-             "--ignore-static-ip", "--ignore-static-mac"], timeout=1800)
+        args = ["container", "restore", "--import", archive, "--name", name, "--tcp-close", "--file-locks",
+                "--ignore-static-ip", "--ignore-static-mac"]
+        try:
+            run(args, timeout=1800)
+        except RpcError as e:
+            # crun (Ubuntu's default runtime) does not know --tcp-close (seen 2026-11-24 with crun on podman 5.7):
+            # restore without it; established connections in the checkpoint are then restored as they were.
+            if "--tcp-close" not in str(e):
+                raise
+            try:
+                run(["rm", "-f", name])  # what the failed restore may have left under this name
+            except RpcError:
+                pass
+            run([a for a in args if a != "--tcp-close"], timeout=1800)
         lives.append(run(["inspect", "--type", "container", "--format", "{{.Id}}", name]).decode().strip())
     return {"lives": lives}
 
