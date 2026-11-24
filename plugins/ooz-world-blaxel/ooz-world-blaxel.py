@@ -288,6 +288,7 @@ METHODS = {"caps": caps, "create": create, "exec": exec_, "spawn": spawn, "proc_
 
 
 def main():
+    out, sys.stdout = sys.stdout, sys.stderr  # an SDK that prints must not break the JSON-RPC stream
     for line in sys.stdin:
         if not line.strip():
             continue
@@ -305,8 +306,8 @@ def main():
         except Exception as e:  # provider errors must not kill the plugin
             code = NOT_FOUND if code_of(e) == 404 else PROVIDER
             resp = {"jsonrpc": "2.0", "id": rid, "error": {"code": code, "message": f"{type(e).__name__}: {e}"}}
-        sys.stdout.write(json.dumps(resp) + "\n")
-        sys.stdout.flush()
+        out.write(json.dumps(resp) + "\n")
+        out.flush()
 
 
 if __name__ == "__main__":
