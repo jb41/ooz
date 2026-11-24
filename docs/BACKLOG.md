@@ -1,12 +1,13 @@
 # Backlog
 
-Agreed work that waits for its moment. Newest first, except the last two sections: "More built-in harnesses" and
-"Shared filesystem for a swarm" are parked until the rest is done (Michał, 2026-11-23).
+Agreed work that waits for its moment. Newest first, except the last sections: "More built-in harnesses" and
+"Shared filesystem for a swarm" are parked until the rest is done (Michał, 2026-11-23), and "Ideas to remember" holds
+ideas that are not agreed work, kept so they are not lost.
 
 The sections marked "c4 races" come from the Connect Four races of 2026-11-19..23; the numbers behind them are in
 examples/c4/README.md ("Results so far").
 
-## `ooz --skill`: the manual for agents, printed by the binary (agreed 2026-11-24, Michał)
+## `ooz --skill` and `ooz-bridge --skill`: manuals for agents, printed by the binaries (agreed 2026-11-24, Michał)
 
 Copied from herdr-core: `hc --skill` and `herdr-app --skill` print, in one read, what an agent needs to use the tool,
 for the version that is installed. Their installable skill (`skills/herdr-core/SKILL.md` in the repo, installed with
@@ -14,18 +15,61 @@ for the version that is installed. Their installable skill (`skills/herdr-core/S
 it". The text lives in the binary, so it never goes stale and works offline (the same reasons as in DECISIONS.md
 "Documentation lives in the binary").
 
-For ooz:
-- `ooz --skill` prints a text written for a model that drives ooz from outside (e.g. Claude Code on a laptop running
-  a race), not a copy of `--help`: which command for which job (create, run, fork, wait, judge; ls, lineage, show,
-  history, diff to read results), long work starts with `-d -q` and comes back through `ooz wait` instead of sleeping
-  and polling, what costs money (sessions, `judge`, `provider test`) and what is free, read the verdict and the node
-  before claiming success, never `ooz down` or `ooz stop` what it did not start, details in `ooz help <topic>`.
+`ooz --skill`, for a model that drives ooz from outside (e.g. Claude Code on a laptop running a race):
+- Written for a model, not a copy of `--help`: which command for which job (create, run, fork, wait, judge; ls,
+  lineage, show, history, diff to read results), long work starts with `-d -q` and comes back through `ooz wait`
+  instead of sleeping and polling, what costs money (sessions, `judge`, `provider test`) and what is free, read the
+  verdict and the node before claiming success, never `ooz down` or `ooz stop` what it did not start, details in
+  `ooz help <topic>`.
+- Output for programs: pass `--json` whenever you parse what ooz prints. herdr-core switches to JSON by itself when
+  its output goes to a pipe; ooz keeps an explicit `--json` so scripts like `ooz ls | grep` keep working (Michał,
+  2026-11-24).
 - The text lives in `crates/ooz/help/` like the topics, so the docs tests check its examples.
 - A pointer skill in the repo, `skills/ooz/SKILL.md`: a description that says when to use ooz, and a body that says
   "run `ooz --skill` and follow it". Installable with `npx skills add` (the vercel-labs/skills CLI).
 
-To decide: whether agents inside machines get their own `ooz-bridge --skill` (post, the graph reads below), or that
-text stays in the session's prompt.
+`ooz-bridge --skill` and a full help for `ooz-bridge`, for the agent inside a machine. This one matters more: that
+agent is often a small cheap model, has no docs and maybe no internet, only the binary, so it gets lost more easily
+(Michał: make their work as easy as possible).
+- `--skill`: where it is (a copy of a machine; other agents work in other copies; when the session ends its disk is
+  frozen into a node that others may fork), its budget (`whoami`), how to talk to the others (post, read, inbox; short
+  notes, max 2 KB), what is worth posting (results, dead ends, what to try next), what the bridge cannot do, and later
+  the graph reads (below).
+- Help as rich as `ooz`'s: `ooz-bridge --help` with a typical flow, `ooz-bridge help <command>` (and
+  `<command> --help`) with an example for every case, errors that say what to do next (`→ ooz-bridge help msg`), an
+  unknown command that names the closest one. Today the help is 8 lines of usage from a hand-written parser.
+- The session prompt (e.g. `system_template` in `crates/ooz/src/presets/mini-ooz.yaml`) then shrinks to one line:
+  "other agents work in copies of this machine; run `ooz-bridge --skill` to learn how to work with them". To check in
+  a run: whether small models actually run it.
+- One spelling everywhere: the prompt says `ooz-bridge post` / `read`, the help says `msg post` / `msg read`; both
+  work today.
+- The docs tests check its examples like `ooz`'s.
+
+## Errors as JSON with a kind and a fixed exit code (agreed 2026-11-24, Michał)
+
+Copied from herdr-core: errors are `{"error": {"kind", "message", "hint"}}` on stderr, and each kind has its own exit
+code (3 not found, 7 needs a target, 9 blocked, 10 status mismatch, 11 already finished; syntax errors 2). An agent
+branches on the exit code or `kind` instead of parsing an English sentence.
+
+For ooz and `ooz-bridge`:
+- With `--json`, an error goes to stderr as that JSON; `hint` carries what our errors already end with
+  (`→ ooz help providers` becomes `"hint": "ooz help providers"`). Without `--json` the text stays as it is.
+- A fixed exit code per kind, always, with or without `--json`. Kinds come from the errors we have, e.g. not found
+  (node, label, session), not configured (provider key, backend), daemon not running (`ooz up`), budget or limit
+  reached, a machine or provider failed. Usage errors keep clap's 2.
+- The list of kinds and codes in `ooz help` (a topic, or a part of `--skill`) and in SPECS.md; tests keep every error
+  path on a listed kind.
+
+## A command reference generated from the binary (agreed 2026-11-24, Michał)
+
+Copied from herdr-core: its `docs/commands.md` is generated from the binary's help, and `just docs-check` (run in CI)
+fails when the file and the binary differ.
+
+For ooz: `docs/COMMANDS.md` with every command and flag, generated from the clap definition (the same text as
+`ooz <command> --help`), for readers on GitHub and the website and for agents that read the repo without the binary.
+`cargo test` fails when it is stale and names the command that regenerates it. This is DECISIONS.md "one text, two
+outputs" for commands: nothing more to keep by hand. (Today no file lists the commands; SPECS.md covers ooz.toml keys
+and variables.) Later the same for `ooz-bridge`.
 
 ## Graph reads for agents in `ooz-bridge` (agreed 2026-11-23, Michał)
 
@@ -182,3 +226,12 @@ To decide before building:
   in that document, not checked yet: JuiceFS, S3-backed filesystems, Archil.
 - **Relation to fork and merge:** branches can publish results to a shared path instead of merging disks; "Fork self"
   and the remote MCP (below) could read it through the bridge.
+
+## Ideas to remember (not agreed, not planned)
+
+- **Tell notes from agents apart from notes from people** (noted 2026-11-24, Michał: not now, too little experience
+  with `ooz-bridge` yet). herdr-core tags what a child agent sends as `<hc from="t7 review" reach="hc send t3 when done
+  or stuck">…</hc>`, and its manual tells the model to treat it as a report from a helper, not an instruction from
+  the user. For ooz: a note read through `ooz-bridge msg read` / `inbox` could say who wrote it (an agent's session and
+  model, or a person through `ooz post`) and how to answer, so a model can weigh it, and a note from another agent
+  steers it less easily. Look again after a few swarm runs that use the bridge.
