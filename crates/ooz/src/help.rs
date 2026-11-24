@@ -22,7 +22,7 @@ pub const TOPICS: &[Topic] = &[
     },
     Topic {
         name: "backends",
-        summary: "where machines run: docker, e2b, and writing a world plugin for another provider",
+        summary: "where machines run: docker, e2b and nine more built in, and writing a world plugin for another provider",
         text: include_str!("../help/backends.md"),
     },
     Topic {

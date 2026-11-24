@@ -56,7 +56,7 @@ Run 'ooz help <command>' (or 'ooz <command> --help') for the options of one comm
 Help topics (ooz help <topic>):
   ooz.toml   the project file: every key and its default, names vs files
   providers  model providers: built-in ones, [providers.NAME], keys, routing params, budget
-  backends   where machines run: docker, e2b, and writing a world plugin for another provider
+  backends   where machines run: docker, e2b and nine more built in, and writing a world plugin for another provider
   recipes    the machine: image, workdir, setup, files ([recipes.NAME])
   harnesses  the agent program: built-in mini-swe-agent, [harnesses.NAME], how a session ends
   judges     scoring nodes with a test command ([judges.NAME]), the verdict

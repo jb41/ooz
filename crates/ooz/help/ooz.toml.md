@@ -16,7 +16,7 @@ Every key is optional; the values shown are the defaults. Unknown keys are an er
 env_file = ".env"                     # secrets file, relative to ooz.toml
 
 [defaults]                            # used when a command does not say
-backend = "docker"                    # where machines run: docker, e2b, or a [backends.NAME]
+backend = "docker"                    # where machines run: a built-in backend (ooz help backends) or a [backends.NAME]
 model = "openrouter/deepseek/deepseek-v4.1-flash-1017"   # provider/name; no default: set it or pass --model
 harness = "mini-swe-agent"            # built in, or a [harnesses.NAME]
 recipe = "csvsum"                     # a [recipes.NAME]; without it, create uses only the image default

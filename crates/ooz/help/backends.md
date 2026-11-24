@@ -23,8 +23,9 @@ calls into the provider's API. Adding a provider means writing one plugin; nothi
 | `boat` | `BOAT_API_KEY` in `.env`; a paid plan (boat refuses saved snapshots during the free trial) | `type` (`small` by default, `default`, `large`, `xlarge`), `timeout_s` (default 3600) | disk (saved snapshots keep no memory; Docker restarts the container in each copy) | untested |
 | `podman` | Linux with podman 4.4+; for memory snapshots CRIU 3.16+ and root (`sudo -n podman` is used when sudo asks no password) | – | disk, or disk and memory (CRIU checkpoint, restored as many containers as asked) | untested on podman (passes conformance with docker standing in) |
 
-Some providers start only their own Linux VMs, not container images (`freestyle`, `morph`, `instabox`, `boat`): there the recipe's
-image runs in the VM as the Docker container `ooz`, and exec, spawn and files act inside that container.
+Some providers start only their own Linux VMs, not container images (`freestyle`, `morph`, `instabox`, `boat`):
+there the recipe's image runs in the VM as the Docker container `ooz`, and exec, spawn and files act inside that
+container.
 
 All are Python scripts embedded in `ooz`; `ooz up` writes them to `.ooz/plugins/` and runs them with
 `uv run --script`. `.ooz/plugins/ooz-world-docker.py` (about 200 lines, Docker SDK) is a complete working plugin to
