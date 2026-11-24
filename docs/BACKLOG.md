@@ -31,14 +31,24 @@ conversation as the proxy recorded it, cut to a few lines.
 To decide: `cat` is cheap on Docker (read from the snapshot) but costs a machine start on E2B, unless the daemon keeps
 the files a session changed as blobs when it freezes the node; this is the same work as `ooz diff` (below).
 
+## `ooz diff`: an ignore list (proposed 2026-11-24, Michał)
+
+Today `ooz diff` leaves out a fixed list (pseudo filesystems, ooz's session files, /etc/hostname, /etc/hosts,
+/etc/resolv.conf, `__pycache__`). Patterns of our own, like `.gitignore` (`*.log`, `node_modules/`, caches), either in
+a file or as a key in `ooz.toml` (e.g. `[diff] ignore = [...]`). Not now; a candidate GitHub issue.
+
 ## Proxy: drop message fields upstreams reject; warn when a call leaves its pin (agreed 2026-11-23, c4 races)
 
 - LiteLLM (inside mini) adds `provider_specific_fields` to the assistant messages it sends back. Groq answers 400 to
   it: 118 times in race 2, 4 sessions died. The proxy should drop that field before forwarding (keep `reasoning*`,
-  which providers use to continue the model's reasoning).
+  which providers use to continue the model's reasoning). Agreed 2026-11-24: one rule for every route, no rules for
+  single providers (Michał: do not optimize for particular providers). Fireworks (422) and SambaNova (400) also reject
+  unknown fields; the ping test of every built-in provider checks it.
 - The call record already has `served.provider`. When a route pins providers (`provider.order` / `provider.only` in
-  `params`) and a call is served by another one, warn once per session in the proxy log and show it in
-  `ooz show <session>`. Case: DeepSeek pinned with `allow_fallbacks = true` ran 100% on Wafer, because the
+  `params`) and a call is served by another one, show it in three places (agreed 2026-11-24): one proxy log line at
+  the first such call of a session (`session 3f1a9c: served by Wafer, outside the pin [deepinfra/fp8, relace/fp4]`), a
+  `served by: Wafer 28 calls (outside the pin)` line in `ooz show <session>`, and a short `outside pin` note in the
+  result line of `ooz run` / `ooz wait`. Case: DeepSeek pinned with `allow_fallbacks = true` ran 100% on Wafer, because the
   OpenRouter account's "paid model training" guardrail removed DeepSeek from routing; nobody saw it until the entries
   were read.
 - `ooz help providers`: for experiments use `only` with `allow_fallbacks = false` (OpenRouter then answers 404
@@ -59,23 +69,62 @@ the files a session changed as blobs when it freezes the node; this is the same 
 - **ooz.toml:** pin gpt-oss-120b away from AkashML, `or-pinned` without Groq, DeepSeek on the `deepinfra/fp8` +
   `relace/fp4` pair.
 
-## More built-in model providers, then GitHub issues (agreed 2026-11-19)
+## More built-in model providers, then GitHub issues (agreed 2026-11-19, list agreed 2026-11-24)
 
 Today four providers are built in (URL and key variable in the binary): openrouter, openai, anthropic, together.
-Add the common OpenAI-compatible ones so `--model <provider>/<model>` works with only a key in `.env`, and test each
-with the `ping` harness (two calls, a tool call, cents or less). Candidates, each to be checked against the
-provider's docs before it goes in: parasail (`https://api.parasail.io/v1`, `PARASAIL_API_KEY`), hf / Hugging Face
-Inference Providers (`https://router.huggingface.co/v1`, `HF_TOKEN`), do / DigitalOcean serverless inference
-(`https://inference.do-ai.run/v1`, model access key), groq, fireworks, deepinfra, mistral, deepseek (direct),
-cerebras, novita. Then open one GitHub issue per provider in jb41/ooz for ourselves, with the check list:
-URL, key variable, a model name, ping result, quirks.
+Add these so `--model <provider>/<model>` works with only a key in `.env` (Michał 24.11, from the provider research of
+23.11; URLs from the providers' docs, recheck each when it goes in):
+
+| provider | base URL | key variable |
+|---|---|---|
+| Hugging Face router | `https://router.huggingface.co/v1` | `HF_TOKEN` |
+| DeepSeek | `https://api.deepseek.com` | `DEEPSEEK_API_KEY` |
+| DeepInfra | `https://api.deepinfra.com/v1/openai` | `DEEPINFRA_API_KEY` |
+| Fireworks | `https://api.fireworks.ai/inference/v1` | `FIREWORKS_API_KEY` |
+| Chutes | `https://llm.chutes.ai/v1` | to check |
+| Groq | `https://api.groq.com/openai/v1` | `GROQ_API_KEY` |
+| Cerebras | `https://api.cerebras.ai/v1` | `CEREBRAS_API_KEY` |
+| Moonshot (Kimi) | `https://api.moonshot.ai/v1` | `MOONSHOT_API_KEY` |
+| Z.ai (GLM) | `https://api.z.ai/api/paas/v4` | to check |
+| Gemini | `https://generativelanguage.googleapis.com/v1beta/openai/` | `GEMINI_API_KEY` |
+| xAI | `https://api.x.ai/v1` | `XAI_API_KEY` |
+| local presets | Ollama `http://localhost:11434/v1`, vLLM `:8000`, llama.cpp (check the default port), LM Studio `:1234` | none |
+
+Test what can be tested; Michał makes accounts for the rest, then each gets the `ping` harness (two calls, a tool
+call, cents or less) and `ooz provider test`. Left as recipes in `ooz help providers`, not built in: Parasail,
+Novita, Baseten, Mistral, DigitalOcean, Vercel AI Gateway, Cloudflare, Alibaba, SambaNova, Nebius.
+
+Budget without a cost field (agreed 2026-11-24): only OpenRouter (`usage.cost`) and xAI (`usage.cost_in_usd_ticks`)
+report a call's cost. When a response has none, the proxy computes it from the tokens and `prices` on the provider
+in `ooz.toml` (e.g. `prices = { input = 0.30, output = 1.20 }`, USD per 1M tokens). No prices in the binary (they go
+stale). `ooz create` warns when a route has neither a cost field nor prices: its budget is not enforced.
+
+Then one GitHub issue per provider in jb41/ooz (needs Michał's OK), with the check list: URL, key variable, a model
+name, ping result, quirks.
 
 ## `ooz backend` / `ooz provider` commands (proposed 2026-11-19)
 
 So an agent can add and verify a provider without the repo: `ooz backend ls` (built in or from ooz.toml),
 `ooz backend test NAME` (the plugin conformance check, now `plugins/conformance.py`, built into the binary),
-`ooz provider ls`, `ooz provider test NAME/model` (two calls through the proxy). Naming follows `docker plugin ls`,
-`docker context ls`.
+`ooz provider ls`, `ooz provider test NAME/model` (two calls through the proxy; cents, agreed 2026-11-24). Naming
+follows `docker plugin ls`, `docker context ls`.
+
+## More backends (agreed 2026-11-24, Michał)
+
+E2B passes milestone 1 (Michał, 23.11). Next world plugins, each checked with the conformance script against the real
+service once Michał has a key (provider research of 2026-11-23; speeds are the vendors' claims):
+
+| backend | what to know |
+|---|---|
+| Daytona | same price as E2B, any OCI image, open source; disk snapshot needs a stopped sandbox; memory fork in the VM class (`_experimental_fork`) |
+| Modal | any image, Python SDK; disk snapshots; memory snapshot is alpha and stops the source |
+| Vercel Sandbox | Firecracker; images only through Vercel's registry, amd64; a snapshot stops the sandbox, so freeze = snapshot + resume |
+| Freestyle | live fork of a running VM (<50 ms claimed); only its own base images, so the recipe image runs in Docker inside the VM |
+| Blaxel | registry image with its `sandbox-api` binary; standby keeps RAM at $0 compute; fork is a private preview |
+| Morph | branches a running instance with its processes; no OCI images (its base images plus build steps) |
+| Podman + CRIU | local live fork on Linux (`podman container checkpoint/restore`, one checkpoint restored many times); not on macOS |
+| instabox.sh, boat.dev | named by Michał; to check what they offer |
+
 
 ## Add backends and keys without a restart (agreed 2026-11-19)
 

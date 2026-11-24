@@ -222,8 +222,8 @@ with machines of their own (E2B). Verdicts print in the order of the nodes given
     #[command(
         long_about = "Show what changed on disk between two nodes, like `git diff` (and `docker diff` for one container).\n\n\
 Both disks are restored into throwaway machines and their regular files compared by content; symlinks, permissions, \
-ooz's own session files (/run/ooz, /var/lib/ooz) and what the runtime writes per machine (/etc/hostname, /etc/hosts, \
-/etc/resolv.conf) are left out. A fork node shares its parent's disk, so it has \
+ooz's own session files (/run/ooz, /var/lib/ooz), what the runtime writes per machine (/etc/hostname, /etc/hosts, \
+/etc/resolv.conf) and Python's __pycache__ directories are left out. A fork node shares its parent's disk, so it has \
 no changes. Text files show as a unified diff (up to 100 files of 256 KB each; narrow with PATH).\n\n\
 -q prints nothing and exits 1 when something changed, 0 when nothing did, like `git diff --quiet`: \
 `ooz diff -q $PARENT $CHILD /work/bot.py || ooz judge $CHILD` judges only a child that changed its bot."

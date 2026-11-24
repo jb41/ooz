@@ -264,7 +264,7 @@ fn fork_judge_label(p: &Project) {
         "-n",
         "2",
         "--task",
-        "echo child > child.txt; echo more >> seen.txt",
+        "echo child > child.txt; echo more >> seen.txt; mkdir -p __pycache__; echo x > __pycache__/m.pyc",
         "-d",
         "-q",
     ]);

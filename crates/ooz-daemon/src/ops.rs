@@ -960,7 +960,9 @@ const DIFF_MAX_BYTES: u64 = 256 * 1024;
 /// `sha256  ./path` and `size ./path` lines for every regular file under `path`, run from `/` (relative paths, so it
 /// works in any world that maps the machine's root).
 fn listing_script(path: &str) -> String {
-    let prune: Vec<String> = DIFF_SKIP.iter().map(|p| format!("-path '{p}'")).collect();
+    // Python's byte-code caches are rewritten whenever a script runs; they would drown the real changes.
+    let mut prune: Vec<String> = DIFF_SKIP.iter().map(|p| format!("-path '{p}'")).collect();
+    prune.push("-name __pycache__".into());
     format!(
         "H=sha256sum; echo | sha256sum >/dev/null 2>&1 || H='shasum -a 256'; \
          mkdir -p ./tmp/ooz-diff; \
