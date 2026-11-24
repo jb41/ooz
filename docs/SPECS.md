@@ -35,7 +35,7 @@ Every key is optional; the values shown are the defaults.
 env_file = ".env"                     # secrets file, relative to ooz.toml
 
 [defaults]                            # used when a command does not say
-backend = "docker"                    # where machines run: docker, e2b, daytona, modal, vercel, blaxel, freestyle, morph
+backend = "docker"                    # where machines run: docker, e2b, daytona, modal, vercel, blaxel, freestyle, morph, instabox
 model = "…"                           # provider/name; no default: set it or pass --model
 harness = "mini-swe-agent"            # built in, or a [harnesses.NAME]
 recipe = "…"                          # a [recipes.NAME]; without it, create uses only the defaults below
@@ -69,6 +69,7 @@ params = {}                           # fields added to every request body, e.g.
 # blaxel: memory_mb = 4096, region = "us-pdx-1", timeout_s = 3600
 # freestyle: base = "freestyle/ubuntu-sm" (the VM the recipe image runs in, as a Docker container), timeout_s = 3600
 # morph: base = "morphvm-minimal" (the VM the recipe image runs in, as a Docker container), vcpus = 1, memory_mb = 4096, disk_mb = 16384, timeout_s = 3600
+# instabox: template = "agent-browser" (the VM the recipe image runs in, as a Docker container), vcpus = 4, memory_mb = 8192, timeout_s = 3600
 
 [recipes.NAME]                        # the machine, like a Dockerfile
 image = "python:3.12-slim-bookworm"   # container image; E2B builds a template from it on first use
@@ -108,7 +109,7 @@ workdir replace, setup and files add).
 |---|---|---|
 | providers | `openrouter`, `openai`, `anthropic`, `together`, `hf`, `deepseek`, `deepinfra`, `fireworks`, `chutes`, `groq`, `cerebras`, `moonshot`, `zai`, `gemini`, `xai`; local `ollama`, `vllm`, `llamacpp`, `lmstudio` (no key) | URL and key variable known (`OPENROUTER_API_KEY`, `HF_TOKEN`, `GROQ_API_KEY`, …: `ooz provider ls` lists them all); `[providers.X]` overrides or adds |
 | harness | `mini-swe-agent` | mini-swe-agent 2.4.6, one-shot; task from `--task`, else `/work/TASK.md`; trajectory in `/var/lib/ooz/trajectory-$OOZ_SESSION_ID.json` |
-| backends | `docker`, `e2b`, `daytona`, `modal`, `vercel`, `blaxel`, `freestyle`, `morph` | world plugins embedded in `ooz`, run with `uv`; `[backends.X] command` adds or replaces one; keys and settings in `ooz help backends` |
+| backends | `docker`, `e2b`, `daytona`, `modal`, `vercel`, `blaxel`, `freestyle`, `morph`, `instabox` | world plugins embedded in `ooz`, run with `uv`; `[backends.X] command` adds or replaces one; keys and settings in `ooz help backends` |
 
 ### Models
 
@@ -159,7 +160,7 @@ How the values reach the machine depends on where it runs:
 | 2 | proxy → daemon | `[daemon] listen`, or `[proxy] daemon_url` | proxy key `.ooz/keys/proxy.key` (or `OOZ_PROXY_KEY`) |
 | 3 | proxy → model provider | the route's URL | the variable named in the route's `key_env`, from `.env` |
 | 4 | daemon → world plugin | stdin/stdout of a child process | – (the plugin gets `.env` in its environment) |
-| 5 | world plugin → provider API | Docker socket; the provider's API | Docker: none; E2B: `E2B_API_KEY`; Daytona: `DAYTONA_API_KEY`; Modal: `MODAL_TOKEN_ID`, `MODAL_TOKEN_SECRET`; Vercel: `VERCEL_TOKEN`, `VERCEL_TEAM_ID`, `VERCEL_PROJECT_ID`; Blaxel: `BL_API_KEY`, `BL_WORKSPACE`; Freestyle: `FREESTYLE_API_KEY`; Morph: `MORPH_API_KEY` |
+| 5 | world plugin → provider API | Docker socket; the provider's API | Docker: none; E2B: `E2B_API_KEY`; Daytona: `DAYTONA_API_KEY`; Modal: `MODAL_TOKEN_ID`, `MODAL_TOKEN_SECRET`; Vercel: `VERCEL_TOKEN`, `VERCEL_TEAM_ID`, `VERCEL_PROJECT_ID`; Blaxel: `BL_API_KEY`, `BL_WORKSPACE`; Freestyle: `FREESTYLE_API_KEY`; Morph: `MORPH_API_KEY`; InstaBox: `INSTABOX_API_KEY` |
 | 6 | harness in the machine → proxy | `OOZ_PROXY_URL` (= `OPENAI_BASE_URL`) | `OOZ_SESSION_TOKEN` (= `OPENAI_API_KEY`) |
 | 7 | `ooz-bridge` in the machine → daemon | `OOZ_URL` | `OOZ_SESSION_TOKEN` |
 

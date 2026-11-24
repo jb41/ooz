@@ -105,7 +105,7 @@ service once Michał has a key (provider research of 2026-11-23; speeds are the 
 | Blaxel | registry image with its `sandbox-api` binary; standby keeps RAM at $0 compute; fork is a private preview | written (image built once via `ImageInstance.from_registry`, freeze = Blaxel snapshot with memory, restore = fork of the snapshot; the harness runs with keep_alive); untested, no key; snapshots and forks are still a private preview |
 | Morph | branches a running instance with its processes; no OCI images (its base images plus build steps) | written: the recipe image runs as a Docker container in the instance (base snapshot built once and cached by digest), exec and files act in it; snapshots hold memory, copies continue the container; untested, no key |
 | Podman + CRIU | local live fork on Linux (`podman container checkpoint/restore`, one checkpoint restored many times); not on macOS | |
-| instabox.sh, boat.dev | named by Michał; to check what they offer | |
+| instabox.sh, boat.dev | named by Michał; to check what they offer | instabox written on the REST API (the recipe image runs as a Docker container in the machine; live disk snapshot, many machines from one; no memory); untested, no key. |
 
 
 ## Fork self (agreed possible 2026-11-19)
