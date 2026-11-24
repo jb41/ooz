@@ -171,7 +171,9 @@ a file or as a key in `ooz.toml` (e.g. `[diff] ignore = [...]`). Not now; a cand
 Built in since 2026-11-24 (`ooz provider ls`): hf, deepseek, deepinfra, fireworks, chutes, groq, cerebras, moonshot,
 zai, gemini, xai and local ollama, vllm, llamacpp, lmstudio, next to openrouter, openai, anthropic, together. Left: test
 each with `ooz provider test` once Michał has its key (Chutes' and Z.ai's key variable names are ours, not from their
-docs); left as recipes in `ooz help providers`, not built in: Parasail, Novita, Baseten, Mistral, DigitalOcean, Vercel
+docs). Tested 2026-11-24: deepinfra (reports cost), chutes, groq, cerebras, gemini, xai (reports cost) and zai (free
+glm-4.7-flash) pass; hf answers 402 (no prepaid credits), moonshot and zai's paid models 429 (no balance); deepseek
+and fireworks have no key yet; left as recipes in `ooz help providers`, not built in: Parasail, Novita, Baseten, Mistral, DigitalOcean, Vercel
 AI Gateway, Cloudflare, Alibaba, SambaNova, Nebius.
 
 Then one GitHub issue per provider in jb41/ooz (needs Michał's OK), with the check list: URL, key variable, a model
