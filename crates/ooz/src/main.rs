@@ -796,6 +796,15 @@ async fn provider(p: &Project, out: &Out, cmd: &ProviderCmd) -> Result<()> {
                 .map(|i| {
                     let key = &i.cfg.key_env;
                     let set = !key.is_empty() && ooz_types::local::var(&p.env, key).is_some_and(|v| !v.is_empty());
+                    // Like docker compose, the environment wins over .env: say so when both have the key.
+                    let in_env = !key.is_empty() && std::env::var(key).is_ok_and(|v| !v.is_empty());
+                    let in_file = !key.is_empty() && p.env.get(key).is_some_and(|v| !v.is_empty());
+                    let key_from = match (in_env, in_file) {
+                        (true, true) => "environment, overrides .env",
+                        (true, false) => "environment",
+                        (false, true) => ".env",
+                        _ => "",
+                    };
                     let priced = p
                         .cfg
                         .prices
@@ -803,7 +812,8 @@ async fn provider(p: &Project, out: &Out, cmd: &ProviderCmd) -> Result<()> {
                         .filter(|k| k.strip_prefix(&i.name).is_some_and(|r| r.starts_with('/')))
                         .count();
                     json!({
-                        "name": i.name, "url": i.cfg.url, "key_env": key, "key_set": set, "source": i.source,
+                        "name": i.name, "url": i.cfg.url, "key_env": key, "key_set": set, "key_from": key_from,
+                        "source": i.source,
                         "cost": project::cost_source(&i.cfg.url), "priced_models": priced,
                     })
                 })

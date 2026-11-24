@@ -65,11 +65,13 @@ struct Proxy {
     warned: Mutex<std::collections::HashSet<String>>,
 }
 
-/// The cost of one call: what the response reports (OpenRouter's `usage.cost`, xAI's `usage.cost_in_usd_ticks`,
-/// 10^10 ticks = $1), else tokens × price. Returns the cost and where it came from.
+/// The cost of one call: what the response reports (OpenRouter's `usage.cost`, DeepInfra's `usage.estimated_cost`,
+/// xAI's `usage.cost_in_usd_ticks`, 10^10 ticks = $1), else tokens × price. Returns the cost and where it came from.
 pub fn call_cost(usage: &Value, price: Option<&Price>) -> Option<(f64, &'static str)> {
-    if let Some(c) = usage.get("cost").and_then(Value::as_f64) {
-        return Some((c, "provider"));
+    for k in ["cost", "estimated_cost"] {
+        if let Some(c) = usage.get(k).and_then(Value::as_f64) {
+            return Some((c, "provider"));
+        }
     }
     if let Some(t) = usage.get("cost_in_usd_ticks").and_then(Value::as_f64) {
         return Some((t / 1e10, "provider"));
@@ -499,6 +501,9 @@ struct Acc {
     content: String,
     reasoning: String,
     tools: BTreeMap<u64, (String, String, String)>,
+    /// Other fields of each tool call, kept as the provider sent them (Gemini's `extra_content` holds a
+    /// `thought_signature` the next request must send back).
+    tool_extra: BTreeMap<u64, Map<String, Value>>,
     usage: Value,
     model: Value,
     provider: Value,
@@ -569,6 +574,14 @@ impl Acc {
             if let Some(a) = tc.pointer("/function/arguments").and_then(Value::as_str) {
                 e.2.push_str(a);
             }
+            for (k, v) in tc.as_object().into_iter().flatten() {
+                if !["index", "id", "type", "function"].contains(&k.as_str()) {
+                    self.tool_extra
+                        .entry(idx)
+                        .or_default()
+                        .insert(k.clone(), v.clone());
+                }
+            }
         }
     }
 
@@ -587,7 +600,17 @@ impl Acc {
             m.insert("reasoning".into(), json!(self.reasoning));
         }
         if !self.tools.is_empty() {
-            let calls: Vec<Value> = self.tools.values().map(|(id, n, a)| json!({"id": id, "type": "function", "function": {"name": n, "arguments": a}})).collect();
+            let calls: Vec<Value> = self
+                .tools
+                .iter()
+                .map(|(idx, (id, n, a))| {
+                    let mut c = json!({"id": id, "type": "function", "function": {"name": n, "arguments": a}});
+                    for (k, v) in self.tool_extra.get(idx).into_iter().flatten() {
+                        c[k] = v.clone();
+                    }
+                    c
+                })
+                .collect();
             m.insert("tool_calls".into(), Value::Array(calls));
         }
         json!({"message": m, "finish_reason": self.finish, "usage": self.usage, "model": self.model, "provider": self.provider, "id": self.id})
@@ -660,6 +683,25 @@ mod tests {
         let (c, from) = call_cost(&u, Some(&price)).unwrap();
         assert!((c - (0.6 * 0.30 + 0.4 * 0.03 + 0.1 * 1.20)).abs() < 1e-9 && from == "prices");
         assert_eq!(call_cost(&json!({"prompt_tokens": 5}), None), None);
+        let u = json!({"prompt_tokens": 282, "estimated_cost": 4.3218e-05});
+        assert_eq!(
+            call_cost(&u, None),
+            Some((4.3218e-05, "provider")),
+            "DeepInfra"
+        );
+    }
+
+    #[test]
+    fn keeps_unknown_tool_call_fields() {
+        let mut a = Acc::default();
+        a.feed(br#"data: {"choices":[{"delta":{"role":"assistant","tool_calls":[{"index":0,"id":"c1","type":"function","extra_content":{"google":{"thought_signature":"sig"}},"function":{"name":"add","arguments":"{}"}}]}}]}"#);
+        a.feed(b"\n");
+        let r = a.response();
+        assert_eq!(
+            r["message"]["tool_calls"][0]["extra_content"]["google"]["thought_signature"],
+            "sig"
+        );
+        assert_eq!(r["message"]["tool_calls"][0]["function"]["name"], "add");
     }
 
     #[test]

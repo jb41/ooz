@@ -72,6 +72,7 @@ fn main() {
         (Some("ooz.toml"), Some(true))
     );
     assert_eq!(row("nokey")["key_set"], false);
+    assert_eq!(row("up")["key_from"], ".env");
     assert_eq!(
         (
             row("groq")["source"].as_str(),

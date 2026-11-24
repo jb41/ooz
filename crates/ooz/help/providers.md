@@ -25,7 +25,7 @@ assistant messages and strict providers reject.
 | `together` | `https://api.together.xyz/v1` | `TOGETHER_API_KEY` | open-weight models |
 | `hf` | `https://router.huggingface.co/v1` | `HF_TOKEN` | Hugging Face Inference Providers: one key, many hosts, no markup; `model:cheapest`, `model:fastest` |
 | `deepseek` | `https://api.deepseek.com` | `DEEPSEEK_API_KEY` | DeepSeek from DeepSeek; half price off-peak |
-| `deepinfra` | `https://api.deepinfra.com/v1/openai` | `DEEPINFRA_API_KEY` | low prices for DeepSeek, GLM, Kimi, Llama |
+| `deepinfra` | `https://api.deepinfra.com/v1/openai` | `DEEPINFRA_API_KEY` | low prices for DeepSeek, GLM, Kimi, Llama; reports each call's cost |
 | `fireworks` | `https://api.fireworks.ai/inference/v1` | `FIREWORKS_API_KEY` | a wide open-weight catalog |
 | `chutes` | `https://llm.chutes.ai/v1` | `CHUTES_API_KEY` | cheap Kimi and GLM |
 | `groq` | `https://api.groq.com/openai/v1` | `GROQ_API_KEY` | fast gpt-oss |
@@ -36,8 +36,8 @@ assistant messages and strict providers reject.
 | `xai` | `https://api.x.ai/v1` | `XAI_API_KEY` | Grok; reports each call's cost |
 | `ollama`, `vllm`, `llamacpp`, `lmstudio` | `http://localhost:11434/v1`, `:8000/v1`, `:8080/v1`, `:1234/v1` | none | a model on your computer |
 
-`ooz provider ls` prints this list with the providers your `ooz.toml` adds, whether each key is set, and how its
-cost is known. A built-in provider needs only its key in `.env` next to `ooz.toml`:
+`ooz provider ls` prints this list with the providers your `ooz.toml` adds, whether each key is set and where (a
+variable exported in your shell wins over `.env`, as in docker compose), and how its cost is known. A built-in provider needs only its key in `.env` next to `ooz.toml`:
 
 ```sh
 echo 'GROQ_API_KEY=gsk_…' >> .env      # no restart: the proxy reads .env again when a key is missing
@@ -149,7 +149,8 @@ limit (300 calls) is spent, the proxy answers 402 and the daemon stops the sessi
 
 Where the cost of a call comes from:
 
-1. The response: OpenRouter sends `usage.cost` with every call, xAI `usage.cost_in_usd_ticks`.
+1. The response: OpenRouter sends `usage.cost` with every call, DeepInfra `usage.estimated_cost`, xAI
+   `usage.cost_in_usd_ticks`.
 2. Otherwise `[prices]` in `ooz.toml`: tokens × price, by `provider/model` exactly as in `--model`, in USD per 1M
    tokens. `cached_input` is the price of input tokens the provider served from its cache (default: `input`).
 3. Otherwise nothing: the call counts as $0, so only the call limit and `--timeout` stop a session. `ooz create` and

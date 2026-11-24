@@ -503,7 +503,7 @@ pub fn providers(v: &Value) {
         .map(|x| {
             let key = match (s(x, "/key_env"), x["key_set"].as_bool() == Some(true)) {
                 ("", _) => "-".to_string(),
-                (k, true) => format!("{k} (set)"),
+                (k, true) => format!("{k} ({})", s(x, "/key_from")),
                 (k, false) => format!("{k} (missing)"),
             };
             let priced = x["priced_models"].as_u64().unwrap_or(0);
