@@ -200,6 +200,19 @@ Ctrl-C T1 (with `ooz up -d`: `ooz down --force`; plain `ooz down` lists the runn
 machine keeps running. Start `ooz up` again: T1 says `re-attached`, and `ooz wait $S` ends normally about a minute
 after the start. `ooz down --stop` instead stops the sessions first and waits until each is frozen into a node.
 
+## Try: another backend
+
+`ooz help backends` lists the built-in backends and the key each needs in `.env`. With the key there, restart T1 as
+`ooz up --tunnel` (remote machines reach the daemon and the proxy through quick tunnels; needs `cloudflared`), check
+the plugin once, then go on as above with the new world:
+
+```sh
+python3 .ooz/plugins/conformance.py --recipe '{"image":"debian:bookworm-slim"}' -- \
+  uv run -q --script .ooz/plugins/ooz-world-daytona.py              # about 3 short machines, cents
+ooz create --backend daytona --label csv-d
+ooz run csv-d
+```
+
 ## Try: the proxy is down
 
 Stop T1, start only the daemon (`ooz up daemon`), then `ooz run csv-1`: the daemon refuses at once with
