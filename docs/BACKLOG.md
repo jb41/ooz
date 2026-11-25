@@ -45,19 +45,7 @@ for the version that is installed. Their installable skill (`skills/herdr-core/S
 it". The text lives in the binary, so it never goes stale and works offline (the same reasons as in DECISIONS.md
 "Documentation lives in the binary").
 
-`ooz --skill`, for a model that drives ooz from outside (e.g. Claude Code on a laptop running a race):
-- Written for a model, not a copy of `--help`: which command for which job (create, run, fork, wait, judge; ls,
-  lineage, show, history, diff to read results), long work starts with `-d -q` and comes back through `ooz wait`
-  instead of sleeping and polling, what costs money (sessions, `judge`, `provider test`) and what is free, read the
-  verdict and the node before claiming success, never `ooz down` or `ooz stop` what it did not start, details in
-  `ooz help <topic>`. Always pass `ooz wait --timeout` (or `run` / `fork --wait-timeout`, built 2026-11-25) below the
-  shell tool's limit, and continue with the `next` command it prints on exit code 124.
-- Output for programs: pass `--json` whenever you parse what ooz prints. herdr-core switches to JSON by itself when
-  its output goes to a pipe; ooz keeps an explicit `--json` so scripts like `ooz ls | grep` keep working (Michał,
-  2026-11-24).
-- The text lives in `crates/ooz/help/` like the topics, so the docs tests check its examples.
-- A pointer skill in the repo, `skills/ooz/SKILL.md`: a description that says when to use ooz, and a body that says
-  "run `ooz --skill` and follow it". Installable with `npx skills add` (the vercel-labs/skills CLI).
+`ooz --skill` is built (2026-11-25: crates/ooz/help/skill.md, skills/ooz/SKILL.md). Left:
 
 `ooz-bridge --skill` and a full help for `ooz-bridge`, for the agent inside a machine. This one matters more: that
 agent is often a small cheap model, has no docs and maybe no internet, only the binary, so it gets lost more easily

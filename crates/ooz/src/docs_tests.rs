@@ -18,6 +18,7 @@ const DOCS: &[&str] = &[
     "docs/WALKTHROUGH.md",
     "docs/SPECS.md",
     "examples/c4/README.md",
+    "skills/ooz/SKILL.md",
 ];
 
 fn read(rel: &str) -> String {
@@ -30,6 +31,7 @@ fn sources() -> Vec<(String, String)> {
         .iter()
         .map(|t| (format!("ooz help {}", t.name), t.text()))
         .collect();
+    v.push(("ooz --skill".to_string(), help::SKILL.to_string()));
     for d in DOCS {
         v.push((d.to_string(), read(d)));
     }
@@ -208,7 +210,7 @@ fn every_ooz_example_parses() {
             n += 1;
             match Cli::try_parse_from(&w) {
                 Ok(cli) => {
-                    if let Cmd::Help { what: Some(t) } = &cli.cmd
+                    if let Some(Cmd::Help { what: Some(t) }) = &cli.cmd
                         && t != "X"
                         && help::topic(t).is_none()
                         && cli_command().find_subcommand(t).is_none()

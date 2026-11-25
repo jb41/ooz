@@ -20,7 +20,11 @@ ooz history csv-1 ; ooz viz --open ; ooz down
 
 New project: `ooz init` writes a commented `ooz.toml`. `ooz --help` lists every command and the help topics;
 `ooz help <topic>` explains one part with examples, offline: `ooz.toml`, `providers`, `backends`, `recipes`,
-`harnesses`, `judges`, `variables`.
+`harnesses`, `judges`, `variables`, `errors`.
+
+An agent that drives ooz (e.g. Claude Code on your laptop) runs `ooz --skill`: the manual written for a model, printed
+by the installed binary. [skills/ooz/SKILL.md](skills/ooz/SKILL.md) is a skill that only points there; install it with
+`npx skills add` (the vercel-labs/skills CLI) or copy it into your agent's skills directory.
 
 | document | what it covers |
 |---|---|

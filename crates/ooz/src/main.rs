@@ -33,11 +33,17 @@ const FLOW: &str = "Typical flow (inside a directory with ooz.toml):
   ooz judge $(ooz ls -q --under a)       score the new nodes
   ooz history a                          what the agent and the model said
 
-Run 'ooz help <command>' (or 'ooz <command> --help') for the options of one command.";
+Run 'ooz help <command>' (or 'ooz <command> --help') for the options of one command.
+An agent that drives ooz: run 'ooz --skill' for the manual written for a model.";
 
 #[derive(Parser)]
-#[command(name = "ooz", version, about = ABOUT, long_about = None, disable_help_subcommand = true, after_help = FLOW)]
+#[command(name = "ooz", version, about = ABOUT, long_about = None, disable_help_subcommand = true, after_help = FLOW,
+    subcommand_required = false, arg_required_else_help = true,
+    override_usage = "ooz [OPTIONS] <COMMAND>\n       ooz --skill")]
 struct Cli {
+    /// Print the manual for a model that drives ooz (which command for which job, long work, costs), then exit
+    #[arg(long, exclusive = true)]
+    skill: bool,
     /// Run as if started in DIR
     #[arg(
         short = 'C',
@@ -53,7 +59,7 @@ struct Cli {
     #[arg(short, long, global = true, help_heading = "Global options")]
     quiet: bool,
     #[command(subcommand)]
-    cmd: Cmd,
+    cmd: Option<Cmd>,
 }
 
 #[derive(Subcommand)]
@@ -881,20 +887,28 @@ async fn run() -> Result<()> {
         json: cli.json,
         quiet: cli.quiet,
     };
-    if let Cmd::Init { backend, force } = &cli.cmd {
+    if cli.skill {
+        print!("{}", help::SKILL);
+        return Ok(());
+    }
+    let Some(cmd) = cli.cmd else {
+        cli_command().print_help()?;
+        return Ok(());
+    };
+    if let Cmd::Init { backend, force } = &cmd {
         return init(&dir, backend, *force);
     }
-    if let Cmd::Help { what } = &cli.cmd {
+    if let Cmd::Help { what } = &cmd {
         return help::show(cli_command(), what.as_deref());
     }
     let p = Project::find(&dir)?;
-    if let Cmd::Provider { cmd } = &cli.cmd {
+    if let Cmd::Provider { cmd } = &cmd {
         return provider(&p, &out, cmd).await;
     }
-    if let Cmd::Backend { cmd } = &cli.cmd {
+    if let Cmd::Backend { cmd } = &cmd {
         return backend(&p, &out, cmd);
     }
-    match cli.cmd {
+    match cmd {
         Cmd::Up {
             services,
             detach,

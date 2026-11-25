@@ -4,6 +4,7 @@ A node is a frozen machine: its disk, the agent's harness and model, and its con
 A session is one run of the harness from a node; when it ends, the machine is frozen into a new node.
 
 Usage: ooz [OPTIONS] <COMMAND>
+       ooz --skill
 
 Commands:
   init      Create ooz.toml and .ooz/ in this directory
@@ -34,6 +35,7 @@ Commands:
   help      Show help for a command or a topic, e.g. `ooz help run`, `ooz help providers`
 
 Options:
+      --skill    Print the manual for a model that drives ooz (which command for which job, long work, costs), then exit
   -h, --help     Print help
   -V, --version  Print version
 
@@ -52,6 +54,7 @@ Typical flow (inside a directory with ooz.toml):
   ooz history a                          what the agent and the model said
 
 Run 'ooz help <command>' (or 'ooz <command> --help') for the options of one command.
+An agent that drives ooz: run 'ooz --skill' for the manual written for a model.
 
 Help topics (ooz help <topic>):
   ooz.toml   the project file: every key and its default, names vs files

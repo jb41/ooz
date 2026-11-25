@@ -52,6 +52,9 @@ pub const TOPICS: &[Topic] = &[
     },
 ];
 
+/// `ooz --skill`: the manual for a model that drives ooz (crates/ooz/help/skill.md; the docs tests check it).
+pub const SKILL: &str = include_str!("../help/skill.md");
+
 /// The complete minimal world plugin shown in `ooz help backends` (kept as a file so it can be run and checked).
 pub const MY_WORLD_PLUGIN: &str = include_str!("../help/my-world.py");
 
