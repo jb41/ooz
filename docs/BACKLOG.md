@@ -216,6 +216,17 @@ herdr-core's `hc schema` (OpenRPC with JSON Schema: every request, its parameter
 generate from it both the MCP tools' input schemas and `docs/API.md`, instead of two descriptions kept by hand. It
 also lets others write their own clients (e.g. a race script talking to the daemon instead of parsing CLI output).
 
+## Anthropic's native Messages API in the proxy (agreed 2026-11-25, Michał: needed later, parked with Claude Code)
+
+Today `anthropic/<model>` goes through Anthropic's OpenAI compatibility layer (`api.anthropic.com/v1/chat/completions`).
+Anthropic's docs call that layer a way to test and compare models, "not considered a long-term or production-ready
+solution": no prompt caching (long agent sessions cost much more), no thinking in the answer, no cost in the answer,
+system messages hoisted to the top, `temperature` below 1 is a 400 on newer models (checked 2026-11-25). Work:
+- upstream: `api = "anthropic-messages"` on a provider; the proxy turns OpenAI Chat requests into Messages requests
+  (with prompt caching) and the answers back into OpenAI Chat, streamed; entries stay OpenAI Chat;
+- downstream, for the Claude Code harness below: the proxy also serves `/v1/messages` to harnesses that speak it.
+Both share the conversion code, so they are built together with the Claude Code harness.
+
 ## More built-in harnesses: Claude Code, then Codex CLI (agreed 2026-11-18, Codex added 2026-11-23)
 
 `--harness claude-code` and `--harness codex` give the vendor's harness as the vendor ships it, like the
