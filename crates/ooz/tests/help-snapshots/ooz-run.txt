@@ -2,7 +2,7 @@ Run the harness from a node; prints the new node when it ends.
 
 Run from a label and the label moves to the new node when the session ends, like a commit moves a git branch. Run from a node ID and no label moves.
 
-The session runs in the daemon; `ooz run` only watches it, like `ooz wait`. Ctrl-C stops the watching, not the session (`ooz stop` stops it). With -d it prints the session ID and returns at once.
+The session runs in the daemon; `ooz run` only watches it, like `ooz wait`. Its ID prints on stderr as soon as it starts, with the `ooz wait` command that watches it again. Ctrl-C stops the watching, not the session (`ooz stop` stops it). With -d it prints the session ID and returns at once.
 
 Usage: ooz run [OPTIONS] <NODE>
 

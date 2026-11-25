@@ -153,6 +153,9 @@ ooz wait $S
   ends. `ooz ps` shows each running session's spend against its budget, its model calls and its time against the
   timeout; `ooz show <session>` the same for one session, also after it ended. `ooz wait` runs nothing: it watches until the sessions end (at once if they already have) and prints their
   nodes. Commands that take a node also take an ended session's ID and use the node it wrote.
+- Without `-d`, `ooz run` and `ooz fork` print the session IDs on stderr as soon as the sessions start, with the
+  `ooz wait …` command that watches them again, also with `--json` and `-q` (stdout keeps only the result). Ctrl-C
+  stops the watching, prints what still runs and that command; the sessions keep running.
 - T3: three `ooz-s-…` containers, each restored from N1's snapshot.
 - T1: the Qwen fork first writes a `fork` node (same snapshot, model swapped, nothing ran); `proxy |` lines of three
   sessions interleave; Qwen goes to another OpenRouter provider.

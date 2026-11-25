@@ -108,7 +108,7 @@ the next `ooz up` re-attaches them, or freezes the ones whose harness ended.")]
     Create(CreateArgs),
     /// Run the harness from a node; prints the new node when it ends
     #[command(
-        long_about = "Run the harness from a node; prints the new node when it ends.\n\nRun from a label and the label moves to the new node when the session ends, like a commit moves a git branch. Run from a node ID and no label moves.\n\nThe session runs in the daemon; `ooz run` only watches it, like `ooz wait`. Ctrl-C stops the watching, not the session (`ooz stop` stops it). With -d it prints the session ID and returns at once."
+        long_about = "Run the harness from a node; prints the new node when it ends.\n\nRun from a label and the label moves to the new node when the session ends, like a commit moves a git branch. Run from a node ID and no label moves.\n\nThe session runs in the daemon; `ooz run` only watches it, like `ooz wait`. Its ID prints on stderr as soon as it starts, with the `ooz wait` command that watches it again. Ctrl-C stops the watching, not the session (`ooz stop` stops it). With -d it prints the session ID and returns at once."
     )]
     Run {
         /// Node ID, label, or the ID of an ended session (its node)
@@ -123,6 +123,9 @@ the next `ooz up` re-attaches them, or freezes the ones whose harness ended.")]
         no_label: bool,
     },
     /// Run several sessions from one node, optionally with another model or harness
+    #[command(
+        long_about = "Run several sessions from one node, optionally with another model or harness; prints the new nodes when they end.\n\nThe sessions run in the daemon; `ooz fork` only watches them, like `ooz wait`. Their IDs print on stderr as soon as they start, with the `ooz wait` command that watches them again. Ctrl-C stops the watching, not the sessions (`ooz stop` stops them). With -d it prints the session IDs and returns at once. Fork never moves a label: every session is a new branch."
+    )]
     Fork {
         /// Node ID, label, or the ID of an ended session (its node)
         node: String,
@@ -589,10 +592,13 @@ fn local_files(specs: &[String]) -> Result<Vec<FileSpec>> {
         .collect()
 }
 
-/// Poll sessions until each has a stop record; progress on stderr.
+/// Poll sessions until each has a stop record; progress on stderr. Ctrl-C stops the watching, not the sessions: it
+/// prints what still runs and the `ooz wait` command that watches it again, and exits 130 (128 + SIGINT).
 async fn wait_sessions(c: &Client, ids: &[String], quiet: bool) -> Result<Vec<Value>> {
     let mut done: Vec<Option<Value>> = vec![None; ids.len()];
     let mut last = String::new();
+    // One listener for the whole wait, so a Ctrl-C pressed while a request is in flight is not lost.
+    let mut sigint = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())?;
     loop {
         let mut status = Vec::new();
         for (i, id) in ids.iter().enumerate() {
@@ -618,9 +624,23 @@ async fn wait_sessions(c: &Client, ids: &[String], quiet: bool) -> Result<Vec<Va
         let line = status.join("   ");
         if line != last && !quiet {
             eprintln!("{line}");
-            last = line;
+            last = line.clone();
         }
-        tokio::time::sleep(Duration::from_secs(2)).await;
+        tokio::select! {
+            _ = tokio::time::sleep(Duration::from_secs(2)) => {}
+            _ = sigint.recv() => {
+                let left: Vec<&str> = ids
+                    .iter()
+                    .zip(&done)
+                    .filter(|(_, d)| d.is_none())
+                    .map(|(id, _)| id.as_str())
+                    .collect();
+                eprintln!("\nstopped watching; the sessions keep running in the daemon (`ooz stop` stops them)");
+                eprintln!("{line}");
+                eprintln!("watch them again: ooz wait {}", left.join(" "));
+                std::process::exit(130);
+            }
+        }
     }
     Ok(done
         .into_iter()
@@ -1474,13 +1494,16 @@ async fn finish(c: &Client, out: &Out, started: Value, detach: bool) -> Result<(
                 .collect()
         })
         .unwrap_or_default();
-    if !out.quiet && !out.json {
-        if let Some(f) = started["fork_node"].as_str() {
-            eprintln!("fork node {f}");
-        }
-        if !detach {
-            eprintln!("sessions {}", ids.join(" "));
-        }
+    // Without -d the IDs go to stderr at the start in every mode (stdout keeps only the result at the end), so a
+    // watcher that is cut off or stopped can still follow its sessions with `ooz wait`.
+    if (!detach || (!out.quiet && !out.json))
+        && let Some(f) = started["fork_node"].as_str()
+    {
+        eprintln!("fork node {f}");
+    }
+    if !detach {
+        let ids = ids.join(" ");
+        eprintln!("sessions {ids}  (ooz wait {ids} watches them again)");
     }
     if detach {
         out.show(

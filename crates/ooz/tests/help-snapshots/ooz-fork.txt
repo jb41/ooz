@@ -1,26 +1,61 @@
-Run several sessions from one node, optionally with another model or harness
+Run several sessions from one node, optionally with another model or harness; prints the new nodes when they end.
+
+The sessions run in the daemon; `ooz fork` only watches them, like `ooz wait`. Their IDs print on stderr as soon as they start, with the `ooz wait` command that watches them again. Ctrl-C stops the watching, not the sessions (`ooz stop` stops them). With -d it prints the session IDs and returns at once. Fork never moves a label: every session is a new branch.
 
 Usage: ooz fork [OPTIONS] <NODE>
 
 Arguments:
-  <NODE>  Node ID, label, or the ID of an ended session (its node)
+  <NODE>
+          Node ID, label, or the ID of an ended session (its node)
 
 Options:
-  -n <N>                   Number of sessions [default: 1]
-      --model <MODEL>      Run with another model (provider/name); writes a fork node first
-      --harness <HARNESS>  Run with another harness (name or file); writes a fork node first
-      --why <WHY>          Why, stored on the fork node
-      --task <TASK>        Instructions for this session ($OOZ_TASK in the machine)
-      --task-file <FILE>   The same, from a file
-  -e, --env <K=V>          Extra environment for the harness (repeatable)
-      --file <LOCAL:PATH>  Copy a local file into the machine before the harness starts (repeatable); it stays on the new node's disk. E.g. give a fork its parent's judge report: --file report.md:/work/REPORT.md
-      --budget <BUDGET>    Model budget in USD [default: limits.budget]
-      --no-budget          Start even when nothing tells ooz what the model's calls cost (no cost in its answers, no [prices] entry): spend then stops nothing, only the 300-call limit and --timeout do
-      --timeout <TIMEOUT>  Wall time, e.g. 30m [default: limits.timeout]
-  -d, --detach             Print the session IDs and return at once; the sessions keep running (`ooz wait` to watch them)
-  -h, --help               Print help
+  -n <N>
+          Number of sessions
+          
+          [default: 1]
+
+      --model <MODEL>
+          Run with another model (provider/name); writes a fork node first
+
+      --harness <HARNESS>
+          Run with another harness (name or file); writes a fork node first
+
+      --why <WHY>
+          Why, stored on the fork node
+
+      --task <TASK>
+          Instructions for this session ($OOZ_TASK in the machine)
+
+      --task-file <FILE>
+          The same, from a file
+
+  -e, --env <K=V>
+          Extra environment for the harness (repeatable)
+
+      --file <LOCAL:PATH>
+          Copy a local file into the machine before the harness starts (repeatable); it stays on the new node's disk. E.g. give a fork its parent's judge report: --file report.md:/work/REPORT.md
+
+      --budget <BUDGET>
+          Model budget in USD [default: limits.budget]
+
+      --no-budget
+          Start even when nothing tells ooz what the model's calls cost (no cost in its answers, no [prices] entry): spend then stops nothing, only the 300-call limit and --timeout do
+
+      --timeout <TIMEOUT>
+          Wall time, e.g. 30m [default: limits.timeout]
+
+  -d, --detach
+          Print the session IDs and return at once; the sessions keep running (`ooz wait` to watch them)
+
+  -h, --help
+          Print help (see a summary with '-h')
 
 Global options:
-  -C <DIR>     Run as if started in DIR
-      --json   Print JSON instead of text
-  -q, --quiet  Print only IDs
+  -C <DIR>
+          Run as if started in DIR
+
+      --json
+          Print JSON instead of text
+
+  -q, --quiet
+          Print only IDs

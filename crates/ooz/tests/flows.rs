@@ -131,6 +131,7 @@ fn main() {
     let n0 = create(&p);
     stop_reasons_and_proxy(&p, &up, &n0);
     fork_judge_label(&p);
+    watching(&p, &n0);
     concurrency(&p, &n0);
     rejected_field(&p, &up, &n0);
     prices_and_reload(&p, &n0);
@@ -420,6 +421,81 @@ fn fork_judge_label(p: &Project) {
     assert!(lineage.lines().count() >= 3, "{lineage}");
     println!(
         "ok   fork -n 2, judge (one at a time, -j 2 at once), label, lineage, diff (--stat, -q, PATH)"
+    );
+}
+
+/// What `run`, `fork` and `wait` print while they watch: the session IDs go to stderr at the start in every mode,
+/// with the `ooz wait` command that follows them, so a watcher that is cut off can find its sessions again.
+fn watching(p: &Project, n0: &str) {
+    for mode in ["--json", "-q"] {
+        let o = p.run(&["fork", n0, "-n", "2", "--task", "true", mode]);
+        let (out, err) = (
+            String::from_utf8_lossy(&o.stdout),
+            String::from_utf8_lossy(&o.stderr),
+        );
+        let line = err
+            .lines()
+            .find(|l| l.starts_with("sessions "))
+            .unwrap_or_else(|| {
+                panic!("fork {mode} prints its session IDs on stderr at the start: {err}")
+            });
+        let ids: Vec<&str> = line
+            .trim_start_matches("sessions ")
+            .split("  (")
+            .next()
+            .unwrap_or("")
+            .split_whitespace()
+            .collect();
+        assert!(
+            o.status.success()
+                && ids.len() == 2
+                && line.contains(&format!("ooz wait {}", ids.join(" "))),
+            "{err}"
+        );
+        if mode == "--json" {
+            let v: Value = serde_json::from_str(&out).expect("fork --json result");
+            assert!(ids.iter().all(|id| v.to_string().contains(id)), "{v}");
+        } else {
+            assert_eq!(
+                out.split_whitespace().count(),
+                2,
+                "-q: only the two new nodes on stdout: {out}"
+            );
+        }
+    }
+    // Ctrl-C stops the watching, not the session: exit 130, what still runs, and the command that watches it again.
+    let long = p.ok(&["fork", n0, "--task", "sleep 30", "-d", "-q"]);
+    let long = long.trim();
+    let child = Command::new(OOZ)
+        .arg("-C")
+        .arg(&p.root)
+        .args(["wait", long])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("ooz wait");
+    std::thread::sleep(Duration::from_millis(1500));
+    Command::new("kill")
+        .args(["-INT", &child.id().to_string()])
+        .status()
+        .expect("kill -INT");
+    let o = child.wait_with_output().expect("ooz wait output");
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert!(
+        o.status.code() == Some(130) && err.contains(&format!("watch them again: ooz wait {long}")),
+        "{:?} {err}",
+        o.status
+    );
+    assert_eq!(
+        p.json(&["show", long])["status"],
+        "running",
+        "the session outlives the watcher"
+    );
+    p.ok(&["stop", long]);
+    p.ok(&["wait", "-q", long]);
+    println!(
+        "ok   run/fork --json and -q: session IDs and the ooz wait command on stderr at the start; Ctrl-C leaves the session running"
     );
 }
 

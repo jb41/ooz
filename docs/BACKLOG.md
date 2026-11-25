@@ -56,7 +56,7 @@ The change:
   labels still move when a session ends (the daemon moves them). Calling the same `wait` again is safe: sessions that
   ended return at once.
 - `run` / `fork` with `--timeout` are `-d` plus `wait --timeout` in one command: short work needs no second step.
-  So the session IDs (and the fork node) must be in the output in every mode (the fix below).
+  The session IDs (and the fork node) are on stderr at the start in every mode (done 2026-11-25).
 - `--json`: `{"ended": [...], "running": [{"session", "status", "calls", "usd"}], "next": "ooz wait … --timeout S"}`.
   `-q`: to decide (the ended nodes on stdout, the running session IDs on stderr?).
 - `--any`: return as soon as one session ends, the others listed as running (like `hc wait --children any`), so an
@@ -66,18 +66,6 @@ The change:
 - Exit codes: 0 every session ended (whatever each one's own result), 124 the time ran out, others are errors (see
   "Errors as JSON" below). Error kinds stay off 124 and off 126 and above (126/127: the shell could not run or find
   the command, 128+N: killed by signal N).
-
-## Fix: `ooz run` / `ooz fork` with `--json` or `-q` show their session IDs only at the end (found 2026-11-24)
-
-Without `-d`, the text mode prints `sessions <ids>` (and `fork node <id>`) on stderr when the sessions start, but
-`--json` and `-q` print nothing until every session has ended (`finish` in `crates/ooz/src/main.rs`). An agent, or a
-script, that is cut off or stopped before the end is left without the IDs: the sessions keep running in the daemon,
-but the only way back is to guess from `ooz ps`.
-
-The fix: at the start, in every mode, print the session IDs (and the fork node) on stderr, with the command that
-follows them: `ooz wait <ids>`. Stdout stays as it is (the JSON or the IDs at the end), so pipes and `$(…)` keep
-working. On Ctrl-C, before exiting, print what is still running and the same `ooz wait` command (Ctrl-C stops the
-watching, not the sessions). Before or together with `--timeout` (above).
 
 ## `ooz --skill` and `ooz-bridge --skill`: manuals for agents, printed by the binaries (agreed 2026-11-24, Michał)
 
