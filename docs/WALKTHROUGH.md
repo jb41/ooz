@@ -252,8 +252,10 @@ ooz sleep <session>        # disk and memory freeze into a node (`asleep: disk+m
 ooz run hermes-1 -d        # wakes it in a few seconds: the same Hermes process (same PID), a new session and token
 ```
 
-On Docker `ooz sleep` answers `unsupported` (exit code 9): Docker keeps only the disk. Waking by itself on an alarm or
-a message comes next in milestone 2 (docs/M2.md).
+Hermes also sleeps by itself: after 5 quiet minutes (no model call, CPU near zero; `ooz ps` shows `running, quiet
+3m`) the daemon logs `quiet for 300s … it goes to sleep` and freezes it the same way. Its `--timeout` and, on E2B, 55
+minutes awake put it to sleep too, never a stop. On Docker `ooz sleep` answers `unsupported` (exit code 9): Docker
+keeps only the disk. Waking by itself on an alarm or a message comes next in milestone 2 (docs/M2.md).
 
 ## Try: the proxy is down
 

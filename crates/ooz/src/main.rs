@@ -603,6 +603,9 @@ impl Client {
         if let Some(w) = h.workdir {
             v["workdir"] = json!(w);
         }
+        if let Some(q) = h.sleep_after_s {
+            v["sleep_after_s"] = json!(q);
+        }
         Ok(v)
     }
 }

@@ -100,7 +100,7 @@ pub fn status(s: &str) -> String {
         "exit 0" => green(s),
         t if t.starts_with("exit ") || t == "error" || t == "lost" => red(s),
         "limit" | "killed" => yellow(s),
-        "running" | "starting" | "stopping" => cyan(s),
+        t if t == "starting" || t == "stopping" || t.starts_with("running") => cyan(s),
         _ => s.to_string(),
     }
 }

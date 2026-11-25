@@ -123,6 +123,10 @@ pub struct Live {
     pub sleep_requested: bool,
     /// Whether the harness reaches the model through the relay (a woken process needs it for the new token).
     pub relay: bool,
+    /// Model calls in flight, as the proxy reports them (an end may arrive before its start, hence signed).
+    pub inflight: i64,
+    /// The last sign of work: the session's start or wake, or a model call starting or ending.
+    pub last_activity: Instant,
     pub agent: Option<String>,
     pub posts: Vec<Instant>,
     /// Set when the session's end could not freeze the machine: the machine is kept and the end waits here until

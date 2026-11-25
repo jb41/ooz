@@ -29,6 +29,10 @@ commit, into `/root/.hermes`; `git` and `curl` are installed first when the imag
 - the clock: `HERMES_TIMEZONE=UTC`; set yours with `ooz run -e HERMES_TIMEZONE=Europe/Warsaw`;
 - its scheduled jobs: `~/.hermes/cron/jobs.json` (`hermes cron list`).
 
+It keeps running, so it sleeps by itself (`sleep_after = "5m"` in the preset): after 5 quiet minutes (below) the
+daemon freezes its disk and memory, and its `--timeout`, its budget or the backend's longest time awake put it to
+sleep instead of stopping it.
+
 It needs about 2 GiB of machine memory: on E2B `[backends.e2b] memory_mb = 2048`. A `[harnesses.hermes]` table in
 `ooz.toml` replaces the built-in one.
 
@@ -95,6 +99,14 @@ change existing nodes.
 | `sleep` | `ooz sleep <session>`: the disk and the memory froze into a node; `ooz run <node>` wakes the same processes where they stopped (backends that keep memory) |
 | `error` | the harness could not start, or the machine failed |
 | `lost` | the daemon restarted while the session ran and could not re-attach it (below); the machine is frozen as it was |
+
+A harness that keeps running sets `sleep_after` (e.g. `"5m"`). Its session goes to sleep, as with `ooz sleep`, when
+it is quiet: no model call in flight (the proxy tells the daemon when each call starts and ends), none for
+`sleep_after`, the machine's CPU under 10% over two probes 30 s apart, and no file `/run/ooz/stay-awake` (an agent
+that waits for something slow creates it, and removes it when done). Its `--timeout`, its budget and the backend's
+`max_awake` (`[backends.e2b] max_awake`, 55 minutes by default on E2B) also put it to sleep instead of stopping it,
+so the memory is kept. On a backend without memory snapshots it ends as before. `ooz ps` shows how long a session has
+been quiet.
 
 A daemon restart does not end a session: `ooz down --force`, Ctrl-C on a foreground `ooz up` or a crash leave the
 machine and its harness running (model calls fail while the proxy is down), and the next `ooz up` re-attaches it with

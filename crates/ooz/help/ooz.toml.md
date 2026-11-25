@@ -61,6 +61,7 @@ files = {}                            # copied at every session; ${OOZ_…} insi
 source = ""                           # informational: where it comes from
 version = ""                          # informational
 api = "openai-chat"                   # the format it speaks to the proxy
+# sleep_after = "5m"                  # a harness that keeps running: quiet this long, it sleeps with the machine's memory
 
 [prices]                              # USD per 1M tokens by provider/model, for providers that report no cost
 "deepinfra/deepseek-ai/DeepSeek-V4-Flash" = { input = 0.09, output = 0.18, cached_input = 0.09 }

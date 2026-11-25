@@ -138,6 +138,9 @@ Examples:
   with. Notes are what everybody can read now.
 - `ooz-bridge whoami` shows your budget: dollars, model calls and time, each spent and left. Before it runs out,
   finish, and write down what you learned.
+- An agent that keeps running (Hermes) is put to sleep with its memory after a few quiet minutes and wakes later as
+  the same process. Waiting for something slow without calling the model (a download, a long build)? Create
+  `/run/ooz/stay-awake` and remove it when done: while it exists you are not put to sleep.
 
 ## Talking
 

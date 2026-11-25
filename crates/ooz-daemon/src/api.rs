@@ -49,6 +49,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/v1/blobs/{sha}", get(blob_get))
         .route("/v1/tokens/{token}", get(token_info))
         .route("/v1/calls", post(record_call))
+        .route("/v1/calls/mark", post(mark_call))
         .route("/v1/bridge/whoami", get(bridge_whoami))
         .route("/v1/bridge/channels", get(bridge_channels))
         .route("/v1/bridge/read", get(bridge_read))
@@ -439,6 +440,8 @@ struct LiveInfo {
     calls: u64,
     elapsed_s: u64,
     freeze_error: Option<String>,
+    /// Seconds without a model call in flight or any other sign of work.
+    quiet_s: Option<u64>,
 }
 
 /// Status, spend, calls and time of every live session. Lock order rule: `live` may be taken before `store` (the
@@ -455,6 +458,7 @@ fn live_view(app: &App) -> std::collections::HashMap<String, LiveInfo> {
                 calls: l.calls,
                 elapsed_s: l.started.elapsed().as_secs(),
                 freeze_error: l.pending.as_ref().map(|p| p.freeze_error.clone()),
+                quiet_s: (l.inflight <= 0).then(|| l.last_activity.elapsed().as_secs()),
             };
             (k.clone(), info)
         })
@@ -526,6 +530,7 @@ fn session_view(
         "pin": pin,
         "outside_pin": outside,
         "freeze_error": live.get(id).and_then(|l| l.freeze_error.clone()),
+        "quiet_s": live.get(id).and_then(|l| l.quiet_s),
     })
 }
 
@@ -638,6 +643,24 @@ struct CallReq {
 }
 
 /// The proxy reports a finished model call; its messages become entries of the session's conversation.
+#[derive(Deserialize)]
+struct MarkReq {
+    session: String,
+    event: String,
+}
+
+/// The proxy: a model call of a session started or ended (the daemon never puts a session to sleep mid-call).
+async fn mark_call(State(app): S, h: HeaderMap, b: Bytes) -> ApiResult<Json<Value>> {
+    app.check_proxy(&h)?;
+    let req: MarkReq = body(&b)?;
+    let mut live = app.live.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(l) = live.get_mut(&req.session) {
+        l.inflight += if req.event == "start" { 1 } else { -1 };
+        l.last_activity = std::time::Instant::now();
+    }
+    Ok(Json(json!({"ok": true})))
+}
+
 async fn record_call(State(app): S, h: HeaderMap, b: Bytes) -> ApiResult<Json<Value>> {
     app.check_proxy(&h)?;
     let req: CallReq = body(&b)?;
@@ -690,6 +713,7 @@ async fn record_call(State(app): S, h: HeaderMap, b: Bytes) -> ApiResult<Json<Va
         .plan_call(&format!("session:{sid}"), &messages, message, resp_data);
     l.calls += 1;
     l.spent_usd += cost;
+    l.last_activity = std::time::Instant::now();
     let mut ids = Vec::new();
     for e in entries {
         ids.push(e.id.clone());

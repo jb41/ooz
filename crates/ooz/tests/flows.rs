@@ -50,7 +50,7 @@ fn main() {
     let up = Upstream::start();
     let p = Project::new(up.port);
     let guard = Down(p.root.clone());
-    watchdog(p.root.clone(), Duration::from_secs(180));
+    watchdog(p.root.clone(), Duration::from_secs(300));
 
     p.ok(&["up", "-d"]);
     assert!(
@@ -159,6 +159,7 @@ fn main() {
     error_kinds(&p, &n0);
     freeze_failures(&p, &n0);
     sleep_and_wake(&p, &n0);
+    quiet_sleep(&p, &n0);
     concurrency(&p, &n0);
     rejected_field(&p, &up, &n0);
     prices_and_reload(&p, &n0);
@@ -857,6 +858,11 @@ fn sleep_and_wake(p: &Project, n0: &str) {
         Some(6),
         "the harness already has its task"
     );
+    assert_eq!(
+        code(&["fork", &node, "--harness", "keeps"]),
+        Some(6),
+        "its processes come back as they were"
+    );
     // Waking: the same process counts on from where it stopped.
     let s2 = p.ok(&["run", &node, "-d", "-q"]);
     let s2 = s2.trim();
@@ -877,6 +883,79 @@ fn sleep_and_wake(p: &Project, n0: &str) {
     assert_eq!(r[0]["reason"], "killed", "{r}");
     println!(
         "ok   sleep and wake: ooz sleep keeps the memory; ooz run wakes the same process where it stopped; no --task"
+    );
+}
+
+/// A harness that keeps running (`sleep_after`) sleeps by itself when quiet; `/run/ooz/stay-awake` keeps it awake; its
+/// time limit puts it to sleep instead of stopping it (M2.md, step 5).
+fn quiet_sleep(p: &Project, n0: &str) {
+    let forever = "while true; do sleep 0.2; done";
+    let s = p.ok(&[
+        "fork",
+        n0,
+        "--harness",
+        "keeps",
+        "--task",
+        forever,
+        "-d",
+        "-q",
+    ]);
+    let s = s.trim();
+    let r = p.json(&["wait", s, "--timeout", "30s"]);
+    assert!(
+        r["ended"][0]["reason"] == "sleep" && r["ended"][0]["node"].is_string(),
+        "quiet for 2 s: asleep by itself: {r}"
+    );
+    assert!(p.log_tail().contains("it goes to sleep"));
+    // stay-awake keeps it awake; its time limit then puts it to sleep (memory kept), not a stop.
+    let task = format!("mkdir -p ../run/ooz && touch ../run/ooz/stay-awake && {forever}");
+    let s = p.ok(&[
+        "fork",
+        n0,
+        "--harness",
+        "keeps",
+        "--task",
+        &task,
+        "--timeout",
+        "6s",
+        "-d",
+        "-q",
+    ]);
+    let s = s.trim();
+    std::thread::sleep(Duration::from_secs(4));
+    assert_eq!(
+        p.json(&["show", s])["status"],
+        "running",
+        "stay-awake keeps it awake"
+    );
+    let r = p.json(&["wait", s]);
+    assert_eq!(
+        r[0]["reason"], "sleep",
+        "its time limit put it to sleep: {r}"
+    );
+    // A model call in flight keeps it awake: the 4 s call outlasts the 2 s quiet time; it sleeps only after the call.
+    let task = format!("sh call.sh > slow.txt; {forever}");
+    let s = p.ok(&[
+        "fork",
+        n0,
+        "--harness",
+        "keeps",
+        "--model",
+        "up/slow-model",
+        "--no-budget",
+        "--task",
+        &task,
+        "-d",
+        "-q",
+    ]);
+    let r = p.json(&["wait", s.trim(), "--timeout", "40s"]);
+    let e = &r["ended"][0];
+    assert!(
+        e["reason"] == "sleep" && e["calls"] == 1 && e["seconds"].as_u64().is_some_and(|t| t >= 6),
+        "asleep only after its call: {r}"
+    );
+    println!(
+        "ok   quiet sleep: asleep by itself after 2 s quiet; not during a model call; stay-awake keeps it awake; its time limit makes it sleep"
     );
 }
 
@@ -1444,6 +1523,11 @@ command = "{exe} --fake-world"
 [harnesses.broken]
 command = "FAKE_SPAWN_FAILS"
 
+# A harness that keeps running: quiet for 2 s, it goes to sleep with the machine's memory.
+[harnesses.keeps]
+command = 'sh -c "$OOZ_TASK"'
+sleep_after = "2s"
+
 [judges.j]
 files = ["score.sh"]
 command = 'sh "$ROOT/judge/score.sh"'
@@ -1641,6 +1725,13 @@ fn answer(mut s: TcpStream, reqs: &Mutex<Vec<Value>>) {
     reqs.lock()
         .unwrap()
         .push(json!({"auth": auth, "body": body}));
+    // Models named slow-* answer after 4 s: a call in flight for longer than a short quiet time.
+    if body["model"]
+        .as_str()
+        .is_some_and(|m| m.starts_with("slow"))
+    {
+        std::thread::sleep(Duration::from_secs(4));
+    }
     // Models whose name starts with "nocost" get no cost in the answer, like most providers.
     let usage = if body["model"]
         .as_str()

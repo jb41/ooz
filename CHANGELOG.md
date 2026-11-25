@@ -17,6 +17,10 @@ release, the commit and when it was built. How releases are made: docs/DECISIONS
   `ooz ls`) and the session ends with the reason `sleep`; `ooz run <node>` wakes it: the same processes continue where
   they stopped, in a new session with a new token and budget. Backends that keep memory (e2b, daytona, freestyle,
   morph, podman); elsewhere it answers `unsupported` (exit code 9).
+- Sleeping by itself: a harness with `sleep_after` (the `hermes` preset: 5 minutes) goes to sleep when it is quiet (no
+  model call in flight, none for that long, CPU under 10%, no `/run/ooz/stay-awake`), and its `--timeout`, its budget
+  and the backend's `max_awake` (E2B: 55 minutes) put it to sleep instead of stopping it. The proxy now tells the
+  daemon when each model call starts and ends. `ooz ps` shows how long a session has been quiet.
 - Built-in harness `hermes`: Hermes Agent 0.23.4 (pinned to the release's commit) as a daemon harness, its model
   through the relay, its API server on `127.0.0.1:8642` in the machine as the channel (`ooz help harnesses`).
 

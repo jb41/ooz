@@ -21,6 +21,7 @@ Every `ooz` command finds the project by walking up from the current directory (
 |---|---|---|
 | `ooz create` (once) | start a machine from `image`, create `workdir`, copy `files`, run `setup`, run `harness.install`, upload `ooz-bridge`, freeze the disk into a node | recipe, harness |
 | every session (`run`, `fork`) | restore the node's disk into a new machine, set the variables below, copy the harness `files` (with `${OOZ_…}` filled), copy the session's `--file LOCAL:PATH` files (as they are), run `harness.command` in `workdir` | harness, the node's model, `ooz run` / `ooz fork` flags |
+| a harness that keeps running (`sleep_after`) is quiet | no model call in flight (the proxy reports each call's start and end), none for `sleep_after`, CPU under 10% over two probes 30 s apart, no `/run/ooz/stay-awake`: the daemon puts it to sleep, as `ooz sleep` does; its `--timeout`, its budget and the backend's `max_awake` put it to sleep too, instead of stopping it (backends that keep memory) | harness `sleep_after`, `[backends.NAME] max_awake` |
 | `ooz sleep` | freeze the disk and the memory into a node (`holds: ["disk", "ram"]`, `data.proc` = the harness process, `data.relay`), stop reason `sleep`, destroy the machine (backends that keep memory) | – |
 | a session from a node that holds memory (a wake) | restore the machine with its memory: the processes continue; rewrite `/run/ooz/session.json` with the new session's token (the relay sends it), copy `--file` files, watch the same harness process; `--task` is refused | the node |
 | a session ends | freeze the disk into a node, write the stop record, destroy the machine; a failed freeze is tried three times, then the machine is kept and the session stays open as `freeze failed` until `ooz stop` or the next `ooz up` freezes it | – |
@@ -65,7 +66,8 @@ params = {}                           # fields added to every request body, e.g.
 
 [backends.NAME]                       # free table, passed to that backend's world plugin as it is
 # command = "uv run --script my-plugin.py"   # run another plugin for this backend
-# e2b: template = "…" (a ready template instead of building one from image), cpu = 2, memory_mb = 4096, timeout_s = 3600
+# e2b: template = "…" (a ready template instead of building one from image), cpu = 2, memory_mb = 4096, timeout_s = 3600,
+#      max_awake = "55m" (the longest a harness that keeps running stays awake in one go; Hobby kills a machine at 1 h)
 # daytona: image = "…" (a Daytona image instead of pulling recipe.image), cpu = 1, memory_mb = 2048, disk_gb = 10, region = "us", timeout_s = 3600
 # modal: cpu = 2, memory_mb = 4096, region = "us-east", timeout_s = 3600, app = "ooz"
 # vercel: image = "…" (a Vercel Container Registry image instead of recipe.image), vcpus = 2, region = "iad1", timeout_s = 2700
@@ -92,6 +94,7 @@ files = {}                            # copied at every session; ${OOZ_…} insi
 source = ""                           # informational: where it comes from
 version = ""                          # informational
 api = "openai-chat"                   # the format it speaks to the proxy
+# sleep_after = "5m"                  # a harness that keeps running: quiet this long, it sleeps with the machine's memory
 
 [prices]                              # USD per 1M tokens, by provider/model as in --model (ooz help providers); a model
                                       # with no cost in its answers and no price needs `ooz run/fork --no-budget`

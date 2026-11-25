@@ -311,7 +311,11 @@ pub fn dur(secs: u64) -> String {
 fn session_status(x: &Value) -> String {
     let stop = &x["stop"];
     if stop.is_null() {
-        return s(x, "/status").to_string();
+        let status = s(x, "/status");
+        return match x["quiet_s"].as_u64() {
+            Some(q) if status == "running" && q >= 60 => format!("running, quiet {}", dur(q)),
+            _ => status.to_string(),
+        };
     }
     match (
         s(stop, "/reason"),

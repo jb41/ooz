@@ -122,6 +122,34 @@ pub struct Harness {
     pub env: Data,
     #[serde(default, skip_serializing_if = "Map::is_empty")]
     pub files: Data,
+    /// A harness that keeps running (Hermes): after this many quiet seconds the daemon puts its session to sleep, and
+    /// its time and budget limits put it to sleep instead of stopping it (on backends that keep memory).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sleep_after_s: Option<u64>,
+}
+
+/// `90`, `90s`, `30m`, `1h`, `1h30m` → seconds.
+pub fn parse_secs(s: &str) -> Option<u64> {
+    let s = s.trim();
+    if let Ok(n) = s.parse::<u64>() {
+        return Some(n);
+    }
+    let (mut total, mut num) = (0u64, String::new());
+    for c in s.chars() {
+        if c.is_ascii_digit() {
+            num.push(c);
+            continue;
+        }
+        let n: u64 = num.parse().ok()?;
+        total += n * match c {
+            's' => 1,
+            'm' => 60,
+            'h' => 3600,
+            _ => return None,
+        };
+        num.clear();
+    }
+    num.is_empty().then_some(total)
 }
 
 /// Handle of a frozen world at a sandbox provider plus a recipe to rebuild it.

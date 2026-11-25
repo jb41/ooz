@@ -227,6 +227,8 @@ pub struct HarnessCfg {
     pub env: BTreeMap<String, String>,
     #[serde(default)]
     pub files: BTreeMap<String, FileSrc>,
+    /// A harness that keeps running: quiet time before its session sleeps with the machine's memory, e.g. "5m".
+    pub sleep_after: Option<String>,
 }
 
 #[derive(Deserialize, Clone)]
@@ -266,6 +268,7 @@ pub struct HarnessSpec {
     pub workdir: Option<String>,
     pub env: BTreeMap<String, String>,
     pub files: Vec<FileSpec>,
+    pub sleep_after_s: Option<u64>,
 }
 
 pub struct JudgeSpec {
@@ -782,7 +785,9 @@ impl Project {
                 );
             }
         }
+        let sleep_after_s = h.sleep_after.as_deref().map(parse_duration).transpose()?;
         Ok(HarnessSpec {
+            sleep_after_s,
             name: label,
             source: h.source,
             version: h.version,

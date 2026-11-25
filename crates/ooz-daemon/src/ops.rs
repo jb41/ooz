@@ -300,16 +300,23 @@ pub async fn fork(app: &Arc<App>, node_id: &str, req: ForkReq) -> ApiResult<Valu
         check_reserved(&h.env, "the harness env")?;
     }
     if holds_ram(&parent) {
+        // Restoring a memory snapshot brings its processes back, so no other harness or model can start on it.
         if req.task.is_some() || req.stdin.is_some() {
             return Err(ApiError::invalid(
                 "this node holds a sleeping agent's memory: a session from it wakes the harness where it stopped, \
-                 which already has its task; to start a fresh harness on its disk, fork it with --harness",
+                 which already has its task. A fresh harness starts from a node that holds only the disk \
+                 (`ooz lineage` shows them)",
             ));
         }
-        if req.overrides.as_ref().is_some_and(|o| o.model.is_some()) {
+        if req
+            .overrides
+            .as_ref()
+            .is_some_and(|o| o.model.is_some() || o.harness.is_some())
+        {
             return Err(ApiError::invalid(
-                "this node holds a sleeping agent's memory: the process in it keeps its model; fork it with \
-                 --harness to start a fresh harness with another model",
+                "this node holds a sleeping agent's memory: its processes come back as they were, with their harness \
+                 and model. Another harness or model starts from a node that holds only the disk (`ooz lineage` \
+                 shows them)",
             ));
         }
     }
@@ -467,6 +474,8 @@ async fn start_session(app: &Arc<App>, node: Node, opts: SessionOpts) -> ApiResu
             stop_requested: false,
             sleep_requested: false,
             relay: false,
+            inflight: 0,
+            last_activity: Instant::now(),
             agent: opts.advance.clone(),
             posts: Vec::new(),
             pending: None,
@@ -757,6 +766,75 @@ fn set_status(app: &App, sid: &str, status: &str) {
     }
 }
 
+/// The longest a machine of this node's backend may run in one go: `max_awake` in `[backends.NAME]`, else 55 minutes
+/// on E2B (its Hobby plan kills a machine after an hour).
+fn max_awake_s(node: &Node) -> Option<u64> {
+    let world = node.world.as_ref()?;
+    match world
+        .recipe
+        .pointer("/config/max_awake")
+        .and_then(Value::as_str)
+    {
+        Some(v) => ooz_types::parse_secs(v),
+        None => (world.backend == "e2b").then_some(55 * 60),
+    }
+}
+
+/// Whether a machine is idle enough to sleep: no `/run/ooz/stay-awake`, and CPU under 10% over two probes 30 s apart
+/// (a world without `/proc/stat` counts as idle).
+#[derive(Default)]
+struct Quiet {
+    last: Option<Instant>,
+    prev: Option<(u64, u64)>,
+    low: u32,
+    busy: Option<f64>,
+}
+
+impl Quiet {
+    fn due(&self) -> bool {
+        self.last
+            .is_none_or(|t| t.elapsed() >= Duration::from_secs(30))
+    }
+
+    /// Read one probe's output; true when the machine may sleep now.
+    fn idle(&mut self, out: &str) -> bool {
+        self.last = Some(Instant::now());
+        if out.lines().any(|l| l.trim() == "STAY-AWAKE") {
+            self.low = 0;
+            return false;
+        }
+        let Some(cpu) = out.lines().find(|l| l.starts_with("cpu ")) else {
+            return true;
+        };
+        let f: Vec<u64> = cpu
+            .split_whitespace()
+            .skip(1)
+            .filter_map(|x| x.parse().ok())
+            .collect();
+        let total: u64 = f.iter().sum();
+        let idle = f.get(3).copied().unwrap_or(0) + f.get(4).copied().unwrap_or(0);
+        if let Some((pt, pi)) = self.prev {
+            let (dt, di) = (total.saturating_sub(pt), idle.saturating_sub(pi));
+            let busy = if dt == 0 {
+                0.0
+            } else {
+                1.0 - di as f64 / dt as f64
+            };
+            self.busy = Some(busy);
+            self.low = if busy < 0.10 { self.low + 1 } else { 0 };
+        }
+        self.prev = Some((total, idle));
+        self.low >= 2
+    }
+
+    fn cpu_text(&self) -> String {
+        match self.busy {
+            Some(b) => format!("CPU {:.0}% over the last minute", b * 100.0),
+            None => "no CPU figures from this world".to_string(),
+        }
+    }
+}
+
 async fn monitor(
     app: Arc<App>,
     pool: Arc<Pool>,
@@ -765,17 +843,28 @@ async fn monitor(
     proc: String,
     advance: Option<String>,
 ) {
+    let sl = short_id(&sid);
     let mut errors = 0;
+    // A harness that keeps running (`sleep_after`) sleeps with its memory when it is quiet, and its time and budget
+    // limits put it to sleep instead of stopping it, on backends that keep memory (docs/M2.md, step 5).
+    let quiet_after = node.harness.sleep_after_s;
+    let can_sleep =
+        quiet_after.is_some() && pool.caps().await.is_ok_and(|c| c["ram_snapshot"] == true);
+    let max_awake = if can_sleep { max_awake_s(&node) } else { None };
+    let mut quiet = Quiet::default();
     let (exit, reason, error) = loop {
         tokio::time::sleep(Duration::from_millis(1500)).await;
-        let (wall_over, stop, sleep, budget_over) = {
+        let (elapsed, timeout_s, stop, sleep, budget_over, inflight, idle_for) = {
             let live = app.live.lock().unwrap_or_else(|e| e.into_inner());
             match live.get(&sid) {
                 Some(l) => (
-                    l.started.elapsed().as_secs() > l.limits.timeout_s,
+                    l.started.elapsed().as_secs(),
+                    l.limits.timeout_s,
                     l.stop_requested,
                     l.sleep_requested,
                     l.limits.spent(l.spent_usd, l.calls),
+                    l.inflight,
+                    l.last_activity.elapsed(),
                 ),
                 None => return,
             }
@@ -788,16 +877,59 @@ async fn monitor(
             };
             break (None, reason, None);
         }
-        if wall_over {
-            break (None, StopReason::Limit, Some("wall time limit".to_string()));
+        let limit = if budget_over {
+            // The proxy refuses calls past the budget; end at once instead of letting the harness retry until the
+            // timeout.
+            Some("budget or call limit spent")
+        } else if elapsed > timeout_s {
+            Some("wall time limit")
+        } else if max_awake.is_some_and(|m| elapsed > m) {
+            Some("the backend's longest time awake (max_awake)")
+        } else {
+            None
+        };
+        if let Some(why) = limit {
+            if can_sleep {
+                tracing::info!("session {sl}: {why}; it sleeps to keep its memory");
+                break (None, StopReason::Sleep, None);
+            }
+            break (None, StopReason::Limit, Some(why.to_string()));
         }
-        // The proxy refuses calls past the budget; stop at once instead of letting the harness retry until the timeout.
-        if budget_over {
-            break (
-                None,
-                StopReason::Limit,
-                Some("budget or call limit spent".to_string()),
-            );
+        // A call in flight blocks a sleep; a count left by a proxy that went away stops counting after 20 minutes.
+        let calls_in_flight = inflight > 0 && idle_for < Duration::from_secs(1200);
+        if let Some(q) = quiet_after
+            && can_sleep
+            && !calls_in_flight
+            && idle_for >= Duration::from_secs(q)
+            && quiet.due()
+        {
+            let sandbox = app
+                .live
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .get(&sid)
+                .map(|l| l.sandbox.clone())
+                .unwrap_or_default();
+            // From `/`, relative paths: the same command works in worlds that map the machine's root.
+            let probe = pool
+                .exec(
+                    &sandbox,
+                    "test -e ./run/ooz/stay-awake && echo STAY-AWAKE; head -1 ./proc/stat 2>/dev/null; true",
+                    &json!({}),
+                    Some("/"),
+                    30,
+                )
+                .await;
+            if let Ok(r) = probe
+                && quiet.idle(&r.stdout)
+            {
+                tracing::info!(
+                    "session {sl}: quiet for {}s (no model call in flight, {}): it goes to sleep",
+                    idle_for.as_secs(),
+                    quiet.cpu_text()
+                );
+                break (None, StopReason::Sleep, None);
+            }
         }
         let sandbox = app
             .live
@@ -1591,6 +1723,8 @@ pub async fn rescue_open_sessions(app: Arc<App>) {
                     .get("relay")
                     .and_then(Value::as_bool)
                     .unwrap_or(true),
+                inflight: 0,
+                last_activity: Instant::now(),
                 agent: advance.clone(),
                 posts: Vec::new(),
                 pending: None,
@@ -1706,4 +1840,38 @@ fn session_heads(st: &ooz_store::Store, sid: &str, parent: &[String]) -> (Vec<St
         .filter(|e| e.msg.get("role").and_then(Value::as_str) == Some("assistant"))
         .count() as u64;
     (heads, spent, calls)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn quiet_reads_probes() {
+        let mut q = Quiet::default();
+        assert!(
+            !q.idle("STAY-AWAKE\ncpu  1 0 1 100 0 0 0 0 0 0"),
+            "stay-awake keeps it awake"
+        );
+        assert!(Quiet::default().idle(""), "no /proc/stat: idle");
+        let mut q = Quiet::default();
+        assert!(
+            !q.idle("cpu  100 0 100 1000 0 0 0 0 0 0"),
+            "the first probe only sets the baseline"
+        );
+        assert!(
+            !q.idle("cpu  101 0 100 2000 0 0 0 0 0 0"),
+            "one quiet interval"
+        );
+        assert!(
+            !q.idle("cpu  900 0 100 2100 0 0 0 0 0 0"),
+            "a busy interval starts over"
+        );
+        assert!(!q.idle("cpu  901 0 100 3100 0 0 0 0 0 0"));
+        assert!(
+            q.idle("cpu  902 0 100 4100 0 0 0 0 0 0"),
+            "two quiet intervals in a row"
+        );
+        assert!(q.cpu_text().starts_with("CPU 0%"), "{}", q.cpu_text());
+    }
 }

@@ -319,6 +319,18 @@ impl Proxy {
         Ok(v)
     }
 
+    /// Tell the daemon a call started or ended, so it never puts a session to sleep in the middle of one.
+    async fn mark(&self, session: &str, event: &str) {
+        let _ = self
+            .http
+            .post(format!("{}/v1/calls/mark", self.oozd))
+            .bearer_auth(&self.key)
+            .json(&json!({"session": session, "event": event}))
+            .timeout(Duration::from_secs(5))
+            .send()
+            .await;
+    }
+
     async fn report(
         &self,
         session: String,
@@ -438,6 +450,8 @@ async fn chat(State(p): S, h: HeaderMap, body: Bytes) -> Response {
             "session budget or call limit reached",
         );
     }
+    // From here the call is in flight until this guard drops: at the return, or with the stream's last byte.
+    let inflight = Inflight::start(p.clone(), info["session"].as_str().unwrap_or(""));
     let req: Value = match serde_json::from_slice(&body) {
         Ok(v) => v,
         Err(e) => {
@@ -557,6 +571,7 @@ async fn chat(State(p): S, h: HeaderMap, body: Bytes) -> Response {
         t0,
         ttft: None,
         fin: Some((p.clone(), session, tok, spec, req)),
+        _inflight: inflight,
     };
     let out = futures_util::stream::unfold(state, |mut st| async move {
         match st.up.next().await {
@@ -601,6 +616,34 @@ struct StreamState {
     t0: Instant,
     ttft: Option<u64>,
     fin: Option<(Arc<Proxy>, String, String, String, Value)>,
+    /// Dropped with the stream (its end, or the client going away): the call is over.
+    _inflight: Inflight,
+}
+
+/// A model call in flight: the daemon hears `start` now and `end` when this drops.
+struct Inflight {
+    p: Arc<Proxy>,
+    session: String,
+}
+
+impl Inflight {
+    fn start(p: Arc<Proxy>, session: &str) -> Inflight {
+        let (p2, s2) = (p.clone(), session.to_string());
+        tokio::spawn(async move { p2.mark(&s2, "start").await });
+        Inflight {
+            p,
+            session: session.to_string(),
+        }
+    }
+}
+
+impl Drop for Inflight {
+    fn drop(&mut self) {
+        let (p, s) = (self.p.clone(), std::mem::take(&mut self.session));
+        if let Ok(rt) = tokio::runtime::Handle::try_current() {
+            rt.spawn(async move { p.mark(&s, "end").await });
+        }
+    }
 }
 
 impl StreamState {

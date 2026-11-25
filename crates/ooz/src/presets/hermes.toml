@@ -6,6 +6,8 @@ source = "https://github.com/NousResearch/hermes-agent"
 version = "0.23.4"
 install = '''command -v git >/dev/null && command -v curl >/dev/null || { apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends git curl ca-certificates >/dev/null; }; cd /root && curl -fsSL https://raw.githubusercontent.com/NousResearch/hermes-agent/8fc0374447313e276f6b9a2764bfc750190c966a/scripts/install.sh | HOME=/root bash -s -- --non-interactive --commit 8fc0374447313e276f6b9a2764bfc750190c966a > /var/log/hermes-install.log 2>&1 || { tail -40 /var/log/hermes-install.log; exit 1; }'''
 command = "sh /opt/ooz/hermes-start.sh"
+# It keeps running: after 5 quiet minutes ooz puts it to sleep with the machine's memory (docs/M2.md).
+sleep_after = "5m"
 
 [env]
 HERMES_TIMEZONE = "UTC"
