@@ -3,65 +3,83 @@
 Everything built into ooz, and what passed a test on a real account. How to use each one (URL, key variable,
 `ooz.toml` settings) is in the binary: `ooz help providers`, `ooz help backends`, `ooz provider ls`, `ooz backend ls`.
 
-Run the checks yourself:
+Three kinds of checks:
 
 ```sh
 ooz provider test groq/openai/gpt-oss-120b     # two real calls: a streamed tool call, then the answer to its result
 ooz backend test daytona                       # the conformance check: machine, exec, files, process, freeze, 2 copies
+ooz fork base --model groq/openai/gpt-oss-120b --task "…"   # a real session: harness, proxy, daemon, judge
 ```
 
 When you run one of them on a real account, update the tables below in the same commit.
 
 ## Model providers
 
-`ooz provider test` on 2026-11-24 (OpenRouter on 2026-11-23). "Cost" says where a session's budget gets each call's
-cost: from the provider's answer, or from `[prices]` in `ooz.toml` (`ooz help providers`).
+Checked on 2026-11-24 and 25. "Provider test" is `ooz provider test`. "Real session" is mini-swe-agent on Docker
+forked from one node with `--model`: "Create /work/hello.py that prints the result of 2 + 3 …", then a judge runs
+`python3 /work/hello.py` in a fresh copy and wants `5`. "Cost" says where a session's budget gets each call's cost:
+from the provider's answer, or from `[prices]` in `ooz.toml`; without either, `ooz run` / `ooz fork` refuse unless
+`--no-budget` (`ooz help providers`).
 
-| provider | model tested | result | cost | notes |
-|---|---|---|---|---|
-| `openrouter` | `deepseek/deepseek-v4.1-flash-1017` | passes | in the answer (`usage.cost`) | routing between hosts; pin hosts with `params` |
-| `hf` | `deepseek-ai/DeepSeek-V4.1-Flash-1017` | passes | in the answer (`usage.cost`) | needs prepaid credits (402 without) |
-| `deepinfra` | `deepseek-ai/DeepSeek-V4.1-Flash-1017` | passes | in the answer (`usage.estimated_cost`) | |
-| `xai` | `grok-4.20-0309-non-reasoning` | passes | in the answer (`usage.cost_in_usd_ticks`) | |
-| `chutes` | `deepseek-ai/DeepSeek-V4.1-Flash-1017` | passes | `[prices]` | |
-| `groq` | `openai/gpt-oss-120b` | passes | `[prices]` | fastest: about 300 ms per call |
-| `cerebras` | `gpt-oss-120b` | passes | `[prices]` | |
-| `moonshot` | `kimi-k3` | passes | `[prices]` | needs a balance (429 without) |
-| `zai` | `glm-4.7-flash` (free) | passes | `[prices]` | paid GLM models need a balance (429 without) |
-| `gemini` | `gemini-flash-latest` | passes | `[prices]` | the next request must carry Gemini's `thought_signature`; the proxy keeps it |
-| `deepseek` | – | not tested | `[prices]` | no key yet |
-| `fireworks` | – | not tested | `[prices]` | no key yet |
-| `openai`, `anthropic`, `together` | – | not tested in this round | `[prices]` | built in since milestone 1 |
-| `ollama`, `vllm`, `llamacpp`, `lmstudio` | – | not tested | free (local) | needs a model on this computer |
+| provider | model | provider test | real session | cost | notes |
+|---|---|---|---|---|---|
+| `openrouter` | `deepseek/deepseek-v4.1-flash-1017` | passes | passes (3 calls) | in the answer (`usage.cost`) | routing between hosts; pin hosts with `params` |
+| `hf` | `deepseek-ai/DeepSeek-V4.1-Flash-1017` | passes | passes (2 calls) | in the answer (`usage.cost`) | needs prepaid credits (402 without) |
+| `deepinfra` | `deepseek-ai/DeepSeek-V4.1-Flash-1017` | passes | passes (2 calls) | in the answer (`usage.estimated_cost`) | |
+| `xai` | `grok-4.20-0309-non-reasoning` | passes | passes (14 calls) | in the answer (`usage.cost_in_usd_ticks`) | |
+| `chutes` | `deepseek-ai/DeepSeek-V4.1-Flash-1017` | passes | passes (3 calls) | `[prices]` | |
+| `groq` | `openai/gpt-oss-120b` | passes | passes (6 calls) | `[prices]` | rejects `reasoning_content`; the proxy drops it after the first refusal |
+| `cerebras` | `gpt-oss-120b` | passes | passes (4 calls) | `[prices]` | same as groq |
+| `moonshot` | `kimi-k3` | passes | passes (5 calls) | `[prices]` | needs a balance (429 without) |
+| `zai` | `glm-4.7-flash` (free) | passes | passes (3 calls) | `[prices]` | paid GLM models need a balance (429 without) |
+| `gemini` | `gemini-flash-latest` | passes | passes (2 calls) | `[prices]` | the next request must carry Gemini's `thought_signature`; the proxy and LiteLLM keep it |
+| `openai` | `gpt-5-mini` | passes | passes (2 calls) | `[prices]` | |
+| `anthropic` | `claude-haiku-5-5` | passes | passes (3 calls) | `[prices]` | through Anthropic's OpenAI compatibility layer (no prompt caching); native Messages API in the backlog |
+| `together` | `openai/gpt-oss-120b` | passes | passes (7 calls) | `[prices]` | |
+| `deepseek` | – | not tested | – | `[prices]` | no key yet |
+| `fireworks` | – | not tested | – | `[prices]` | no key yet |
+| `ollama`, `vllm`, `llamacpp`, `lmstudio` | – | not tested | – | free (local) | needs a model on this computer |
 
 ## Backends
 
-`ooz backend test` on 2026-11-24 (E2B also by hand on 2026-11-23). "Disk fork": many machines from a snapshot of a
-running machine's disk. "Memory fork": the copies continue the running processes.
+Checked on 2026-11-24 and 25. "Conformance" is `ooz backend test`. "Real session": the daemon and a Cloudflare tunnel
+(`ooz up --tunnel`), `ooz create --backend X --harness ping` (two model calls through the proxy), `ooz run`,
+`ooz fork`, `ooz judge` in a fresh copy. "Memory fork": a counter runs in the background, freeze with memory, two
+copies, the counter keeps going in both.
 
-| backend | result | disk fork | memory fork | an account needs | notes |
+| backend | conformance | real session | memory fork | an account needs | notes |
 |---|---|---|---|---|---|
-| `docker` | passes, 7 s | yes | no | Docker on this computer | the default |
-| `e2b` | passes, 55 s | yes | yes, checked by hand (snapshot, pause, fork) | `E2B_API_KEY` | |
-| `podman` | passes, 41 s (Ubuntu in a Lima VM, podman 5.7, CRIU 4.2) | yes | yes, checked: copies keep a running counter going | Linux with rootful podman and CRIU | no account; not on macOS itself |
-| `daytona` | passes, 24 s | yes | the snapshot is taken; copies not checked yet | a v2 project key with read, write and delete on sandboxes, images, snapshots | keys from the old v0 platform do not work |
-| `freestyle` | passes, 30 s | yes | the snapshot is taken; copies not checked yet | `FREESTYLE_API_KEY` | the recipe image runs in Docker inside Freestyle's VM |
-| `morph` | passes, 41 s; copies start in 1.6 s | yes | the snapshot is taken; copies not checked yet | `MORPH_API_KEY` | same Docker-in-VM design |
-| `modal` | passes, 25 s | yes | no (Modal's memory snapshots end the source) | `MODAL_TOKEN_ID`, `MODAL_TOKEN_SECRET` | |
-| `vercel` | passes, 24 s | yes | no | token, team and project ids; the recipe image pushed to the project's registry (amd64) | a snapshot stops the sandbox; the next call resumes it |
-| `instabox` | passes, 208 s | yes | no | a paid plan (the free one allows one machine) | Docker-in-VM |
-| `boat` | passes, 169 s (a snapshot takes about 130 s) | yes | no | the $20 plan, past the trial | Docker-in-VM; boat's snapshots keep /etc and /srv but not /var/lib/docker, so Docker's data lives in /srv/ooz |
+| `docker` | passes, 7 s | passes | no | Docker on this computer | the default |
+| `e2b` | passes, 55 s | passes | yes (also longer sleeps, tested by hand) | `E2B_API_KEY` | |
+| `daytona` | passes, 24 s | passes | yes | a v2 project key with read, write and delete on sandboxes, images, snapshots | keys from the old v0 platform do not work |
+| `freestyle` | passes, 30 s | passes | yes | `FREESTYLE_API_KEY` | the recipe image runs in Docker inside Freestyle's VM |
+| `morph` | passes, 41 s; copies start in 1.6 s | passes | yes | `MORPH_API_KEY` | same Docker-in-VM design |
+| `podman` | passes, 41 s (Ubuntu in a Lima VM, podman 5.7, CRIU 4.2) | not run (the daemon runs on a Mac) | yes | Linux with rootful podman and CRIU | no account |
+| `modal` | passes, 25 s | passes | no (Modal's memory snapshots end the source) | `MODAL_TOKEN_ID`, `MODAL_TOKEN_SECRET` | |
+| `vercel` | passes, 24 s | passes | no | token, team and project ids; the recipe image in the project's registry (amd64) | a snapshot stops the sandbox; the next call resumes it |
+| `boat` | passes, 169 s (a snapshot takes about 130 s) | passes | no | the $20 plan, past the trial | Docker-in-VM; Docker's data lives in /srv/ooz because boat's snapshots do not keep /var/lib/docker |
+| `instabox` | passes, 208 s | see the end of this file | no | a paid plan (the free one allows one machine) | Docker-in-VM |
 | `blaxel` | passes up to freeze | – | – | snapshots and fork enabled for the workspace (private preview; asked by email 2026-11-24) | |
 
 ## Bugs the real accounts found (fixed)
 
 - Gemini: tool-call fields the proxy did not know (`extra_content.google.thought_signature`) were dropped; now kept.
+- Groq and Cerebras: LiteLLM sends gpt-oss's `reasoning_content` back with earlier answers and both answer 400. When a
+  provider names a non-standard message field it rejects, the proxy drops it, retries once, and leaves it out of
+  later calls to that provider.
 - DeepInfra and Hugging Face report their cost; `ooz provider test` judges cost by the answers, not by a list.
+- A model with no cost in its answers and no price left the budget a dead letter; `ooz run` / `ooz fork` now refuse
+  and say what to add, or `--no-budget`.
 - Morph: the SDK joined an argument list with spaces (every command ran a bare `docker`); a new instance could stay
   "pending" with no end, now a 300 s deadline.
 - Podman: processes started with `podman exec` are outside the tree CRIU saves, so memory copies lacked the harness;
   PID 1 of each machine now starts them. crun rejects `--tcp-close` on restore; the plugin retries without it.
 - Vercel: `debian:bookworm-slim` has no sudo and runs as root; sudo only when the image logs in as another user.
 - Daytona: a key without delete permissions left machines running; the key needs delete.
-- boat: copies came back with a fresh container (see the table); Docker's data moved to /srv/ooz and Docker restarts
-  after a restore, once boat has put the kept directories back.
+- boat: copies came back with a fresh container; Docker's data moved to /srv/ooz and Docker restarts after a restore,
+  once boat has put the kept directories back.
+
+## Still open
+
+- `instabox` real session: its first snapshot stayed "pending" for more than ten minutes (a conformance run took
+  78 s).
