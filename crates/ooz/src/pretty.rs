@@ -476,6 +476,13 @@ fn show_session(v: &Value) {
     if let Some(e) = v.pointer("/stop/data/error").and_then(Value::as_str) {
         println!("  error: {}", trunc(e, 200));
     }
+    if let Some(e) = v["freeze_error"].as_str() {
+        println!(
+            "  {}: {}; the machine is kept: `ooz stop {id}` tries again",
+            crate::color::red("freeze failed"),
+            trunc(e, 200)
+        );
+    }
 }
 
 pub fn labels(v: &Value) {

@@ -121,6 +121,9 @@ pub struct Live {
     pub stop_requested: bool,
     pub agent: Option<String>,
     pub posts: Vec<Instant>,
+    /// Set when the session's end could not freeze the machine: the machine is kept and the end waits here until
+    /// `ooz stop` (or the next daemon start) freezes it.
+    pub pending: Option<crate::ops::PendingStop>,
 }
 
 impl App {

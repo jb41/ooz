@@ -234,6 +234,10 @@ Stop T1, start only the daemon (`ooz up daemon`), then `ooz run csv-1`: the daem
 code is 5 (`daemon_down`); with `--json` the error is one JSON object on stderr. Every error kind has its own exit
 code, the same in `ooz-bridge`: `ooz help errors`.
 
+A freeze that fails at the end of a session (a provider's snapshot stuck, say) is tried three times; then the
+machine is kept and `ooz ps` shows the session as `freeze failed`. `ooz stop <session>` tries again, and so does the
+next `ooz up`; nothing of the agent's work is lost.
+
 ## Where things live
 
 | what | where | how to look |

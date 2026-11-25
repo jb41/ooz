@@ -4,6 +4,14 @@ What changed in each release of `ooz` and `ooz-bridge`, newest first, in the for
 [Keep a Changelog](https://keepachangelog.com). `ooz --version` and `ooz version` show which build you run: the
 release, the commit and when it was built. How releases are made: docs/DECISIONS.md, "Versions".
 
+## Unreleased
+
+### Fixed
+
+- A freeze that fails at the end of a session no longer destroys the machine: it is tried three times, then the machine
+  is kept and the session waits as `freeze failed` (shown by `ooz ps` and `ooz show`) until `ooz stop` or the next
+  `ooz up` freezes it.
+
 ## 0.2.0 (2026-11-25)
 
 Milestone 1 on Docker and E2B, many providers and backends, and a CLI made for agents.

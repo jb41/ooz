@@ -88,4 +88,5 @@ copies, the counter keeps going in both.
 
 - `instabox` on 2026-11-25: snapshots took 14 to 17 minutes, and one stayed "pending" past the plugin's 30-minute
   deadline (78 s on 2026-11-24). That session ended without a node, and the daemon destroyed its machine, so its work
-  was lost; the fix is step 1 of docs/M2.md ("a failed freeze keeps the machine").
+  was lost. Fixed on 2026-11-25: a failed freeze is tried three times, then the machine is kept and the session
+  waits as `freeze failed` until `ooz stop` or the next `ooz up` freezes it.

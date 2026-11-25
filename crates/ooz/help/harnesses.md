@@ -75,7 +75,10 @@ machine and its harness running (model calls fail while the proxy is down), and 
 its budget, calls and wall-time clock. A harness that ended meanwhile is closed as `exit` with its exit code. A
 machine that now reaches the daemon at another address (a new tunnel) cannot continue: it is frozen as `lost`.
 
-Every ending freezes the disk into a new node (except when the machine is gone). stdout and stderr go into the stop
+Every ending freezes the disk into a new node (except when the machine is gone). A freeze that fails is tried three
+times; if it still fails, the machine is kept, the session stays open with the status `freeze failed` (`ooz ps`,
+`ooz show <session>` says why), and `ooz stop <session>` tries again, as does the next `ooz up`; the machine is
+destroyed only once its node exists, so the agent's work is never lost to a failed snapshot. stdout and stderr go into the stop
 record as blobs: `ooz cat $(ooz show <node> --json | jq -r .made_by.stop.data.stdout)`. While the session runs,
 they are in the machine at `/var/lib/ooz/proc/<proc>.{out,err}`.
 

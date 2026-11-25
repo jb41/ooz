@@ -19,6 +19,7 @@
   `ooz backend test <name>` (the plugin conformance check); end to end: `demo/m1.sh docker` (costs cents of model
   calls).
 - Secrets only in `.env` next to `ooz.toml` (never printed, logged or committed).
-- Versions (docs/DECISIONS.md "Versions"): at a checkpoint bump `version` in Cargo.toml's `[workspace.package]` (minor
-  for a group of features, patch for fixes), add the CHANGELOG.md entry, commit `release X.Y.Z`, tag `vX.Y.Z`, push
-  the tag. `ooz version` shows which build the CLI and the daemon run.
+- Versions (docs/DECISIONS.md "Versions"): a change people or agents notice goes under `## Unreleased` in CHANGELOG.md
+  in the same commit; at a checkpoint bump `version` in Cargo.toml's `[workspace.package]` (minor for a group of
+  features, patch for fixes), turn Unreleased into that version, commit `release X.Y.Z`, tag `vX.Y.Z`, push the tag.
+  `ooz version` shows which build the CLI and the daemon run.

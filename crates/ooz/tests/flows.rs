@@ -157,6 +157,7 @@ fn main() {
     fork_judge_label(&p);
     watching(&p, &n0);
     error_kinds(&p, &n0);
+    freeze_failures(&p, &n0);
     concurrency(&p, &n0);
     rejected_field(&p, &up, &n0);
     prices_and_reload(&p, &n0);
@@ -703,6 +704,98 @@ fn error_kinds(p: &Project, n0: &str) {
     );
     println!(
         "ok   error kinds: not_found 3, not_configured 4, invalid 6, conflict 7, usage 2; JSON on stderr with --json"
+    );
+}
+
+/// A freeze that fails is tried again; one that keeps failing keeps the machine and the open session, and `ooz stop`
+/// tries again, so the agent's work is not lost (M2.md, step 1).
+fn freeze_failures(p: &Project, n0: &str) {
+    // Two failures, then the third attempt works: a normal end with a node.
+    let r = p.json(&[
+        "run",
+        n0,
+        "--task",
+        "echo 2 > .fake-freeze-fails; echo kept > kept.txt",
+    ]);
+    assert!(r[0]["reason"] == "exit" && r[0]["node"].is_string(), "{r}");
+    assert!(
+        p.log_tail().contains("freeze failed"),
+        "the retries are in the daemon log"
+    );
+    // Three failures: the session stays open as `freeze failed` and its machine is kept.
+    let s = p.ok(&[
+        "fork",
+        n0,
+        "--task",
+        "echo 3 > .fake-freeze-fails; echo precious > precious.txt",
+        "-d",
+        "-q",
+    ]);
+    let s = s.trim();
+    let t0 = Instant::now();
+    let show = loop {
+        let v = p.json(&["show", s]);
+        if v["status"] == "freeze failed" || t0.elapsed() > Duration::from_secs(30) {
+            break v;
+        }
+        std::thread::sleep(Duration::from_millis(500));
+    };
+    assert!(
+        show["status"] == "freeze failed"
+            && show["freeze_error"].is_string()
+            && show["stop"].is_null(),
+        "{show}"
+    );
+    let machine = show["start"]["sandbox"].as_str().unwrap_or("");
+    let kept = p
+        .root
+        .join(".fake-world/machines")
+        .join(machine)
+        .join("work/precious.txt");
+    assert!(kept.is_file(), "the machine and the agent's work are kept");
+    let text = p.ok(&["show", s]);
+    assert!(
+        text.contains(&format!("`ooz stop {s}` tries again")),
+        "{text}"
+    );
+    // ooz stop tries the freeze again: now it works, the session ends with its exit code and a node.
+    assert!(p.ok(&["stop", s]).contains("trying the freeze again"));
+    let r = p.json(&["wait", s]);
+    assert!(
+        r[0]["reason"] == "exit" && r[0]["exit_code"] == 0 && r[0]["node"].is_string(),
+        "{r}"
+    );
+    let node = r[0]["node"].as_str().unwrap();
+    assert!(
+        p.ok(&["diff", n0, node, "--stat"])
+            .contains("/work/precious.txt")
+    );
+    assert!(
+        !kept.exists(),
+        "the machine is destroyed only after the node exists"
+    );
+    // The next daemon start tries again too.
+    let s = p.ok(&[
+        "fork",
+        n0,
+        "--task",
+        "echo 3 > .fake-freeze-fails",
+        "-d",
+        "-q",
+    ]);
+    let s = s.trim();
+    let t0 = Instant::now();
+    while p.json(&["show", s])["status"] != "freeze failed"
+        && t0.elapsed() < Duration::from_secs(30)
+    {
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    p.ok(&["down", "--force"]);
+    p.ok(&["up", "-d"]);
+    let r = p.json(&["wait", s]);
+    assert!(r[0]["reason"] == "exit" && r[0]["node"].is_string(), "{r}");
+    println!(
+        "ok   freeze failures: retried; kept machine and open session after three; ooz stop and a daemon restart try again"
     );
 }
 
@@ -1738,6 +1831,16 @@ mod fake_world {
             }
             "freeze" => {
                 let root = machine(base, p)?;
+                // A test makes the next N freezes fail: a number in /work/.fake-freeze-fails, counted down.
+                let fails = root.join("work/.fake-freeze-fails");
+                if let Some(n) = std::fs::read_to_string(&fails)
+                    .ok()
+                    .and_then(|t| t.trim().parse::<u32>().ok())
+                    .filter(|n| *n > 0)
+                {
+                    let _ = std::fs::write(&fails, (n - 1).to_string());
+                    return Err((-32003, "fake freeze failure".into()));
+                }
                 if p["holds"]
                     .as_array()
                     .is_some_and(|h| h.iter().any(|x| x == "ram"))

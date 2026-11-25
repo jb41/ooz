@@ -169,6 +169,17 @@ async fn stop_session(
     let l = live
         .get_mut(&id)
         .ok_or_else(|| ApiError::not_found("no live session with this id"))?;
+    // A session whose machine could not be frozen: try the freeze again.
+    if let Some(p) = l.pending.take() {
+        l.status = "stopping".into();
+        let backend = l.backend.clone();
+        drop(live);
+        let pool = app.pool(&backend)?;
+        tokio::spawn(ops::retry_pending(app.clone(), pool, id.clone(), p));
+        return Ok(Json(
+            json!({"session": id, "stopping": true, "retrying_freeze": true}),
+        ));
+    }
     l.stop_requested = true;
     Ok(Json(json!({"session": id, "stopping": true})))
 }
@@ -375,6 +386,7 @@ struct LiveInfo {
     spent: f64,
     calls: u64,
     elapsed_s: u64,
+    freeze_error: Option<String>,
 }
 
 /// Status, spend, calls and time of every live session. Lock order rule: `live` may be taken before `store` (the
@@ -390,6 +402,7 @@ fn live_view(app: &App) -> std::collections::HashMap<String, LiveInfo> {
                 spent: l.spent_usd,
                 calls: l.calls,
                 elapsed_s: l.started.elapsed().as_secs(),
+                freeze_error: l.pending.as_ref().map(|p| p.freeze_error.clone()),
             };
             (k.clone(), info)
         })
@@ -460,6 +473,7 @@ fn session_view(
         "served_by": served,
         "pin": pin,
         "outside_pin": outside,
+        "freeze_error": live.get(id).and_then(|l| l.freeze_error.clone()),
     })
 }
 

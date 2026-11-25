@@ -1466,10 +1466,14 @@ async fn command(p: &Project, c: &Client, out: &Out, cmd: Cmd) -> Result<()> {
                 |v| ids_of(v, "/session"),
                 |v| {
                     for s in v.as_array().into_iter().flatten() {
-                        println!(
-                            "stopping session {} (it freezes into a node)",
-                            s["session"].as_str().unwrap_or("")
-                        );
+                        let id = s["session"].as_str().unwrap_or("");
+                        if s["retrying_freeze"] == true {
+                            println!(
+                                "session {id}: trying the freeze again (its machine was kept)"
+                            );
+                        } else {
+                            println!("stopping session {id} (it freezes into a node)");
+                        }
                     }
                 },
             );

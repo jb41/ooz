@@ -445,6 +445,7 @@ async fn start_session(app: &Arc<App>, node: Node, opts: SessionOpts) -> ApiResu
             stop_requested: false,
             agent: opts.advance.clone(),
             posts: Vec::new(),
+            pending: None,
         },
     );
     app.tokens
@@ -666,7 +667,41 @@ async fn monitor(
     .await;
 }
 
+/// A session's end that could not freeze its machine yet: what `finish` needs to try again.
+pub struct PendingStop {
+    pub from: Node,
+    pub proc: Option<String>,
+    pub exit: Option<i64>,
+    pub reason: StopReason,
+    pub error: Option<String>,
+    pub advance: Option<String>,
+    /// The last freeze error, shown by `ooz show` and `ooz ps`.
+    pub freeze_error: String,
+}
+
+/// Pauses between freeze attempts at a session's end (three attempts in all).
+const FREEZE_PAUSES_S: [u64; 2] = [2, 5];
+
+/// Try `finish` again for a session whose machine could not be frozen (`ooz stop` on it).
+pub async fn retry_pending(app: Arc<App>, pool: Arc<Pool>, sid: String, p: PendingStop) {
+    tracing::info!("session {}: trying the freeze again", short_id(&sid));
+    finish(
+        &app,
+        &pool,
+        &p.from,
+        &sid,
+        p.proc.as_deref(),
+        p.exit,
+        p.reason,
+        p.error,
+        p.advance,
+    )
+    .await;
+}
+
 /// End a session: collect output, freeze the disk, write the `play` node and the stop record, drop the token.
+/// A freeze that fails three times keeps the machine and leaves the session open (status `freeze failed`), so the
+/// agent's work is not lost: `ooz stop` tries again, and so does the next daemon start (`rescue_open_sessions`).
 #[allow(clippy::too_many_arguments)]
 async fn finish(
     app: &Arc<App>,
@@ -724,52 +759,90 @@ async fn finish(
             }
         }
     }
-    let mut error = error;
     let mut node_id = None;
-    match pool.freeze(&sandbox, &["disk"]).await {
-        Ok((snapshot, holds)) => {
-            let recipe = from
-                .world
-                .as_ref()
-                .map(|w| w.recipe.clone())
-                .unwrap_or(Value::Null);
-            let node = Node {
-                id: new_id(),
-                parents: vec![from.id.clone()],
-                op: NodeOp::Play,
-                by: format!("session:{sid}"),
-                why: None,
-                model: from.model.clone(),
-                harness: from.harness.clone(),
-                history: heads,
-                world: Some(WorldRef {
-                    backend,
-                    snapshot,
-                    holds,
-                    recipe,
-                }),
-                data: Data::new(),
-            };
-            match app.append(Record::Node(Box::new(node.clone()))) {
-                Ok(_) => {
-                    tracing::info!(
-                        "session {sl}: node {} written (play, parent {}, {} conversation(s) in history)",
-                        node.id,
-                        from.id,
-                        node.history.len()
-                    );
-                    node_id = Some(node.id.clone())
-                }
-                Err(e) => {
-                    error = Some(format!(
-                        "{}; node: {}",
-                        error.unwrap_or_default(),
-                        e.message
-                    ))
-                }
+    let mut attempt = 0;
+    let frozen = loop {
+        match pool.freeze(&sandbox, &["disk"]).await {
+            Ok(v) => break Ok(v),
+            Err(e) if attempt < FREEZE_PAUSES_S.len() => {
+                tracing::warn!(
+                    "session {sl}: freeze failed ({e}); trying again in {}s",
+                    FREEZE_PAUSES_S[attempt]
+                );
+                tokio::time::sleep(Duration::from_secs(FREEZE_PAUSES_S[attempt])).await;
+                attempt += 1;
             }
+            Err(e) => break Err(e),
         }
-        Err(e) => error = Some(format!("{}; freeze: {e}", error.unwrap_or_default())),
+    };
+    let (snapshot, holds) = match frozen {
+        Ok(v) => v,
+        Err(e) => {
+            tracing::error!(
+                "session {sl}: freeze failed {} times ({e}); keeping machine {sandbox} and the session open: \
+                 `ooz stop {sid}` tries again, so does the next daemon start",
+                attempt + 1
+            );
+            if let Some(l) = app
+                .live
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .get_mut(sid)
+            {
+                l.status = "freeze failed".into();
+                l.pending = Some(PendingStop {
+                    from: from.clone(),
+                    proc: proc.map(String::from),
+                    exit,
+                    reason,
+                    error,
+                    advance,
+                    freeze_error: e.to_string(),
+                });
+            }
+            return;
+        }
+    };
+    let mut error = error;
+    let recipe = from
+        .world
+        .as_ref()
+        .map(|w| w.recipe.clone())
+        .unwrap_or(Value::Null);
+    let node = Node {
+        id: new_id(),
+        parents: vec![from.id.clone()],
+        op: NodeOp::Play,
+        by: format!("session:{sid}"),
+        why: None,
+        model: from.model.clone(),
+        harness: from.harness.clone(),
+        history: heads,
+        world: Some(WorldRef {
+            backend,
+            snapshot,
+            holds,
+            recipe,
+        }),
+        data: Data::new(),
+    };
+    match app.append(Record::Node(Box::new(node.clone()))) {
+        Ok(_) => {
+            tracing::info!(
+                "session {sl}: node {} written (play, parent {}, {} conversation(s) in history)",
+                node.id,
+                from.id,
+                node.history.len()
+            );
+            node_id = Some(node.id.clone())
+        }
+        Err(e) => {
+            error = Some(format!(
+                "{}; node: {}",
+                error.unwrap_or_default(),
+                e.message
+            ))
+        }
     }
     let _ = pool.destroy(&sandbox).await;
     if let Some(e) = &error {
@@ -1321,6 +1394,7 @@ pub async fn rescue_open_sessions(app: Arc<App>) {
                 stop_requested: false,
                 agent: advance.clone(),
                 posts: Vec::new(),
+                pending: None,
             },
         );
         match (status, token, proc) {
