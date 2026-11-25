@@ -324,6 +324,52 @@ mod tests {
         assert!(bad.is_empty(), "{}", bad.join("\n"));
     }
 
+    /// docs/BRIDGE.md: `ooz-bridge --help`, every `ooz-bridge help <command>` and `ooz-bridge --skill`, generated
+    /// from this file like docs/COMMANDS.md is from `ooz`.
+    fn bridge_md() -> String {
+        let mut md = String::from(
+            "# ooz-bridge commands\n\nThe agent's tool inside a machine: the same text as `ooz-bridge --help`, \
+`ooz-bridge help <command>` and\n`ooz-bridge --skill`. Generated from the binary: \
+`OOZ_UPDATE_SNAPSHOTS=1 cargo test -p ooz-bridge` rewrites this\nfile, and the tests fail when it is stale, so do not \
+edit it by hand. Error codes: `ooz help errors`; the `ooz`\ncommands: [COMMANDS.md](COMMANDS.md).\n\n\
+| command | what it does |\n|---|---|\n",
+        );
+        for c in COMMANDS {
+            md.push_str(&format!(
+                "| [`ooz-bridge {}`](#ooz-bridge-{}) | {} |\n",
+                c.name, c.name, c.summary
+            ));
+        }
+        md.push_str(&format!("\n## ooz-bridge\n\n```text\n{}```\n", overview()));
+        for c in COMMANDS {
+            md.push_str(&format!(
+                "\n## ooz-bridge {}\n\n```text\n{}```\n",
+                c.name,
+                full(c)
+            ));
+        }
+        md.push_str(&format!(
+            "\n## ooz-bridge --skill\n\n```text\n{}```\n",
+            SKILL
+        ));
+        md
+    }
+
+    #[test]
+    fn bridge_md_is_current() {
+        let file = concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/BRIDGE.md");
+        let want = bridge_md();
+        if std::env::var("OOZ_UPDATE_SNAPSHOTS").is_ok_and(|v| v == "1") {
+            std::fs::write(file, &want).unwrap();
+            return;
+        }
+        let have = std::fs::read_to_string(file).unwrap_or_default();
+        assert!(
+            have == want,
+            "docs/BRIDGE.md is stale: `OOZ_UPDATE_SNAPSHOTS=1 cargo test -p ooz-bridge` rewrites it from the binary"
+        );
+    }
+
     #[test]
     fn closest_names_a_typo() {
         assert_eq!(closest("pots"), Some("post"));

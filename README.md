@@ -32,6 +32,7 @@ has `ooz-bridge --skill` (how to work with the other agents) and `ooz-bridge --h
 | [docs/WALKTHROUGH.md](docs/WALKTHROUGH.md) | run milestone 1 by hand and watch where each thing happens |
 | [docs/SPECS.md](docs/SPECS.md) | every `ooz.toml` key and default, the variables in the machine, who talks to whom |
 | [docs/COMMANDS.md](docs/COMMANDS.md) | every command and flag: the text of each command's `--help`, generated from the binary |
+| [docs/BRIDGE.md](docs/BRIDGE.md) | `ooz-bridge`, the agent's tool in the machine: its help, every command with examples, `--skill`; generated |
 | [docs/SUPPORT.md](docs/SUPPORT.md) | model providers and backends built in, and what passed a test on a real account |
 | [docs/DECISIONS.md](docs/DECISIONS.md) | every design decision and why |
 | [docs/MODULES.md](docs/MODULES.md) | binaries and crates: `ooz`, `ooz-bridge`, `ooz-world-*`, the daemon and proxy libraries |

@@ -45,11 +45,6 @@ system prompt (`crates/ooz/src/presets/mini-ooz.yaml`) still names `post`, `read
 machine; run `ooz-bridge --skill` to learn how to work with them") once a run shows that small models actually run it.
 That check costs a run (cents), so it waits for Michał's OK.
 
-## `ooz-bridge` in the command reference (from docs/COMMANDS.md, 2026-11-25)
-
-docs/COMMANDS.md is generated from `ooz`'s clap definition (2026-11-25). The same for `ooz-bridge`: its help lives in
-`crates/ooz-bridge/src/help.rs`; a test in that crate could write `docs/BRIDGE.md` the same way.
-
 ## Graph reads for agents in `ooz-bridge` (agreed 2026-11-23, Michał)
 
 Agents in machines can ask the store the questions a person asks with `ooz lineage`, `ooz ls` and `board.sh`:
