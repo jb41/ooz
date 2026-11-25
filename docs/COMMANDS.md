@@ -12,6 +12,7 @@ and exit codes: `ooz help errors`; the manual for agents: `ooz --skill`.
 | [`ooz down`](#ooz-down) | Stop what `ooz up` started |
 | [`ooz logs`](#ooz-logs) | Show daemon and proxy logs |
 | [`ooz status`](#ooz-status) | Show services, addresses and the store |
+| [`ooz version`](#ooz-version) | Show which build this ooz is and which build the project's daemon runs, like `docker version` |
 | [`ooz create`](#ooz-create) | Build a machine, install a harness, freeze it into a node |
 | [`ooz run`](#ooz-run) | Run the harness from a node; prints the new node when it ends |
 | [`ooz fork`](#ooz-fork) | Run several sessions from one node, optionally with another model or harness |
@@ -55,6 +56,7 @@ Commands:
   down      Stop what `ooz up` started
   logs      Show daemon and proxy logs
   status    Show services, addresses and the store
+  version   Show which build this ooz is and which build the project's daemon runs, like `docker version`
   create    Build a machine, install a harness, freeze it into a node
   run       Run the harness from a node; prints the new node when it ends
   fork      Run several sessions from one node, optionally with another model or harness
@@ -225,6 +227,36 @@ Global options:
       --json          Print JSON instead of text
   -q, --quiet         Print only IDs
       --color <WHEN>  Color on a terminal: auto (not with NO_COLOR or TERM=dumb), always or never; --json and -q never are [default: auto] [possible values: auto, always, never]
+```
+
+## ooz version
+
+```text
+Show which build this ooz is and which build the project's daemon runs, like `docker version`.
+
+A build is the release, the commit it was built from with that commit's time, and when it was built; `+dirty` after the commit means the build had uncommitted changes. `ooz --version` prints the same line for this ooz alone. A daemon keeps running the build it started with: after a new build, `ooz down && ooz up -d` restarts it on the new one (with sessions running, `ooz down --force` and then `ooz up -d` re-attaches them).
+
+Usage: ooz version [OPTIONS]
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+Global options:
+  -C <DIR>
+          Run as if started in DIR
+
+      --json
+          Print JSON instead of text
+
+  -q, --quiet
+          Print only IDs
+
+      --color <WHEN>
+          Color on a terminal: auto (not with NO_COLOR or TERM=dumb), always or never; --json and -q never are
+          
+          [default: auto]
+          [possible values: auto, always, never]
 ```
 
 ## ooz create

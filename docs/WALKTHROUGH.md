@@ -3,6 +3,7 @@
 You run every step yourself and watch where it happens: which process does what, what lands in the store, what the
 machine sees. About 20 minutes and a few cents of model calls (DeepSeek V4.1 Flash and Qwen3.8-27B via OpenRouter).
 `demo/m1.sh docker` does the same in one go. An agent that runs these steps for you reads `ooz --skill` first.
+`ooz version` says which build your terminal and the running daemon use (after a rebuild: `ooz down && ooz up -d`).
 
 ## Who is where
 

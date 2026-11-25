@@ -19,3 +19,6 @@
   `ooz backend test <name>` (the plugin conformance check); end to end: `demo/m1.sh docker` (costs cents of model
   calls).
 - Secrets only in `.env` next to `ooz.toml` (never printed, logged or committed).
+- Versions (docs/DECISIONS.md "Versions"): at a checkpoint bump `version` in Cargo.toml's `[workspace.package]` (minor
+  for a group of features, patch for fixes), add the CHANGELOG.md entry, commit `release X.Y.Z`, tag `vX.Y.Z`, push
+  the tag. `ooz version` shows which build the CLI and the daemon run.

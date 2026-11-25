@@ -57,6 +57,30 @@ fn main() {
         p.root.join(".ooz/plugins/conformance.py").is_file(),
         "ooz up writes the conformance check next to the plugins"
     );
+    // Versions: --version and `ooz version` name the release, the commit and the build; the daemon is this build.
+    let v = p.ok(&["--version"]);
+    assert!(
+        v.starts_with(&format!("ooz {} (", env!("CARGO_PKG_VERSION"))) && v.contains(", built "),
+        "{v}"
+    );
+    let ver = p.json(&["version"]);
+    assert_eq!(
+        (
+            ver["client"]["version"].as_str(),
+            ver["daemon"]["up"].as_bool(),
+            ver["daemon"]["same_build"].as_bool()
+        ),
+        (Some(env!("CARGO_PKG_VERSION")), Some(true), Some(true)),
+        "{ver}"
+    );
+    assert_eq!(
+        p.json(&["status"])["daemon"]["build"]["line"],
+        ver["client"]["line"],
+        "ooz status shows the daemon's build"
+    );
+    println!(
+        "ok   --version, ooz version, ooz status: the release, commit and build of the CLI and the daemon"
+    );
     let providers = p.json(&["provider", "ls"]);
     let row = |n: &str| {
         providers

@@ -191,6 +191,10 @@ fn run(mut args: Vec<String>) -> Result<(), Fail> {
         print!("{}", help::SKILL);
         return Ok(());
     }
+    if args.first().is_some_and(|a| a == "--version" || a == "-V") {
+        println!("ooz-bridge {}", env!("OOZ_VERSION"));
+        return Ok(());
+    }
     // The older spelling `msg post` / `msg read` still works.
     if args.first().is_some_and(|a| a == "msg")
         && matches!(args.get(1).map(String::as_str), Some("post" | "read"))

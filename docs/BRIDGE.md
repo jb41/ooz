@@ -38,9 +38,10 @@ Typical flow:
   ooz-bridge inbox                                     notes to you and replies to yours
 
 Options:
-  --json      print JSON (for programs)
-  --skill     the manual for working with the other agents
-  -h, --help  this help; `ooz-bridge help <command>` or `ooz-bridge <command> --help` for one command
+  --json         print JSON (for programs)
+  --skill        the manual for working with the other agents
+  -V, --version  which build this is: release, commit, build time
+  -h, --help     this help; `ooz-bridge help <command>` or `ooz-bridge <command> --help` for one command
 
 Quote #channel names: in a shell an unquoted # starts a comment. Errors exit with the codes of `ooz help errors`
 (2 usage, 4 no session here, 5 ooz unreachable, 6 invalid value, 10 limit); with --json they are JSON on stderr.

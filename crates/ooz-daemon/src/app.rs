@@ -34,6 +34,8 @@ pub struct App {
 pub struct DaemonConfig {
     /// The project store (`.ooz/`).
     pub store: PathBuf,
+    /// The binary's build (version, commit, build time) and this process's pid and start time, for `ooz version`.
+    pub build: serde_json::Value,
     /// Where the daemon listens, e.g. `127.0.0.1:7777`.
     pub listen: String,
     /// Port the proxy listens on, on this host (Docker machines reach it as host.docker.internal:<port>).

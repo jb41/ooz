@@ -18,6 +18,9 @@ ooz judge $(ooz ls -q)                        # hidden tests on every tip
 ooz history csv-1 ; ooz viz --open ; ooz down
 ```
 
+`ooz --version` names the build (release, commit, build time); `ooz version` also shows the build the project's
+daemon runs and tells you to restart it after a new build. What changed between releases: [CHANGELOG.md](CHANGELOG.md).
+
 New project: `ooz init` writes a commented `ooz.toml`. `ooz --help` lists every command and the help topics;
 `ooz help <topic>` explains one part with examples, offline: `ooz.toml`, `providers`, `backends`, `recipes`,
 `harnesses`, `judges`, `variables`, `errors`.

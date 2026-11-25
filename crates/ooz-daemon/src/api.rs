@@ -65,7 +65,7 @@ fn body<T: for<'de> Deserialize<'de>>(bytes: &Bytes) -> ApiResult<T> {
 }
 
 async fn health(State(app): S) -> Json<Value> {
-    Json(json!({"ok": true, "store": app.cfg.store}))
+    Json(json!({"ok": true, "store": app.cfg.store, "build": app.cfg.build}))
 }
 
 // ---------- write ----------

@@ -1,0 +1,43 @@
+# Changelog
+
+What changed in each release of `ooz` and `ooz-bridge`, newest first, in the form of
+[Keep a Changelog](https://keepachangelog.com). `ooz --version` and `ooz version` show which build you run: the
+release, the commit and when it was built. How releases are made: docs/DECISIONS.md, "Versions".
+
+## 0.2.0 (2026-11-25)
+
+Milestone 1 on Docker and E2B, many providers and backends, and a CLI made for agents.
+
+### Added
+
+- Versions: `ooz --version` and `ooz-bridge --version` print the release, the commit with its time and the build
+  time (`+dirty` for uncommitted changes); `ooz version` shows this ooz and the build the project's daemon runs, like
+  `docker version`, and says when they differ; `ooz status` shows the daemon's build too.
+- Model providers built in: hf, deepseek, deepinfra, fireworks, chutes, groq, cerebras, moonshot, zai, gemini, xai and
+  local ollama, vllm, llamacpp, lmstudio, next to openrouter, openai, anthropic, together. `[prices]` in ooz.toml for
+  budgets on providers that report no cost. `ooz provider ls` and `ooz provider test provider/model`.
+- Backends: daytona, modal, vercel, blaxel, freestyle, morph, instabox, boat and podman next to docker and e2b; memory
+  snapshots on e2b, daytona, freestyle, morph and podman (CRIU). `ooz backend ls` and `ooz backend test NAME` (the
+  conformance check built in). docs/SUPPORT.md says what passed on real accounts.
+- For agents that drive ooz: `ooz --skill` (the manual for a model); `ooz wait --timeout` / `--any` and
+  `ooz run` / `ooz fork --wait-timeout`, which return what ended, what runs and the next command (exit code 124);
+  session IDs on stderr at the start of `run` and `fork`; errors with a kind and a fixed exit code (`ooz help errors`),
+  as JSON with `--json`; docs/COMMANDS.md and docs/BRIDGE.md generated from the binaries.
+- For agents in machines: `ooz-bridge --skill` and a full `ooz-bridge --help` with examples; the mini-swe-agent
+  preset's prompt points at `--skill` in one line.
+- `ooz diff NODE NODE [PATH]` (`--stat`, `-q`, `--ignore`, `[diff] ignore`), `ooz judge -j N`, spend against budget in
+  `ooz ps` and `ooz show`, colors on a terminal (`--color`, `NO_COLOR`), help topics in the binary (`ooz help <topic>`).
+
+### Changed
+
+- `ooz down` with sessions running asks on a terminal and refuses in a script (`--stop`, `--force`); a restarted daemon
+  re-attaches running sessions.
+- `ooz run` / `ooz fork` refuse a session whose budget could not work (no cost in the answers, no price); `--no-budget`
+  starts it knowingly.
+- The proxy drops message fields an upstream rejects (and retries once), and warns when a call is served outside the
+  route's pin.
+
+## 0.1.0 (2026-11-19)
+
+Milestone 1 on Docker: one binary `ooz` (CLI, daemon and proxy), `ooz-bridge`, the docker and e2b world plugins, the
+built-in mini-swe-agent harness, nodes, sessions, forks, judges, labels and `ooz viz`.

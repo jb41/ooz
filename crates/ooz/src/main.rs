@@ -9,6 +9,7 @@ mod help;
 mod pretty;
 mod project;
 mod up;
+mod version;
 mod viz;
 
 use anyhow::{Context, Result, bail};
@@ -38,7 +39,7 @@ Run 'ooz help <command>' (or 'ooz <command> --help') for the options of one comm
 An agent that drives ooz: run 'ooz --skill' for the manual written for a model.";
 
 #[derive(Parser)]
-#[command(name = "ooz", version, about = ABOUT, long_about = None, disable_help_subcommand = true, after_help = FLOW,
+#[command(name = "ooz", version = version::LINE, about = ABOUT, long_about = None, disable_help_subcommand = true, after_help = FLOW,
     subcommand_required = false, arg_required_else_help = true,
     override_usage = "ooz [OPTIONS] <COMMAND>\n       ooz --skill")]
 struct Cli {
@@ -115,6 +116,15 @@ the next `ooz up` re-attaches them, or freezes the ones whose harness ended.")]
     },
     /// Show services, addresses and the store
     Status,
+    /// Show which build this ooz is and which build the project's daemon runs, like `docker version`
+    #[command(
+        long_about = "Show which build this ooz is and which build the project's daemon runs, like `docker version`.\n\n\
+A build is the release, the commit it was built from with that commit's time, and when it was built; `+dirty` after \
+the commit means the build had uncommitted changes. `ooz --version` prints the same line for this ooz alone. A daemon \
+keeps running the build it started with: after a new build, `ooz down && ooz up -d` restarts it on the new one \
+(with sessions running, `ooz down --force` and then `ooz up -d` re-attaches them)."
+    )]
+    Version,
 
     /// Build a machine, install a harness, freeze it into a node
     Create(CreateArgs),
@@ -917,6 +927,9 @@ async fn run() -> Result<()> {
     if let Cmd::Init { backend, force } = &cmd {
         return init(&dir, backend, *force);
     }
+    if let Cmd::Version = &cmd {
+        return show_version(&dir, &out).await;
+    }
     if let Cmd::Help { what } = &cmd {
         return help::show(cli_command(), what.as_deref());
     }
@@ -945,6 +958,71 @@ async fn run() -> Result<()> {
             command(&p, &c, &out, cmd).await
         }
     }
+}
+
+/// `ooz version`: this binary's build and, inside a project, the build its daemon runs.
+async fn show_version(dir: &std::path::Path, out: &Out) -> Result<()> {
+    let mut client = version::build();
+    client["binary"] = json!(std::env::current_exe().ok());
+    let project = Project::find(dir).ok();
+    let daemon = match &project {
+        None => Value::Null,
+        Some(p) => {
+            let http = reqwest::Client::builder()
+                .timeout(Duration::from_millis(800))
+                .build()?;
+            let health: Option<Value> = match http
+                .get(format!("{}/v1/health", p.daemon_url()))
+                .send()
+                .await
+            {
+                Ok(r) if r.status().is_success() => r.json().await.ok(),
+                _ => None,
+            };
+            let theirs = health
+                .as_ref()
+                .and_then(|h| h["store"].as_str())
+                .map(std::path::PathBuf::from);
+            let other =
+                theirs.is_some_and(|s| s.canonicalize().ok() != p.store.canonicalize().ok());
+            json!({
+                "url": p.daemon_url(),
+                "up": health.is_some() && !other,
+                "other_project": other,
+                "build": health.as_ref().map(|h| h["build"].clone()),
+                "same_build": health.as_ref().and_then(|h| h["build"]["line"].as_str()) == Some(version::LINE),
+            })
+        }
+    };
+    if out.json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&json!({"client": client, "daemon": daemon}))?
+        );
+        return Ok(());
+    }
+    println!("client   {}", version::LINE);
+    println!(
+        "         {}  {}/{}",
+        client["binary"].as_str().unwrap_or("?"),
+        std::env::consts::OS,
+        std::env::consts::ARCH
+    );
+    match &project {
+        None => println!("daemon   - (no ooz.toml here or above)"),
+        Some(p) if daemon["other_project"] == true => {
+            println!("daemon   {} belongs to another project", p.daemon_url())
+        }
+        Some(p) if daemon["up"] != true => {
+            println!("daemon   not running at {} (ooz up -d)", p.daemon_url())
+        }
+        Some(p) => {
+            let (line, _) = version::daemon_line(&json!({"build": daemon["build"]}));
+            println!("daemon   {line}");
+            println!("         {}", p.daemon_url());
+        }
+    }
+    Ok(())
 }
 
 /// `ooz backend …`: works from ooz.toml and .env, without the daemon.
@@ -1672,6 +1750,7 @@ async fn command(p: &Project, c: &Client, out: &Out, cmd: Cmd) -> Result<()> {
         | Cmd::Down { .. }
         | Cmd::Logs { .. }
         | Cmd::Status
+        | Cmd::Version
         | Cmd::Provider { .. }
         | Cmd::Backend { .. }
         | Cmd::Help { .. } => {

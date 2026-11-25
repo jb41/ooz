@@ -261,6 +261,7 @@ pub async fn up(p: &Project, services: &[String], detach: bool, tunnel: bool) ->
     }
     if want("daemon") {
         let cfg = ooz_daemon::DaemonConfig {
+            build: crate::version::daemon_build(),
             store: p.store.clone(),
             listen: p.cfg.daemon.listen.clone(),
             proxy_port: port_of(&p.cfg.proxy.listen).parse().unwrap_or(7778),
@@ -569,7 +570,8 @@ pub async fn status(p: &Project, json: bool) -> Result<()> {
     }
     let v = serde_json::json!({
         "project": p.root, "pid": running_pid(p),
-        "daemon": {"url": p.daemon_url(), "up": daemon_ok},
+        "daemon": {"url": p.daemon_url(), "up": daemon_ok,
+                   "build": if daemon_ok { health.as_ref().map(|h| h["build"].clone()) } else { None }},
         "proxy": {"url": p.proxy_url(), "up": proxy_ok},
         "tunnel": tunnel,
         "store": {"path": p.store, "nodes": count("nodes.jsonl"), "entries": count("entries.jsonl"), "notes": count("notes.jsonl")},
@@ -589,6 +591,10 @@ pub async fn status(p: &Project, json: bool) -> Result<()> {
             o.display()
         ),
         None => println!("daemon    {}  {}", up(daemon_ok), p.daemon_url()),
+    }
+    if daemon_ok && let Some(h) = &health {
+        let (line, _) = crate::version::daemon_line(h);
+        println!("          {}", line.replace("\n         ", "\n          "));
     }
     println!("proxy     {}  {}", up(proxy_ok), p.proxy_url());
     if let (Some(d), Some(x)) = (tunnel["daemon"].as_str(), tunnel["proxy"].as_str()) {

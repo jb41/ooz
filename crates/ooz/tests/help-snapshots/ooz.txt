@@ -12,6 +12,7 @@ Commands:
   down      Stop what `ooz up` started
   logs      Show daemon and proxy logs
   status    Show services, addresses and the store
+  version   Show which build this ooz is and which build the project's daemon runs, like `docker version`
   create    Build a machine, install a harness, freeze it into a node
   run       Run the harness from a node; prints the new node when it ends
   fork      Run several sessions from one node, optionally with another model or harness

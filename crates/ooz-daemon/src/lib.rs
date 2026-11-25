@@ -66,9 +66,10 @@ pub async fn serve(
         .await
         .map_err(|e| anyhow::anyhow!("daemon cannot listen on {listen}: {e} (another `ooz up`? change [daemon] listen in ooz.toml)"))?;
     tracing::info!(
-        "daemon on http://{}, store {} ({records} records)",
+        "daemon on http://{}, store {} ({records} records), ooz {}",
         listener.local_addr()?,
-        app.cfg.store.display()
+        app.cfg.store.display(),
+        app.cfg.build["line"].as_str().unwrap_or("?")
     );
     axum::serve(listener, api::router(app))
         .with_graceful_shutdown(shutdown)

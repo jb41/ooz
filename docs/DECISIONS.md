@@ -313,3 +313,16 @@ frequent sleeps cost nothing as far as the docs say, and a daemon harness on Hob
 Not tested: inbound HTTP to a server in the machine (E2B's edge answered 403 already before any freeze; not needed:
 rings go to the daemon and Hermes's channel works inside the machine); RAM freeze driven by the daemon and the plugin
 (the scripts call the SDK); machines with several GB in memory; sleeps of several days.
+
+## Versions (Michał, 2026-11-25)
+
+- One version for `ooz` and `ooz-bridge`: `version` in `[workspace.package]` of Cargo.toml, semver. While below 1.0,
+  the minor number goes up at a checkpoint (a backlog group or a milestone done), the patch number for a release that
+  only fixes. Each release is one commit (`release X.Y.Z`: the version, a CHANGELOG.md entry) tagged `vX.Y.Z`, like
+  cargo and gh releases.
+- The binary says which build it is, like `cargo --version` and `docker version`: `ooz --version` and
+  `ooz-bridge --version` print the release, the commit with its time and the build time, with `+dirty` when the build
+  had uncommitted changes (scripts/build_version.rs, run by both crates' build.rs). `ooz version` shows this ooz and
+  the build the project's daemon runs (from `/v1/health`), and says when they differ: a daemon keeps the build it
+  started with until `ooz down && ooz up -d`. The daemon's first log line names its build.
+
