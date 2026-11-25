@@ -45,16 +45,10 @@ system prompt (`crates/ooz/src/presets/mini-ooz.yaml`) still names `post`, `read
 machine; run `ooz-bridge --skill` to learn how to work with them") once a run shows that small models actually run it.
 That check costs a run (cents), so it waits for Michał's OK.
 
-## A command reference generated from the binary (agreed 2026-11-24, Michał)
+## `ooz-bridge` in the command reference (from docs/COMMANDS.md, 2026-11-25)
 
-Copied from herdr-core: its `docs/commands.md` is generated from the binary's help, and `just docs-check` (run in CI)
-fails when the file and the binary differ.
-
-For ooz: `docs/COMMANDS.md` with every command and flag, generated from the clap definition (the same text as
-`ooz <command> --help`), for readers on GitHub and the website and for agents that read the repo without the binary.
-`cargo test` fails when it is stale and names the command that regenerates it. This is DECISIONS.md "one text, two
-outputs" for commands: nothing more to keep by hand. (Today no file lists the commands; SPECS.md covers ooz.toml keys
-and variables.) Later the same for `ooz-bridge`.
+docs/COMMANDS.md is generated from `ooz`'s clap definition (2026-11-25). The same for `ooz-bridge`: its help lives in
+`crates/ooz-bridge/src/help.rs`; a test in that crate could write `docs/BRIDGE.md` the same way.
 
 ## Graph reads for agents in `ooz-bridge` (agreed 2026-11-23, Michał)
 

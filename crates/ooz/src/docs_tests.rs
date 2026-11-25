@@ -440,6 +440,75 @@ fn error_kinds_are_documented() {
     }
 }
 
+/// The text `ooz <words> --help` prints.
+fn help_text(words: &[&str]) -> String {
+    let mut args = vec!["ooz"];
+    args.extend(words);
+    args.push("--help");
+    match cli_command().try_get_matches_from(&args) {
+        Err(e) => e.render().to_string(),
+        Ok(_) => panic!("{args:?} did not print help"),
+    }
+}
+
+/// docs/COMMANDS.md: every command and subcommand with the text of its `--help`, generated from the clap definition
+/// (one text, two outputs: DECISIONS.md "Documentation lives in the binary").
+fn commands_md() -> String {
+    let root = cli_command();
+    let mut paths: Vec<(Vec<String>, String)> = Vec::new();
+    for c in root.get_subcommands() {
+        paths.push((
+            vec![c.get_name().to_string()],
+            c.get_about().map(|a| a.to_string()).unwrap_or_default(),
+        ));
+        for s in c.get_subcommands() {
+            paths.push((
+                vec![c.get_name().to_string(), s.get_name().to_string()],
+                s.get_about().map(|a| a.to_string()).unwrap_or_default(),
+            ));
+        }
+    }
+    let mut md = String::from(
+        "# ooz commands\n\nEvery command and flag, the same text as `ooz <command> --help`. Generated from the binary:\n\
+`OOZ_UPDATE_SNAPSHOTS=1 cargo test -p ooz` rewrites this file, and the docs tests fail when it is stale, so do not\n\
+edit it by hand. Help topics: `ooz help <topic>`; ooz.toml keys and variables: [SPECS.md](SPECS.md); error kinds\n\
+and exit codes: `ooz help errors`; the manual for agents: `ooz --skill`.\n\n| command | what it does |\n|---|---|\n",
+    );
+    for (p, about) in &paths {
+        let name = format!("ooz {}", p.join(" "));
+        md.push_str(&format!(
+            "| [`{name}`](#{}) | {} |\n",
+            name.replace(' ', "-"),
+            about.replace('|', "\\|")
+        ));
+    }
+    md.push_str(&format!("\n## ooz\n\n```text\n{}```\n", help_text(&[])));
+    for (p, _) in &paths {
+        let words: Vec<&str> = p.iter().map(String::as_str).collect();
+        md.push_str(&format!(
+            "\n## ooz {}\n\n```text\n{}```\n",
+            p.join(" "),
+            help_text(&words)
+        ));
+    }
+    md
+}
+
+#[test]
+fn commands_md_is_current() {
+    let file = format!("{REPO}/docs/COMMANDS.md");
+    let want = commands_md();
+    if std::env::var("OOZ_UPDATE_SNAPSHOTS").is_ok_and(|v| v == "1") {
+        std::fs::write(&file, &want).unwrap();
+        return;
+    }
+    let have = std::fs::read_to_string(&file).unwrap_or_default();
+    assert!(
+        have == want,
+        "docs/COMMANDS.md is stale: `OOZ_UPDATE_SNAPSHOTS=1 cargo test -p ooz` rewrites it from the binary"
+    );
+}
+
 /// Golden files of `ooz --help` and every `ooz <command> --help`, so an interface change is always a visible diff
 /// (agents depend on it). After a deliberate change: `OOZ_UPDATE_SNAPSHOTS=1 cargo test -p ooz`, then read the diff.
 #[test]

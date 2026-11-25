@@ -1,0 +1,863 @@
+# ooz commands
+
+Every command and flag, the same text as `ooz <command> --help`. Generated from the binary:
+`OOZ_UPDATE_SNAPSHOTS=1 cargo test -p ooz` rewrites this file, and the docs tests fail when it is stale, so do not
+edit it by hand. Help topics: `ooz help <topic>`; ooz.toml keys and variables: [SPECS.md](SPECS.md); error kinds
+and exit codes: `ooz help errors`; the manual for agents: `ooz --skill`.
+
+| command | what it does |
+|---|---|
+| [`ooz init`](#ooz-init) | Create ooz.toml and .ooz/ in this directory |
+| [`ooz up`](#ooz-up) | Start the daemon and the model proxy |
+| [`ooz down`](#ooz-down) | Stop what `ooz up` started |
+| [`ooz logs`](#ooz-logs) | Show daemon and proxy logs |
+| [`ooz status`](#ooz-status) | Show services, addresses and the store |
+| [`ooz create`](#ooz-create) | Build a machine, install a harness, freeze it into a node |
+| [`ooz run`](#ooz-run) | Run the harness from a node; prints the new node when it ends |
+| [`ooz fork`](#ooz-fork) | Run several sessions from one node, optionally with another model or harness |
+| [`ooz stop`](#ooz-stop) | Stop running sessions (they still freeze into nodes) |
+| [`ooz wait`](#ooz-wait) | Watch sessions until they end and print their nodes (starts nothing) |
+| [`ooz judge`](#ooz-judge) | Score nodes with a test command run in fresh copies of their machines |
+| [`ooz label`](#ooz-label) | Point a name at a node, or list names |
+| [`ooz note`](#ooz-note) | Pin a note to a node |
+| [`ooz ls`](#ooz-ls) | List nodes (the tip of each lineage by default) |
+| [`ooz show`](#ooz-show) | Show a node, session, entry or note and what is linked to it |
+| [`ooz lineage`](#ooz-lineage) | Show the nodes from the first one to NODE |
+| [`ooz history`](#ooz-history) | Show the conversation recorded for a node |
+| [`ooz diff`](#ooz-diff) | Show what changed on disk between two nodes, like `git diff` |
+| [`ooz ps`](#ooz-ps) | List sessions (running by default) |
+| [`ooz log`](#ooz-log) | List records in the order they were written |
+| [`ooz cat`](#ooz-cat) | Print a stored file |
+| [`ooz viz`](#ooz-viz) | Write an HTML page that explores the store |
+| [`ooz post`](#ooz-post) | Post a message to a #channel or an @agent |
+| [`ooz provider`](#ooz-provider) | Model providers: list them with their keys, test one with two real calls (like `docker context ls`) |
+| [`ooz provider ls`](#ooz-provider-ls) | List built-in providers and those in ooz.toml: URL, key variable and whether .env sets it, how cost is known |
+| [`ooz provider test`](#ooz-provider-test) | Two real calls to a model, shaped as the proxy shapes them: a streamed tool call, then the answer to the tool's result. Checks the URL, the key, the model name, tool calls, usage in streams and cost (cents) |
+| [`ooz backend`](#ooz-backend) | Backends (where machines run): list them, check one with the plugin conformance test (like `docker plugin ls`) |
+| [`ooz backend ls`](#ooz-backend-ls) | List the built-in backends and those in ooz.toml, with the world plugin each one runs |
+| [`ooz backend test`](#ooz-backend-test) | Run the conformance check on a backend's plugin: create a machine, exec, files, a background process, freeze, two copies that diverge, destroy everything (seconds; on a paid backend, cents) |
+| [`ooz help`](#ooz-help) | Show help for a command or a topic, e.g. `ooz help run`, `ooz help providers` |
+
+## ooz
+
+```text
+ooz: freeze, fork and judge coding agents running in sandbox machines.
+
+A node is a frozen machine: its disk, the agent's harness and model, and its conversation.
+A session is one run of the harness from a node; when it ends, the machine is frozen into a new node.
+
+Usage: ooz [OPTIONS] <COMMAND>
+       ooz --skill
+
+Commands:
+  init      Create ooz.toml and .ooz/ in this directory
+  up        Start the daemon and the model proxy
+  down      Stop what `ooz up` started
+  logs      Show daemon and proxy logs
+  status    Show services, addresses and the store
+  create    Build a machine, install a harness, freeze it into a node
+  run       Run the harness from a node; prints the new node when it ends
+  fork      Run several sessions from one node, optionally with another model or harness
+  stop      Stop running sessions (they still freeze into nodes)
+  wait      Watch sessions until they end and print their nodes (starts nothing)
+  judge     Score nodes with a test command run in fresh copies of their machines
+  label     Point a name at a node, or list names
+  note      Pin a note to a node
+  ls        List nodes (the tip of each lineage by default)
+  show      Show a node, session, entry or note and what is linked to it
+  lineage   Show the nodes from the first one to NODE
+  history   Show the conversation recorded for a node
+  diff      Show what changed on disk between two nodes, like `git diff`
+  ps        List sessions (running by default)
+  log       List records in the order they were written
+  cat       Print a stored file
+  viz       Write an HTML page that explores the store
+  post      Post a message to a #channel or an @agent
+  provider  Model providers: list them with their keys, test one with two real calls (like `docker context ls`)
+  backend   Backends (where machines run): list them, check one with the plugin conformance test (like `docker plugin ls`)
+  help      Show help for a command or a topic, e.g. `ooz help run`, `ooz help providers`
+
+Options:
+      --skill    Print the manual for a model that drives ooz (which command for which job, long work, costs), then exit
+  -h, --help     Print help
+  -V, --version  Print version
+
+Global options:
+  -C <DIR>     Run as if started in DIR
+      --json   Print JSON instead of text
+  -q, --quiet  Print only IDs
+
+Typical flow (inside a directory with ooz.toml):
+  ooz up -d                              start the daemon and the proxy in the background
+  ooz create --label a                   build a machine from the defaults in ooz.toml
+  ooz run a --task "Fix the tests"     run the agent; label a moves to the new node, like a git branch
+  ooz fork a -n 3 -d -q                  three sessions from that node, in the background; prints their IDs
+  ooz wait <session>...                  wait for them; prints the new nodes
+  ooz judge $(ooz ls -q --under a)       score the new nodes
+  ooz history a                          what the agent and the model said
+
+Run 'ooz help <command>' (or 'ooz <command> --help') for the options of one command.
+An agent that drives ooz: run 'ooz --skill' for the manual written for a model.
+
+Help topics (ooz help <topic>):
+  ooz.toml   the project file: every key and its default, names vs files
+  providers  model providers: built-in ones, [providers.NAME], keys, routing params, budget
+  backends   where machines run: docker, e2b and nine more built in, and writing a world plugin for another provider
+  recipes    the machine: image, workdir, setup, files ([recipes.NAME])
+  harnesses  the agent program: built-in mini-swe-agent, [harnesses.NAME], how a session ends
+  judges     scoring nodes with a test command ([judges.NAME]), the verdict
+  variables  OOZ_* and other variables in the machine, who talks to whom
+  errors     error kinds and exit codes (the same in ooz and ooz-bridge), errors as JSON
+```
+
+## ooz init
+
+```text
+Create ooz.toml and .ooz/ in this directory
+
+Usage: ooz init [OPTIONS]
+
+Options:
+      --backend <BACKEND>  Default backend written into ooz.toml [default: docker]
+      --force              Overwrite an existing ooz.toml
+  -h, --help               Print help
+
+Global options:
+  -C <DIR>     Run as if started in DIR
+      --json   Print JSON instead of text
+  -q, --quiet  Print only IDs
+```
+
+## ooz up
+
+```text
+Start the daemon and the model proxy
+
+Usage: ooz up [OPTIONS] [SERVICES]...
+
+Arguments:
+  [SERVICES]...  Only these services (daemon, proxy); none = both
+
+Options:
+  -d, --detach  Run in the background (logs in .ooz/logs/)
+      --tunnel  Open public addresses for remote machines (on when the default backend is not docker)
+  -h, --help    Print help
+
+Global options:
+  -C <DIR>     Run as if started in DIR
+      --json   Print JSON instead of text
+  -q, --quiet  Print only IDs
+```
+
+## ooz down
+
+```text
+Stop what `ooz up` started.
+
+When sessions are running, `ooz down` lists them and asks what to do with them (on a terminal), or refuses (in a script). `--stop` stops them first, like `ooz stop`, and waits until each is frozen into a node. `--force` stops the services anyway: the sessions keep running in their machines without a proxy (their model calls fail meanwhile), and the next `ooz up` re-attaches them, or freezes the ones whose harness ended.
+
+Usage: ooz down [OPTIONS]
+
+Options:
+      --stop
+          Stop running sessions first and wait until they are frozen into nodes
+
+  -f, --force
+          Stop the services even when sessions run; the next `ooz up` re-attaches them
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Global options:
+  -C <DIR>
+          Run as if started in DIR
+
+      --json
+          Print JSON instead of text
+
+  -q, --quiet
+          Print only IDs
+```
+
+## ooz logs
+
+```text
+Show daemon and proxy logs
+
+Usage: ooz logs [OPTIONS] [SERVICE]
+
+Arguments:
+  [SERVICE]  daemon or proxy; none = both
+
+Options:
+  -f, --follow  Keep printing new lines
+  -n <LINES>    Lines to show [default: 50]
+  -h, --help    Print help
+
+Global options:
+  -C <DIR>     Run as if started in DIR
+      --json   Print JSON instead of text
+  -q, --quiet  Print only IDs
+```
+
+## ooz status
+
+```text
+Show services, addresses and the store
+
+Usage: ooz status [OPTIONS]
+
+Options:
+  -h, --help  Print help
+
+Global options:
+  -C <DIR>     Run as if started in DIR
+      --json   Print JSON instead of text
+  -q, --quiet  Print only IDs
+```
+
+## ooz create
+
+```text
+Build a machine, install a harness, freeze it into a node
+
+Usage: ooz create [OPTIONS]
+
+Options:
+      --label <LABEL>  Name the new node
+      --why <WHY>      Why, stored on the node
+  -h, --help           Print help
+
+World:
+      --recipe <NAME|FILE>  Recipe: [recipes.NAME] in ooz.toml or a TOML file [default: defaults.recipe]
+      --image <IMAGE>       Container image [default: python:3.12-slim-bookworm]
+      --setup <CMD>         Run once while building, as root (repeatable)
+      --file <LOCAL:PATH>   Copy a local file into the machine (repeatable)
+      --workdir <WORKDIR>   Where the harness and the judge run [default: /work]
+      --backend <BACKEND>   Where machines run: a built-in backend or a [backends.NAME] (`ooz backend ls`) [default: defaults.backend]
+
+Harness:
+      --harness <NAME|FILE>  Harness: built-in (mini-swe-agent), [harnesses.NAME] or a TOML file [default: defaults.harness]
+      --install <CMD>        Install command, instead of --harness
+      --command <CMD>        What each session runs, instead of --harness
+
+Model:
+      --model <MODEL>  provider/name, e.g. openrouter/deepseek/deepseek-v4.1-flash-1017 [default: defaults.model]
+
+Global options:
+  -C <DIR>     Run as if started in DIR
+      --json   Print JSON instead of text
+  -q, --quiet  Print only IDs
+```
+
+## ooz run
+
+```text
+Run the harness from a node; prints the new node when it ends.
+
+Run from a label and the label moves to the new node when the session ends, like a commit moves a git branch. Run from a node ID and no label moves.
+
+The session runs in the daemon; `ooz run` only watches it, like `ooz wait`. Its ID prints on stderr as soon as it starts, with the `ooz wait` command that watches it again. Ctrl-C stops the watching, not the session (`ooz stop` stops it). With -d it prints the session ID and returns at once; with --wait-timeout it watches at most that long and then returns like `ooz wait --timeout` (exit code 124 while the session still runs).
+
+Usage: ooz run [OPTIONS] <NODE>
+
+Arguments:
+  <NODE>
+          Node ID, label, or the ID of an ended session (its node)
+
+Options:
+      --task <TASK>
+          Instructions for this session ($OOZ_TASK in the machine)
+
+      --task-file <FILE>
+          The same, from a file
+
+  -e, --env <K=V>
+          Extra environment for the harness (repeatable)
+
+      --file <LOCAL:PATH>
+          Copy a local file into the machine before the harness starts (repeatable); it stays on the new node's disk. E.g. give a fork its parent's judge report: --file report.md:/work/REPORT.md
+
+      --budget <BUDGET>
+          Model budget in USD [default: limits.budget]
+
+      --no-budget
+          Start even when nothing tells ooz what the model's calls cost (no cost in its answers, no [prices] entry): spend then stops nothing, only the 300-call limit and --timeout do
+
+      --timeout <TIMEOUT>
+          Wall time, e.g. 30m [default: limits.timeout]
+
+  -d, --detach
+          Print the session IDs and return at once; the sessions keep running (`ooz wait` to watch them)
+
+      --wait-timeout <DURATION>
+          Watch at most this long (90s, 10m), then return with what ended and what still runs; exit code 124, the sessions keep running. Like `docker compose up --wait-timeout`; not the session's own limit (--timeout)
+
+      --label <LABEL>
+          Put this label on the new node instead of moving the one you ran from
+
+      --no-label
+          Leave every label where it is
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Global options:
+  -C <DIR>
+          Run as if started in DIR
+
+      --json
+          Print JSON instead of text
+
+  -q, --quiet
+          Print only IDs
+```
+
+## ooz fork
+
+```text
+Run several sessions from one node, optionally with another model or harness; prints the new nodes when they end.
+
+The sessions run in the daemon; `ooz fork` only watches them, like `ooz wait`. Their IDs print on stderr as soon as they start, with the `ooz wait` command that watches them again. Ctrl-C stops the watching, not the sessions (`ooz stop` stops them). With -d it prints the session IDs and returns at once; with --wait-timeout or --any it returns like `ooz wait --timeout` / `--any` (exit code 124 when the time ran out). Fork never moves a label: every session is a new branch.
+
+Usage: ooz fork [OPTIONS] <NODE>
+
+Arguments:
+  <NODE>
+          Node ID, label, or the ID of an ended session (its node)
+
+Options:
+  -n <N>
+          Number of sessions
+          
+          [default: 1]
+
+      --model <MODEL>
+          Run with another model (provider/name); writes a fork node first
+
+      --harness <HARNESS>
+          Run with another harness (name or file); writes a fork node first
+
+      --why <WHY>
+          Why, stored on the fork node
+
+      --any
+          Return as soon as one session ends; the others are listed as still running
+
+      --task <TASK>
+          Instructions for this session ($OOZ_TASK in the machine)
+
+      --task-file <FILE>
+          The same, from a file
+
+  -e, --env <K=V>
+          Extra environment for the harness (repeatable)
+
+      --file <LOCAL:PATH>
+          Copy a local file into the machine before the harness starts (repeatable); it stays on the new node's disk. E.g. give a fork its parent's judge report: --file report.md:/work/REPORT.md
+
+      --budget <BUDGET>
+          Model budget in USD [default: limits.budget]
+
+      --no-budget
+          Start even when nothing tells ooz what the model's calls cost (no cost in its answers, no [prices] entry): spend then stops nothing, only the 300-call limit and --timeout do
+
+      --timeout <TIMEOUT>
+          Wall time, e.g. 30m [default: limits.timeout]
+
+  -d, --detach
+          Print the session IDs and return at once; the sessions keep running (`ooz wait` to watch them)
+
+      --wait-timeout <DURATION>
+          Watch at most this long (90s, 10m), then return with what ended and what still runs; exit code 124, the sessions keep running. Like `docker compose up --wait-timeout`; not the session's own limit (--timeout)
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Global options:
+  -C <DIR>
+          Run as if started in DIR
+
+      --json
+          Print JSON instead of text
+
+  -q, --quiet
+          Print only IDs
+```
+
+## ooz stop
+
+```text
+Stop running sessions (they still freeze into nodes)
+
+Usage: ooz stop [OPTIONS] <SESSIONS>...
+
+Arguments:
+  <SESSIONS>...  
+
+Options:
+  -h, --help  Print help
+
+Global options:
+  -C <DIR>     Run as if started in DIR
+      --json   Print JSON instead of text
+  -q, --quiet  Print only IDs
+```
+
+## ooz wait
+
+```text
+Watch sessions until they end and print the node each one wrote.
+
+`ooz wait` starts nothing and changes nothing. Sessions run in the daemon on their own from the moment `ooz run` or `ooz fork` starts them; `wait` only shows their progress (calls, cost) and returns when every one has its stop record, printing the node it ended on. For a session that has already ended it returns at once, like `docker wait` on an exited container. Ctrl-C stops the watching, not the sessions (`ooz stop` stops a session).
+
+--timeout returns when the time runs out, with the sessions that ended, the ones still running (calls and cost so far) and the `ooz wait` command that watches the rest; the exit code is then 124 (GNU timeout's). --any returns as soon as one session ends. With either, --json prints {ended, running, next}. Calling it again is safe: sessions that ended return at once. An agent whose shell cuts commands after a few minutes passes a --timeout below that limit.
+
+A session ID also works wherever a node is expected (judge, fork, run, lineage, history, label): it stands for the node that session wrote.
+
+Usage: ooz wait [OPTIONS] <SESSIONS>...
+
+Arguments:
+  <SESSIONS>...
+          Session IDs (from `ooz run -d -q` / `ooz fork -d -q`)
+
+Options:
+      --timeout <DURATION>
+          Return after this long (90s, 10m) with what ended and what still runs; exit code 124. The sessions keep running. Like `kubectl wait --timeout`
+
+      --any
+          Return as soon as one session ends; the others are listed as still running
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Global options:
+  -C <DIR>
+          Run as if started in DIR
+
+      --json
+          Print JSON instead of text
+
+  -q, --quiet
+          Print only IDs
+```
+
+## ooz judge
+
+```text
+Score nodes with a test command run in fresh copies of their machines.
+
+One verdict at a time by default: judges with time limits (games, benchmarks) lose on time when they share the CPU. `-j N` runs N at once, like `make -j` and `cargo build -j`; use it for judges without time limits or on a backend with machines of their own (E2B). Verdicts print in the order of the nodes given.
+
+Usage: ooz judge [OPTIONS] <NODES>...
+
+Arguments:
+  <NODES>...
+          
+
+Options:
+      --with <NAME|FILE>
+          Judge: [judges.NAME] in ooz.toml or a TOML file [default: defaults.judge]
+
+  -j, --jobs <N>
+          Verdicts at the same time
+          
+          [default: 1]
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Global options:
+  -C <DIR>
+          Run as if started in DIR
+
+      --json
+          Print JSON instead of text
+
+  -q, --quiet
+          Print only IDs
+```
+
+## ooz label
+
+```text
+Point a name at a node, or list names
+
+Usage: ooz label [OPTIONS] [NAME] [NODE]
+
+Arguments:
+  [NAME]  
+  [NODE]  
+
+Options:
+  -d, --delete  Delete the label
+  -h, --help    Print help
+
+Global options:
+  -C <DIR>     Run as if started in DIR
+      --json   Print JSON instead of text
+  -q, --quiet  Print only IDs
+```
+
+## ooz note
+
+```text
+Pin a note to a node
+
+Usage: ooz note [OPTIONS] <NODE> <TEXT>
+
+Arguments:
+  <NODE>  
+  <TEXT>  
+
+Options:
+      --kind <KIND>  lesson, status, … [default: lesson]
+  -h, --help         Print help
+
+Global options:
+  -C <DIR>     Run as if started in DIR
+      --json   Print JSON instead of text
+  -q, --quiet  Print only IDs
+```
+
+## ooz ls
+
+```text
+List nodes (the tip of each lineage by default)
+
+Usage: ooz ls [OPTIONS]
+
+Options:
+  -a, --all            All nodes, not only tips
+      --under <UNDER>  Only tips under this node
+  -h, --help           Print help
+
+Global options:
+  -C <DIR>     Run as if started in DIR
+      --json   Print JSON instead of text
+  -q, --quiet  Print only IDs
+```
+
+## ooz show
+
+```text
+Show a node, session, entry or note and what is linked to it
+
+Usage: ooz show [OPTIONS] <ID>
+
+Arguments:
+  <ID>  
+
+Options:
+  -h, --help  Print help
+
+Global options:
+  -C <DIR>     Run as if started in DIR
+      --json   Print JSON instead of text
+  -q, --quiet  Print only IDs
+```
+
+## ooz lineage
+
+```text
+Show the nodes from the first one to NODE
+
+Usage: ooz lineage [OPTIONS] <NODE>
+
+Arguments:
+  <NODE>  
+
+Options:
+  -h, --help  Print help
+
+Global options:
+  -C <DIR>     Run as if started in DIR
+      --json   Print JSON instead of text
+  -q, --quiet  Print only IDs
+```
+
+## ooz history
+
+```text
+Show the conversation recorded for a node
+
+Usage: ooz history [OPTIONS] <NODE>
+
+Arguments:
+  <NODE>  
+
+Options:
+      --conv <CONV>  Which conversation, when the node has several (0 = last active) [default: 0]
+      --openai       Print a plain OpenAI messages list
+  -h, --help         Print help
+
+Global options:
+  -C <DIR>     Run as if started in DIR
+      --json   Print JSON instead of text
+  -q, --quiet  Print only IDs
+```
+
+## ooz diff
+
+```text
+Show what changed on disk between two nodes, like `git diff` (and `docker diff` for one container).
+
+Both disks are restored into throwaway machines and their regular files compared by content; symlinks, permissions, ooz's own session files (/run/ooz, /var/lib/ooz), what the runtime writes per machine (/etc/hostname, /etc/hosts, /etc/resolv.conf) and Python's __pycache__ directories are left out. A fork node shares its parent's disk, so it has no changes. Text files show as a unified diff (up to 100 files of 256 KB each; narrow with PATH).
+
+-q prints nothing and exits 1 when something changed, 0 when nothing did, like `git diff --quiet`: `ooz diff -q $PARENT $CHILD /work/bot.py || ooz judge $CHILD` judges only a child that changed its bot.
+
+Usage: ooz diff [OPTIONS] <A> <B> [PATH]
+
+Arguments:
+  <A>
+          The node before: ID, label, or the ID of an ended session
+
+  <B>
+          The node after
+
+  [PATH]
+          Only this file or directory in the machine (absolute, or relative to the workdir) [default: the whole disk]
+
+Options:
+      --stat
+          Only the changed files: A added, M modified, D deleted, then a count
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Global options:
+  -C <DIR>
+          Run as if started in DIR
+
+      --json
+          Print JSON instead of text
+
+  -q, --quiet
+          Print only IDs
+```
+
+## ooz ps
+
+```text
+List sessions (running by default)
+
+Usage: ooz ps [OPTIONS]
+
+Options:
+  -a, --all   All sessions
+  -h, --help  Print help
+
+Global options:
+  -C <DIR>     Run as if started in DIR
+      --json   Print JSON instead of text
+  -q, --quiet  Print only IDs
+```
+
+## ooz log
+
+```text
+List records in the order they were written
+
+Usage: ooz log [OPTIONS]
+
+Options:
+      --kind <KIND>    node, entry, session, note, label
+      --by <BY>        Author: user:NAME, session:ID, judge:NAME, daemon
+      --after <AFTER>  Only records after this ID
+  -n <LIMIT>           Last N records
+  -f, --follow         Keep printing new records
+  -h, --help           Print help
+
+Global options:
+  -C <DIR>     Run as if started in DIR
+      --json   Print JSON instead of text
+  -q, --quiet  Print only IDs
+```
+
+## ooz cat
+
+```text
+Print a stored file
+
+Usage: ooz cat [OPTIONS] <BLOB>
+
+Arguments:
+  <BLOB>  
+
+Options:
+  -h, --help  Print help
+
+Global options:
+  -C <DIR>     Run as if started in DIR
+      --json   Print JSON instead of text
+  -q, --quiet  Print only IDs
+```
+
+## ooz viz
+
+```text
+Write an HTML page that explores the store
+
+Usage: ooz viz [OPTIONS]
+
+Options:
+  -o, --output <OUTPUT>  [default: ooz-viz.html]
+      --open             Open it in the browser
+  -h, --help             Print help
+
+Global options:
+  -C <DIR>     Run as if started in DIR
+      --json   Print JSON instead of text
+  -q, --quiet  Print only IDs
+```
+
+## ooz post
+
+```text
+Post a message to a #channel or an @agent
+
+Usage: ooz post [OPTIONS] <TO> <TEXT>
+
+Arguments:
+  <TO>    
+  <TEXT>  
+
+Options:
+      --re <RE>  Reply to this message ID
+  -h, --help     Print help
+
+Global options:
+  -C <DIR>     Run as if started in DIR
+      --json   Print JSON instead of text
+  -q, --quiet  Print only IDs
+```
+
+## ooz provider
+
+```text
+Model providers: list them with their keys, test one with two real calls (like `docker context ls`)
+
+Usage: ooz provider [OPTIONS] <COMMAND>
+
+Commands:
+  ls    List built-in providers and those in ooz.toml: URL, key variable and whether .env sets it, how cost is known
+  test  Two real calls to a model, shaped as the proxy shapes them: a streamed tool call, then the answer to the tool's result. Checks the URL, the key, the model name, tool calls, usage in streams and cost (cents)
+
+Options:
+  -h, --help  Print help
+
+Global options:
+  -C <DIR>     Run as if started in DIR
+      --json   Print JSON instead of text
+  -q, --quiet  Print only IDs
+```
+
+## ooz provider ls
+
+```text
+List built-in providers and those in ooz.toml: URL, key variable and whether .env sets it, how cost is known
+
+Usage: ooz provider ls [OPTIONS]
+
+Options:
+  -h, --help  Print help
+
+Global options:
+  -C <DIR>     Run as if started in DIR
+      --json   Print JSON instead of text
+  -q, --quiet  Print only IDs
+```
+
+## ooz provider test
+
+```text
+Two real calls to a model, shaped as the proxy shapes them: a streamed tool call, then the answer to the tool's result. Checks the URL, the key, the model name, tool calls, usage in streams and cost (cents)
+
+Usage: ooz provider test [OPTIONS] <MODEL>
+
+Arguments:
+  <MODEL>  provider/model, as in --model
+
+Options:
+  -h, --help  Print help
+
+Global options:
+  -C <DIR>     Run as if started in DIR
+      --json   Print JSON instead of text
+  -q, --quiet  Print only IDs
+```
+
+## ooz backend
+
+```text
+Backends (where machines run): list them, check one with the plugin conformance test (like `docker plugin ls`)
+
+Usage: ooz backend [OPTIONS] <COMMAND>
+
+Commands:
+  ls    List the built-in backends and those in ooz.toml, with the world plugin each one runs
+  test  Run the conformance check on a backend's plugin: create a machine, exec, files, a background process, freeze, two copies that diverge, destroy everything (seconds; on a paid backend, cents)
+
+Options:
+  -h, --help  Print help
+
+Global options:
+  -C <DIR>     Run as if started in DIR
+      --json   Print JSON instead of text
+  -q, --quiet  Print only IDs
+```
+
+## ooz backend ls
+
+```text
+List the built-in backends and those in ooz.toml, with the world plugin each one runs
+
+Usage: ooz backend ls [OPTIONS]
+
+Options:
+  -h, --help  Print help
+
+Global options:
+  -C <DIR>     Run as if started in DIR
+      --json   Print JSON instead of text
+  -q, --quiet  Print only IDs
+```
+
+## ooz backend test
+
+```text
+Run the conformance check on a backend's plugin: create a machine, exec, files, a background process, freeze, two copies that diverge, destroy everything (seconds; on a paid backend, cents)
+
+Usage: ooz backend test [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>  Backend name
+
+Options:
+      --image <IMAGE>  Container image for the test machine [default: debian:bookworm-slim]
+  -h, --help           Print help
+
+Global options:
+  -C <DIR>     Run as if started in DIR
+      --json   Print JSON instead of text
+  -q, --quiet  Print only IDs
+```
+
+## ooz help
+
+```text
+Show help for a command or a topic, e.g. `ooz help run`, `ooz help providers`
+
+Usage: ooz help [OPTIONS] [COMMAND|TOPIC]
+
+Arguments:
+  [COMMAND|TOPIC]  A command or a topic (listed at the end of `ooz --help`); none = this overview
+
+Options:
+  -h, --help  Print help
+
+Global options:
+  -C <DIR>     Run as if started in DIR
+      --json   Print JSON instead of text
+  -q, --quiet  Print only IDs
+```
