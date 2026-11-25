@@ -271,7 +271,7 @@ impl Proxy {
     }
 
     /// What a token may do, cached for 2 s (budget checks are allowed to be slightly stale).
-    async fn info(&self, token: &str) -> Result<Value, Response> {
+    async fn info(&self, token: &str) -> Result<Value, Box<Response>> {
         if let Some((t, v)) = self
             .cache
             .lock()
@@ -287,25 +287,31 @@ impl Proxy {
             .bearer_auth(&self.key)
             .send()
             .await
-            .map_err(|e| err(StatusCode::BAD_GATEWAY, "ooz_unreachable", &e.to_string()))?;
+            .map_err(|e| {
+                Box::new(err(
+                    StatusCode::BAD_GATEWAY,
+                    "ooz_unreachable",
+                    &e.to_string(),
+                ))
+            })?;
         if resp.status() == StatusCode::NOT_FOUND {
-            return Err(err(
+            return Err(Box::new(err(
                 StatusCode::UNAUTHORIZED,
                 "invalid_api_key",
                 "unknown or expired session token",
-            ));
+            )));
         }
         if !resp.status().is_success() {
-            return Err(err(
+            return Err(Box::new(err(
                 StatusCode::BAD_GATEWAY,
                 "ooz_error",
                 &format!("oozd answered {}", resp.status()),
-            ));
+            )));
         }
         let v: Value = resp
             .json()
             .await
-            .map_err(|e| err(StatusCode::BAD_GATEWAY, "ooz_error", &e.to_string()))?;
+            .map_err(|e| Box::new(err(StatusCode::BAD_GATEWAY, "ooz_error", &e.to_string())))?;
         self.cache
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -413,7 +419,7 @@ async fn models(State(p): S, h: HeaderMap) -> Response {
     };
     match p.info(&tok).await {
         Ok(info) => axum::Json(json!({"object": "list", "data": [{"id": info["model"]["name"], "object": "model", "owned_by": "ooz"}]})).into_response(),
-        Err(r) => r,
+        Err(r) => *r,
     }
 }
 
@@ -423,7 +429,7 @@ async fn chat(State(p): S, h: HeaderMap, body: Bytes) -> Response {
     };
     let info = match p.info(&tok).await {
         Ok(i) => i,
-        Err(r) => return r,
+        Err(r) => return *r,
     };
     if info["active"] != json!(true) {
         return err(
