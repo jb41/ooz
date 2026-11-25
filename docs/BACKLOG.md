@@ -7,6 +7,36 @@ ideas that are not agreed work, kept so they are not lost.
 The sections marked "c4 races" come from the Connect Four races of 2026-11-19..23; the numbers behind them are in
 examples/c4/README.md ("Results so far").
 
+## Self-hosted backends: sandboxes from one big server of our own (agreed 2026-11-25, Michał)
+
+Michał's words: rent one big server, run an open-source service on it that gives sandboxes of the right size through
+an API, and add that service as a backend. Every backend so far is a paid cloud (billed per vCPU-hour and GiB-hour: on
+E2B or Daytona a 2 vCPU / 4 GiB machine is about $0.16 an hour) or local (`docker`, and `podman` with the daemon on
+the same Linux machine). A server of our own costs a fixed price however many machines run on it, has no vendor
+limits on running sandboxes and no private previews (Blaxel's fork). That suits swarms of many cheap agents.
+
+What the service must give, so a plugin can pass `ooz backend test`: an API reachable from the daemon's computer;
+machines from any OCI image with CPU, memory and disk chosen per machine; exec, files and background processes;
+freeze of a running machine's disk, and if possible its memory; many copies from one freeze; machines that reach the
+daemon's proxy (a public address or `ooz up --tunnel`). The server's address goes in `[backends.<name>]` in `ooz.toml`
+(addresses live in ooz.toml), its key in `.env`.
+
+Candidates found on 2026-11-25 (web search and the projects' READMEs, none run yet):
+
+| service | what we know | still to check |
+|---|---|---|
+| E2B Embed (`e2b-dev/infra`, `embed/`) | Apache-2.0; E2B's whole stack, Firecracker included, on one Linux machine, `docker compose up -d --wait`; host: x86-64 or arm64 with KVM (bare metal, or a VM with nested virtualization), Ubuntu 24.04 recommended, 12 GiB RAM, Docker 27+; pause/resume and snapshots of running sandboxes; plain HTTP; the install prints the SDK's variables (`/run/e2b/sdk.env`) and pins `e2b==2.46.0` | whether fork is on Embed (the runtime lists it); CPU and memory per sandbox (the guide names only `base` = 512 MiB); which variable carries the address; whether our `e2b` plugin (SDK 2.64) works unchanged |
+| OpenSandbox (`alibaba/OpenSandbox`) | Apache-2.0; a sandbox server with one API and SDKs, Docker or Kubernetes underneath; made for coding agents and RL | snapshots and copies; per-machine size; containers only (no VMs) |
+| Incus (Linux Containers) | Apache-2.0, mature, packaged in Debian and Ubuntu; REST API for system containers and VMs with CPU and memory limits; snapshots that keep the running state (`stateful`), copies from a snapshot | whether a copy from a stateful VM snapshot keeps its memory; starting from an OCI image (Incus has OCI support) |
+| Arrakis (`abshkbh/arrakis`) | AGPL-3.0; microVMs with a REST API, a Python SDK and snapshot/restore | one person's project; copies from one snapshot |
+| microsandbox (`superradcompany/microsandbox`) | microVMs (libkrun), SDKs in four languages | snapshots not mentioned; a server API or only a library |
+| Daytona open source | AGPL-3.0, but archived in June 2026 (core moved to a private codebase, last open release v0.190.0, community fork "Nightona"; third-party sources) | dropped: our `daytona` plugin speaks API v2, which the open code does not have |
+
+Proposed order: E2B Embed first, since our `e2b` plugin already passes conformance and the memory fork, so it may
+need only the address. If Embed cannot size sandboxes or copy them, then Incus, the most mature option, which also
+keeps memory. A KVM server costs money: renting one waits for Michał's OK. When a service passes, add it to
+`ooz help backends`, docs/SPECS.md, docs/WALKTHROUGH.md and docs/SUPPORT.md (what the server needs and what passed).
+
 ## `--timeout` and `--any` on `ooz wait`, `ooz run` and `ooz fork` (agreed 2026-11-24, Michał)
 
 Copied from herdr-core: `hc wait` and `hc run` check in when their time limit runs out (180 s by default): they
