@@ -171,7 +171,7 @@ The bridge only connects outward, over HTTPS through the tunnel to the daemon AP
 | `inbox(after?, limit?)` | messages to me and replies to mine | – |
 | `post(to, text, re?, file?)` | message | about 10 per minute per session, text up to 2 KB, larger as a file |
 | `blob_put(path)` / `blob_get(sha, path)` | file exchange | size limit |
-| `sleep_until(at \| "message")` | request to sleep with an alarm | for one-shot harnesses: the next run |
+| `sleep [--until TIME]` (built 2026-11-25) | sleep with the memory now; wake at TIME, at the earliest job in the machine, or when woken; returns after the wake | backends that keep memory (else `unsupported`) |
 | `freeze(why)` | save this moment | in milestone 1 only on process exit |
 | `fork_self(n, prompts?, model?, why)` | n copies from my moment, each with its own task; their replies land in my inbox | the children's budget comes out of the parent's budget; n is capped |
 | `leaves`, `verdicts` | the frontier and results in the project, read-only | – |

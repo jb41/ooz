@@ -31,7 +31,7 @@ commit, into `/root/.hermes`; `git` and `curl` are installed first when the imag
 
 It keeps running, so it sleeps by itself (`sleep_after = "5m"` in the preset): after 5 quiet minutes (below) the
 daemon freezes its disk and memory, and its `--timeout`, its budget or the backend's longest time awake put it to
-sleep instead of stopping it.
+sleep instead of stopping it. It wakes 90 s before its next scheduled job (`jobs.json`), so the job runs on time.
 
 It needs about 2 GiB of machine memory: on E2B `[backends.e2b] memory_mb = 2048`. A `[harnesses.hermes]` table in
 `ooz.toml` replaces the built-in one.
@@ -107,6 +107,14 @@ that waits for something slow creates it, and removes it when done). Its `--time
 `max_awake` (`[backends.e2b] max_awake`, 55 minutes by default on E2B) also put it to sleep instead of stopping it,
 so the memory is kept. On a backend without memory snapshots it ends as before. `ooz ps` shows how long a session has
 been quiet.
+
+A sleeping agent wakes by itself on its alarm. Just before the freeze the daemon reads the machine's timers: the user
+crontabs (what `crontab -e` writes) and Hermes's scheduled jobs (`/root/.hermes/cron/jobs.json`). It wakes the
+machine 90 s before the earliest job, because cron needs up to a minute after a wake. An agent can also ask to sleep
+until a time with `ooz-bridge sleep --until TIME` (`ooz-bridge help sleep`). `ooz ls` shows `asleep: disk+memory,
+wakes in 42m (16:58:30)`. The woken session gets the limits of the session that slept, and the agent's label moves on
+as with `ooz run`. Running the node yourself before then wakes it at once and drops the alarm. An alarm missed while
+the daemon was down rings at the next `ooz up`.
 
 A daemon restart does not end a session: `ooz down --force`, Ctrl-C on a foreground `ooz up` or a crash leave the
 machine and its harness running (model calls fail while the proxy is down), and the next `ooz up` re-attaches it with

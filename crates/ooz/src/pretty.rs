@@ -53,7 +53,15 @@ pub fn node_line(n: &Value) -> String {
         .as_array()
         .is_some_and(|h| h.iter().any(|x| x == "ram"))
     {
-        format!("  {}", crate::color::cyan("asleep: disk+memory"))
+        let wakes = match (n["wakes"].as_str(), n["wakes_in_s"].as_u64()) {
+            (Some(at), Some(0)) => format!(", wakes now ({})", wake_time(at)),
+            (Some(at), Some(s)) => format!(", wakes in {} ({})", dur(s), wake_time(at)),
+            _ => String::new(),
+        };
+        format!(
+            "  {}",
+            crate::color::cyan(&format!("asleep: disk+memory{wakes}"))
+        )
     } else {
         String::new()
     };
@@ -239,6 +247,9 @@ pub fn results(v: &Value) {
         if r["outside_pin"] == true {
             err.push_str("  outside pin (ooz show <session>)");
         }
+        if let Some(at) = r["wakes"].as_str() {
+            err.push_str(&format!("  wakes at {}", wake_time(at)));
+        }
         println!(
             "node {}  (session {}: {}, exit {}, {} calls, ${}, {}s, {} entries){err}",
             if s(r, "/node").is_empty() {
@@ -292,6 +303,21 @@ pub fn verdicts(v: &Value) {
             detail,
             s(n, "/data/judge/name")
         );
+    }
+}
+
+/// `2026-11-25T16:58:30Z` → `16:58:30` (UTC, like the other times), with the date when it is not today.
+fn wake_time(at: &str) -> String {
+    let today = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() / 86400)
+        .unwrap_or(0);
+    let (date, time) = (at.get(..10).unwrap_or(""), at.get(11..19).unwrap_or(at));
+    let same_day = ooz_types::days_from_civil(date) == Some(today);
+    if same_day {
+        time.to_string()
+    } else {
+        format!("{date} {time}")
     }
 }
 

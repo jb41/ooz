@@ -370,6 +370,7 @@ pub async fn fork(app: &Arc<App>, node_id: &str, req: ForkReq) -> ApiResult<Valu
             advance: if n == 1 { req.advance.clone() } else { None },
             why: req.why.clone(),
             by: app.cfg.user.clone(),
+            trigger: holds_ram(&base).then(|| json!({"kind": "user"})),
         };
         handles.push(tokio::spawn(async move {
             start_session(&app, base, opts).await
@@ -401,9 +402,11 @@ pub struct SessionOpts {
     pub advance: Option<String>,
     pub why: Option<String>,
     pub by: String,
+    /// Why a sleeping agent wakes: `{"kind": "user"}` (ooz run), `{"kind": "alarm", …}`.
+    pub trigger: Option<Value>,
 }
 
-fn get_node(app: &App, id: &str) -> ApiResult<Node> {
+pub(crate) fn get_node(app: &App, id: &str) -> ApiResult<Node> {
     app.store
         .lock()
         .unwrap_or_else(|e| e.into_inner())
@@ -412,7 +415,11 @@ fn get_node(app: &App, id: &str) -> ApiResult<Node> {
         .ok_or_else(|| ApiError::not_found(format!("node {id} not found")))
 }
 
-async fn start_session(app: &Arc<App>, node: Node, opts: SessionOpts) -> ApiResult<String> {
+pub(crate) async fn start_session(
+    app: &Arc<App>,
+    node: Node,
+    opts: SessionOpts,
+) -> ApiResult<String> {
     let world = node
         .world
         .clone()
@@ -447,11 +454,26 @@ async fn start_session(app: &Arc<App>, node: Node, opts: SessionOpts) -> ApiResu
             "files": opts.files.keys().collect::<Vec<_>>(),
             "why": opts.why,
             "resume": holds_ram(&node),
+            "trigger": opts.trigger,
         })),
     };
     if let Err(e) = app.append(Record::Session(start)) {
         let _ = pool.destroy(&sandbox).await;
         return Err(e);
+    }
+    // The agent is awake: its alarm is spent (or no longer needed, when something else woke it first).
+    if let Some(a) = app
+        .alarms
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(&node.id)
+        && opts.trigger.as_ref().is_none_or(|t| t["kind"] != "alarm")
+    {
+        tracing::info!(
+            "session {sl}: woken before its alarm ({}, due {})",
+            a.why,
+            crate::alarm::rfc3339(a.at)
+        );
     }
     let conv = {
         let st = app.store.lock().unwrap_or_else(|e| e.into_inner());
@@ -476,6 +498,7 @@ async fn start_session(app: &Arc<App>, node: Node, opts: SessionOpts) -> ApiResu
             relay: false,
             inflight: 0,
             last_activity: Instant::now(),
+            wake_at: None,
             agent: opts.advance.clone(),
             posts: Vec::new(),
             pending: None,
@@ -554,9 +577,10 @@ async fn resume(
         .and_then(Value::as_bool)
         .unwrap_or(false);
     let (daemon_url, proxy_url) = app.public_urls(&world.backend);
+    // `trigger` tells a waiting `ooz-bridge sleep` why it woke.
     let session_json = json!({
         "daemon_url": daemon_url, "proxy_url": proxy_url, "session_token": token, "session_id": sid,
-        "node_id": node.id, "agent": opts.advance,
+        "node_id": node.id, "agent": opts.advance, "trigger": opts.trigger,
     });
     pool.write(
         sandbox,
@@ -788,6 +812,8 @@ struct Quiet {
     prev: Option<(u64, u64)>,
     low: u32,
     busy: Option<f64>,
+    /// The job time already logged as keeping the machine awake.
+    told: Option<chrono::DateTime<chrono::Utc>>,
 }
 
 impl Quiet {
@@ -910,19 +936,42 @@ async fn monitor(
                 .get(&sid)
                 .map(|l| l.sandbox.clone())
                 .unwrap_or_default();
-            // From `/`, relative paths: the same command works in worlds that map the machine's root.
+            // From `/`, relative paths: the same command works in worlds that map the machine's root. The timers come
+            // along: no sleep when the alarm would ring within a minute anyway.
             let probe = pool
                 .exec(
                     &sandbox,
-                    "test -e ./run/ooz/stay-awake && echo STAY-AWAKE; head -1 ./proc/stat 2>/dev/null; true",
+                    &format!(
+                        "test -e ./run/ooz/stay-awake && echo STAY-AWAKE; head -1 ./proc/stat 2>/dev/null; {}",
+                        crate::alarm::TIMERS_SH
+                    ),
                     &json!({}),
                     Some("/"),
                     30,
                 )
                 .await;
-            if let Ok(r) = probe
-                && quiet.idle(&r.stdout)
-            {
+            let (machine, timers) = match &probe {
+                Ok(r) => match r.stdout.find("== tz") {
+                    Some(i) => (&r.stdout[..i], &r.stdout[i..]),
+                    None => (r.stdout.as_str(), ""),
+                },
+                Err(_) => ("", ""),
+            };
+            let soon = crate::alarm::next_job(timers, chrono::Utc::now()).filter(|j| {
+                j.at - chrono::Duration::seconds(crate::alarm::LEAD_S)
+                    < chrono::Utc::now() + chrono::Duration::seconds(60)
+            });
+            let idle = probe.is_ok() && quiet.idle(machine);
+            if let Some(j) = soon.filter(|_| idle) {
+                if quiet.told != Some(j.at) {
+                    tracing::info!(
+                        "session {sl}: quiet, but {} is due at {}: it stays awake",
+                        j.what,
+                        crate::alarm::rfc3339(j.at)
+                    );
+                    quiet.told = Some(j.at);
+                }
+            } else if idle {
                 tracing::info!(
                     "session {sl}: quiet for {}s (no model call in flight, {}): it goes to sleep",
                     idle_for.as_secs(),
@@ -1069,6 +1118,12 @@ async fn finish(
             }
         }
     }
+    // A sleeping agent's alarm, read from the machine before it freezes.
+    let wake = if reason == StopReason::Sleep {
+        crate::alarm::next_wake(app, pool, &sandbox, sid).await
+    } else {
+        None
+    };
     let mut node_id = None;
     let mut attempt = 0;
     let frozen = loop {
@@ -1173,6 +1228,10 @@ async fn finish(
     if let Some(e) = &error {
         data.insert("error".into(), json!(e));
     }
+    let wake = wake.filter(|_| reason == StopReason::Sleep && node_id.is_some());
+    if let Some((at, _)) = &wake {
+        data.insert("wakes".into(), json!(crate::alarm::rfc3339(*at)));
+    }
     let reason = if node_id.is_none() && reason == StopReason::Exit {
         StopReason::Error
     } else {
@@ -1201,8 +1260,16 @@ async fn finish(
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .remove(sid);
-    if let (Some(label), Some(n)) = (advance, node_id) {
-        let _ = move_label(app, &label, Some(&n), &format!("session:{sid}"));
+    if let (Some(label), Some(n)) = (&advance, &node_id) {
+        let _ = move_label(app, label, Some(n), &format!("session:{sid}"));
+    }
+    // After the label moved, so the agent that wakes moves it on again.
+    if let (Some((at, why)), Some(n)) = (wake, node_id) {
+        crate::alarm::set(app, &n, at, &why, advance);
+        tracing::info!(
+            "session {sl}: wakes at {} ({why})",
+            crate::alarm::rfc3339(at)
+        );
     }
 }
 
@@ -1725,6 +1792,7 @@ pub async fn rescue_open_sessions(app: Arc<App>) {
                     .unwrap_or(true),
                 inflight: 0,
                 last_activity: Instant::now(),
+                wake_at: None,
                 agent: advance.clone(),
                 posts: Vec::new(),
                 pending: None,

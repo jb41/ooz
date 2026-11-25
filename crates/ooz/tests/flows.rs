@@ -160,6 +160,7 @@ fn main() {
     freeze_failures(&p, &n0);
     sleep_and_wake(&p, &n0);
     quiet_sleep(&p, &n0);
+    alarm(&p, &n0);
     concurrency(&p, &n0);
     rejected_field(&p, &up, &n0);
     prices_and_reload(&p, &n0);
@@ -959,6 +960,118 @@ fn quiet_sleep(p: &Project, n0: &str) {
     );
 }
 
+/// The alarm (M2.md, step 6): a sleeping agent wakes 90 s before its earliest job (a Hermes job in jobs.json here) or
+/// at the time it asked for (`POST /v1/bridge/sleep`, what `ooz-bridge sleep --until` sends); a daemon restart keeps a
+/// pending alarm; `ooz run` before the alarm wakes it and drops the alarm.
+fn alarm(p: &Project, n0: &str) {
+    let forever = "while true; do sleep 0.2; done";
+    let machine_file = |session: &str, path: &str| -> PathBuf {
+        let m = p.json(&["show", session])["start"]["sandbox"]
+            .as_str()
+            .unwrap_or("")
+            .to_string();
+        p.root.join(".fake-world/machines").join(m).join(path)
+    };
+    let woken_from = |node: &str| -> Value {
+        let t0 = Instant::now();
+        loop {
+            let v = p.json(&["show", node]);
+            if let Some(s) = v["sessions_from"].as_array().and_then(|a| a.first()) {
+                return s.clone();
+            }
+            assert!(
+                t0.elapsed() < Duration::from_secs(30),
+                "node {node} did not wake: {v}"
+            );
+            std::thread::sleep(Duration::from_millis(300));
+        }
+    };
+    let stop = |session: &str| {
+        p.ok(&["stop", session]);
+        p.json(&["wait", session]);
+    };
+
+    // A Hermes job 95 s from now: the alarm rings 90 s before it.
+    let due = chrono::Utc::now() + chrono::Duration::seconds(95);
+    let jobs = format!(
+        r#"{{"jobs": [{{"name": "report", "state": "scheduled", "next_run_at": "{}"}}]}}"#,
+        due.to_rfc3339()
+    );
+    let task = format!(
+        "mkdir -p ../root/.hermes/cron && printf '%s' '{jobs}' > ../root/.hermes/cron/jobs.json && {forever}"
+    );
+    let s = p.ok(&["run", n0, "--task", &task, "-d", "-q"]);
+    let s = s.trim();
+    let f = machine_file(s, "root/.hermes/cron/jobs.json");
+    let t0 = Instant::now();
+    while !f.is_file() && t0.elapsed() < Duration::from_secs(10) {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    p.ok(&["sleep", s]);
+    let r = p.json(&["wait", s]);
+    let node = r[0]["node"].as_str().expect("a node").to_string();
+    assert!(
+        r[0]["wakes"].is_string(),
+        "the wait result says when it wakes: {r}"
+    );
+    let woke = woken_from(&node);
+    let trigger = &woke["data"]["trigger"];
+    assert!(
+        trigger["kind"] == "alarm"
+            && trigger["why"]
+                .as_str()
+                .is_some_and(|w| w.contains("Hermes job \"report\"")),
+        "{woke}"
+    );
+    stop(woke["id"].as_str().unwrap());
+
+    // The time the agent asked for.
+    let ask = |until: &str| {
+        format!(
+            r#"curl -s -X POST "$OOZ_URL/v1/bridge/sleep" -H "Authorization: Bearer $OOZ_SESSION_TOKEN" -d '{{"until": "{until}"}}' > asked.json; {forever}"#
+        )
+    };
+    let s = p.ok(&["run", n0, "--task", &ask("4s"), "-d", "-q"]);
+    let r = p.json(&["wait", s.trim()]);
+    assert_eq!(r[0]["reason"], "sleep", "{r}");
+    let node = r[0]["node"].as_str().expect("a node").to_string();
+    let woke = woken_from(&node);
+    assert_eq!(
+        woke["data"]["trigger"]["why"], "the time it asked for",
+        "{woke}"
+    );
+    stop(woke["id"].as_str().unwrap());
+
+    // An hour away: ls shows it, a restart keeps it, `ooz run` wakes the agent first and drops it.
+    let s = p.ok(&["run", n0, "--task", &ask("1h"), "-d", "-q"]);
+    let r = p.json(&["wait", s.trim()]);
+    let node = r[0]["node"].as_str().expect("a node").to_string();
+    assert!(
+        p.ok(&["show", &node]).contains("wakes in 59m"),
+        "{}",
+        p.ok(&["show", &node])
+    );
+    p.ok(&["down"]);
+    p.ok(&["up", "-d"]);
+    assert!(
+        p.ok(&["ls"]).contains("wakes in 59m"),
+        "kept across a restart: {}",
+        p.ok(&["ls"])
+    );
+    let s = p.ok(&["run", &node, "-d", "-q"]);
+    let s = s.trim();
+    assert_eq!(
+        p.json(&["show", s])["start"]["data"]["trigger"]["kind"],
+        "user"
+    );
+    assert!(!p.ok(&["show", &node]).contains("wakes in"));
+    assert!(p.log_tail().contains("woken before its alarm"));
+    stop(s);
+    println!(
+        "ok   alarm: woke 90 s before a Hermes job; at the time it asked for; kept across a restart; ooz run drops it"
+    );
+}
+
 /// Many sessions recording calls while ps, show and log poll (the 2026-11-20 deadlock froze exactly this).
 fn concurrency(p: &Project, n0: &str) {
     let ids = p.ok(&[
@@ -1358,7 +1471,8 @@ fn docker_smoke() {
         "run",
         "base",
         "--task",
-        "cat built.txt > seen.txt; echo \"$OPENAI_BASE_URL $OOZ_RELAY_URL\" > model-url.txt; echo done",
+        "cat built.txt > seen.txt; echo \"$OPENAI_BASE_URL $OOZ_RELAY_URL\" > model-url.txt; \
+         /opt/ooz/bin/ooz-bridge sleep --until 1m 2> /dev/null; echo $? > sleep-code.txt; echo done",
     ]);
     assert_eq!(r[0]["reason"], "exit", "{r}");
     assert_ne!(p.ok(&["show", "base", "-q"]).trim(), n0, "label base moved");
@@ -1368,7 +1482,14 @@ fn docker_smoke() {
             url.contains("+http://127.0.0.1:7779/v1 http://127.0.0.1:7779/v1"),
             "the harness's model address is the relay in the machine: {url}"
         );
-        println!("ok   docker relay: the harness's model address is ooz-bridge relay on localhost");
+        let code = p.ok(&["diff", &n0, "base", "sleep-code.txt"]);
+        assert!(
+            code.contains("+9"),
+            "ooz-bridge sleep on Docker: unsupported (exit 9): {code}"
+        );
+        println!(
+            "ok   docker relay: the harness's model address is ooz-bridge relay on localhost; ooz-bridge sleep: unsupported"
+        );
     } else {
         println!("skip docker relay: no target/bridge (scripts/build-bridge.sh builds it)");
     }

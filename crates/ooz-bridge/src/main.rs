@@ -260,6 +260,18 @@ fn run(mut args: Vec<String>) -> Result<(), Fail> {
         rest.retain(|a| !a.starts_with("--"));
         rest.len()
     };
+    if c.name == "sleep" && args.iter().any(|a| a == "--until") && {
+        let mut rest = args[1..].to_vec();
+        opt(&mut rest, "--until").is_none()
+    } {
+        return Err(fail(
+            ErrorKind::Usage,
+            format!(
+                "--until needs a time or a duration; usage: {}\n→ ooz-bridge help sleep",
+                c.usage
+            ),
+        ));
+    }
     let needed = match c.name {
         "post" => 2,
         "read" => 1,
@@ -398,6 +410,59 @@ fn run(mut args: Vec<String>) -> Result<(), Fail> {
                 print_msgs(&v)
             }
         }
+        ["sleep", ..] => {
+            let mut rest: Vec<String> = args[1..].to_vec();
+            let until = opt(&mut rest, "--until");
+            let before = session_file();
+            let v = ctx.call("POST", "/v1/bridge/sleep", Some(json!({"until": until})))?;
+            eprintln!(
+                "going to sleep{}; this command returns when you wake",
+                v["until"]
+                    .as_str()
+                    .map(|u| format!(" until {u} at the latest"))
+                    .unwrap_or_default()
+            );
+            let t0 = std::time::SystemTime::now();
+            // The daemon rewrites the session file at the wake: a new session, and why.
+            let woke = loop {
+                std::thread::sleep(Duration::from_secs(1));
+                let now = session_file();
+                match (&before, &now) {
+                    (Some(b), Some(n)) if b["session_id"] != n["session_id"] => break now,
+                    (None, _) => {
+                        // No session file to watch: wait for the time, if there is one.
+                        let due = v["until_unix"].as_u64().unwrap_or(0);
+                        if unix_now() >= due {
+                            break None;
+                        }
+                    }
+                    _ => {}
+                }
+            };
+            let slept = t0.elapsed().map(|d| d.as_secs()).unwrap_or(0);
+            let why = woke
+                .as_ref()
+                .and_then(|w| w.get("trigger"))
+                .map(|t| match t["kind"].as_str() {
+                    Some("alarm") => format!("alarm: {}", t["why"].as_str().unwrap_or("")),
+                    Some(k) => k.to_string(),
+                    None => "-".into(),
+                })
+                .unwrap_or_else(|| "-".into());
+            let session = woke
+                .as_ref()
+                .and_then(|w| w["session_id"].as_str())
+                .unwrap_or("-")
+                .to_string();
+            if ctx.json {
+                println!(
+                    "{}",
+                    json!({"woke": true, "session": session, "why": why, "slept_s": slept})
+                );
+            } else {
+                println!("awake after {slept}s: session {session} ({why})");
+            }
+        }
         _ => {
             return Err(fail(
                 ErrorKind::Usage,
@@ -406,6 +471,17 @@ fn run(mut args: Vec<String>) -> Result<(), Fail> {
         }
     }
     Ok(())
+}
+
+fn session_file() -> Option<Value> {
+    serde_json::from_str(&std::fs::read_to_string(relay::SESSION_FILE).ok()?).ok()
+}
+
+fn unix_now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
 }
 
 fn main() {

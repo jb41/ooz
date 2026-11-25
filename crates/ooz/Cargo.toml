@@ -27,6 +27,7 @@ tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt", "regist
 
 [dev-dependencies]
 base64 = "0.22"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 
 # Daemon flows without Docker: the test binary is also the fake world plugin, so it has its own main.
 [[test]]

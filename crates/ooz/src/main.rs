@@ -182,7 +182,9 @@ is destroyed; the session ends with the reason `sleep`. A sleeping agent costs n
 its processes continue where they stopped (the same process, not a new start), and the new session gets a new \
 token and a new budget; `ooz fork <node> -n N` wakes N copies. `--task` does not apply: the harness already has \
 its task. Only backends whose machines keep memory: e2b, daytona, freestyle, morph, podman (`ooz help backends`); \
-elsewhere `ooz stop` freezes the disk."
+elsewhere `ooz stop` freezes the disk.\n\n\
+A sleeping agent also wakes by itself 90 s before the next job in its crontab or in Hermes's scheduler; `ooz ls` \
+shows when (`ooz help harnesses`)."
     )]
     Sleep {
         #[arg(required = true)]
@@ -768,7 +770,7 @@ async fn watch(
                 "session": stop["session"], "node": stop["node"], "reason": stop["reason"],
                 "exit_code": stop["data"]["exit_code"], "calls": stop["data"]["calls"], "usd": stop["data"]["usd"]["model"],
                 "seconds": stop["data"]["wall_s"], "entries": s["entries"], "error": stop["data"].get("error"),
-                "served_by": s["served_by"], "outside_pin": s["outside_pin"],
+                "served_by": s["served_by"], "outside_pin": s["outside_pin"], "wakes": stop["data"].get("wakes"),
             })
         })
         .collect();

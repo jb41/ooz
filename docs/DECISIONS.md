@@ -65,6 +65,14 @@ lines between them. The node is what matters most.
   (`sleep_until`, the loosest option), a rule. For Hermes the timers are `next_run_at` in `~/.hermes/cron/jobs.json`.
   The daemon wakes the machine 90 s before the earliest one (2026-11-24: cron needs up to 60 s after a wake, see "RAM
   freeze on E2B works").
+- Alarm as built (M2 step 5–6, Michał 2026-11-25): the daemon reads the timers just before the freeze, in one command
+  run in the machine; only user crontabs (what `crontab -e` writes), because `/etc/crontab` and `/etc/cron.d` belong
+  to packages and their hourly jobs would wake an agent every hour for nothing. The agent's own request is
+  `ooz-bridge sleep --until TIME` (a time or a duration, like `docker logs --until`); the command returns after the
+  wake, so a script's next line runs then. The woken session gets the limits of the session that slept. A session
+  started from the node for any other reason drops the alarm (the store records it: a start from that node), so a
+  restart reloads only the alarms still pending. A quiet harness whose alarm would ring within a minute stays awake:
+  a freeze and a restore cost more than the minute.
 - Doorbell: a message to a sleeping agent (`data.to` = its label). Inbox rules: deduplication, merging messages that
   arrived during sleep into one wake-up, at most one live session per agent. Channels wake no one; messages to me and
   replies to mine do.

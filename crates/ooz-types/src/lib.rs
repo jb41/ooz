@@ -33,6 +33,22 @@ pub fn id_millis(id: &str) -> Option<u64> {
     ulid::Ulid::from_string(id).ok().map(|u| u.timestamp_ms())
 }
 
+/// Days since 1970-01-01 of a `YYYY-MM-DD` date (H. Hinnant's days_from_civil), for showing dates without a
+/// calendar library.
+pub fn days_from_civil(date: &str) -> Option<u64> {
+    let mut it = date.splitn(3, '-').map(|p| p.parse::<i64>().ok());
+    let (y, m, d) = (it.next()??, it.next()??, it.next()??);
+    if !(1..=12).contains(&m) || !(1..=31).contains(&d) {
+        return None;
+    }
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    u64::try_from(era * 146097 + doe - 719468).ok()
+}
+
 /// The kind of a stored record; also the name of its JSONL file.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[serde(rename_all = "snake_case")]
@@ -385,6 +401,14 @@ mod tests {
             .as_millis() as u64;
         let t = id_millis(&a).unwrap();
         assert!(t <= now && now - t < 5_000);
+    }
+
+    #[test]
+    fn civil_days() {
+        assert_eq!(days_from_civil("1970-01-01"), Some(0));
+        assert_eq!(days_from_civil("2026-11-25"), Some(20782));
+        assert_eq!(days_from_civil("2024-02-29"), Some(19782));
+        assert_eq!(days_from_civil("nope"), None);
     }
 
     #[test]

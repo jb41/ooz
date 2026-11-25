@@ -10,8 +10,10 @@
 - `ooz-bridge whoami` shows your budget: dollars, model calls and time, each spent and left. Before it runs out,
   finish, and write down what you learned.
 - An agent that keeps running (Hermes) is put to sleep with its memory after a few quiet minutes and wakes later as
-  the same process. Waiting for something slow without calling the model (a download, a long build)? Create
-  `/run/ooz/stay-awake` and remove it when done: while it exists you are not put to sleep.
+  the same process: 90 s before its next scheduled job (crontab, Hermes's scheduler), or when someone runs it. Waiting
+  for something slow without calling the model (a download, a long build)? Create `/run/ooz/stay-awake` and remove it
+  when done: while it exists you are not put to sleep. Nothing to do until a given time? `ooz-bridge sleep --until
+  TIME` sleeps now and returns when you wake.
 
 ## Talking
 

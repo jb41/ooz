@@ -3,6 +3,7 @@
 //! - proxy key: ooz-proxy (/v1/tokens, /v1/calls);
 //! - session token: ooz-bridge inside a machine (/v1/bridge/*).
 
+use crate::alarm;
 use crate::app::{ApiError, ApiResult, App, obj};
 use crate::ops;
 use axum::body::Bytes;
@@ -55,6 +56,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/v1/bridge/read", get(bridge_read))
         .route("/v1/bridge/inbox", get(bridge_inbox))
         .route("/v1/bridge/post", post(bridge_post))
+        .route("/v1/bridge/sleep", post(bridge_sleep))
         .layer(axum::extract::DefaultBodyLimit::max(256 * 1024 * 1024))
         .with_state(app)
 }
@@ -243,13 +245,58 @@ fn tagged(r: &Record) -> Value {
     serde_json::to_value(r).unwrap_or(Value::Null)
 }
 
+/// Pending alarms by node, taken before the store lock (never both at once the other way round).
+fn alarms_now(app: &App) -> std::collections::HashMap<String, chrono::DateTime<chrono::Utc>> {
+    app.alarms
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .iter()
+        .map(|(n, a)| (n.clone(), a.at))
+        .collect()
+}
+
+/// A sleeping node with an alarm gets `wakes` (RFC 3339, UTC) and `wakes_in_s`. Takes a node, a list of nodes or a
+/// list of tagged records.
+fn with_wakes(
+    wakes: &std::collections::HashMap<String, chrono::DateTime<chrono::Utc>>,
+    mut v: Value,
+) -> Value {
+    if wakes.is_empty() {
+        return v;
+    }
+    let now = chrono::Utc::now();
+    let mark = |n: &mut Value| {
+        if let Some(at) = n["id"].as_str().and_then(|id| wakes.get(id)) {
+            n["wakes"] = json!(alarm::rfc3339(*at));
+            n["wakes_in_s"] = json!((*at - now).num_seconds().max(0));
+        }
+    };
+    match &mut v {
+        Value::Array(a) => {
+            for x in a {
+                if x["kind"] == "node" {
+                    mark(&mut x["rec"]);
+                } else if x.get("rec").is_none() {
+                    mark(x);
+                }
+            }
+        }
+        n => mark(n),
+    }
+    v
+}
+
 async fn lineage(State(app): S, h: HeaderMap, Path(id): Path<String>) -> ApiResult<Json<Value>> {
     app.check_project(&h)?;
+    let wakes = alarms_now(&app);
     let st = app.store.lock().unwrap_or_else(|e| e.into_inner());
     if st.node(&id).is_none() {
         return Err(ApiError::not_found("no such node"));
     }
-    Ok(Json(serde_json::to_value(st.lineage(&id))?))
+    Ok(Json(with_wakes(
+        &wakes,
+        serde_json::to_value(st.lineage(&id))?,
+    )))
 }
 
 async fn children(State(app): S, h: HeaderMap, Path(id): Path<String>) -> ApiResult<Json<Value>> {
@@ -265,8 +312,12 @@ struct LeavesQ {
 
 async fn leaves(State(app): S, h: HeaderMap, Query(q): Query<LeavesQ>) -> ApiResult<Json<Value>> {
     app.check_project(&h)?;
+    let wakes = alarms_now(&app);
     let st = app.store.lock().unwrap_or_else(|e| e.into_inner());
-    Ok(Json(serde_json::to_value(st.leaves(q.under.as_deref()))?))
+    Ok(Json(with_wakes(
+        &wakes,
+        serde_json::to_value(st.leaves(q.under.as_deref()))?,
+    )))
 }
 
 #[derive(Deserialize)]
@@ -302,6 +353,7 @@ async fn history(
 async fn show(State(app): S, h: HeaderMap, Path(id): Path<String>) -> ApiResult<Json<Value>> {
     app.check_project(&h)?;
     let live = live_view(&app);
+    let wakes = alarms_now(&app);
     let st = app.store.lock().unwrap_or_else(|e| e.into_inner());
     // A label name resolves to its node.
     let id = st.label(&id).map(String::from).unwrap_or(id);
@@ -311,6 +363,7 @@ async fn show(State(app): S, h: HeaderMap, Path(id): Path<String>) -> ApiResult<
     let mut out = json!({"record": tagged(rec)});
     match rec {
         Record::Node(n) => {
+            out["record"]["rec"] = with_wakes(&wakes, out["record"]["rec"].take());
             out["children"] = json!(st.children(&n.id).iter().map(|c| &c.id).collect::<Vec<_>>());
             out["notes"] = serde_json::to_value(st.notes_of(&n.id))?;
             out["labels"] = json!(
@@ -361,6 +414,7 @@ struct RecordsQ {
 
 async fn records(State(app): S, h: HeaderMap, Query(q): Query<RecordsQ>) -> ApiResult<Json<Value>> {
     app.check_project(&h)?;
+    let wakes = alarms_now(&app);
     let st = app.store.lock().unwrap_or_else(|e| e.into_inner());
     let limit = q.limit.unwrap_or(usize::MAX);
     let out: Vec<Value> = st
@@ -369,7 +423,7 @@ async fn records(State(app): S, h: HeaderMap, Query(q): Query<RecordsQ>) -> ApiR
         .take(limit)
         .map(tagged)
         .collect();
-    Ok(Json(Value::Array(out)))
+    Ok(Json(with_wakes(&wakes, Value::Array(out))))
 }
 
 fn record_by(r: &Record) -> &str {
@@ -746,6 +800,80 @@ fn msg_notes<'a>(
 
 fn note_view(n: &Note) -> Value {
     json!({"id": n.id, "by": n.by, "to": n.data.get("to"), "text": n.data.get("text"), "re": n.data.get("re")})
+}
+
+#[derive(Deserialize)]
+struct SleepReq {
+    until: Option<String>,
+}
+
+/// `ooz-bridge sleep [--until T]`: the agent asks to sleep with its memory now. It wakes at that time, at its earliest
+/// job (crontab, Hermes) or when a person runs its node, whichever comes first.
+async fn bridge_sleep(State(app): S, h: HeaderMap, b: Bytes) -> ApiResult<Json<Value>> {
+    let sid = app.session_of(&h)?;
+    let req: SleepReq = body(&b)?;
+    let now = chrono::Utc::now();
+    let until = match req.until.as_deref() {
+        Some(u) => {
+            let t = alarm::parse_until(u, now).ok_or_else(|| {
+                ApiError::invalid(format!(
+                    "--until {u:?}: give a time (2026-11-26T07:00:00Z; without a zone it is UTC) or a duration \
+                     from now (90m, 2h)"
+                ))
+            })?;
+            if t <= now {
+                return Err(ApiError::invalid(format!(
+                    "--until {u:?} is not in the future (now: {})",
+                    alarm::rfc3339(now)
+                )));
+            }
+            Some(t)
+        }
+        None => None,
+    };
+    let backend = app
+        .live
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(&sid)
+        .map(|l| l.backend.clone())
+        .ok_or_else(ApiError::unauthorized)?;
+    let pool = app.pool(&backend)?;
+    if pool.caps().await?["ram_snapshot"] != true {
+        return Err(ApiError::new(
+            StatusCode::NOT_IMPLEMENTED,
+            "unsupported",
+            format!(
+                "this machine runs on {backend}, which keeps only the disk: it cannot sleep with its memory. To wait, \
+                 just wait; to stop, exit"
+            ),
+        ));
+    }
+    let mut live = app.live.lock().unwrap_or_else(|e| e.into_inner());
+    let l = live.get_mut(&sid).ok_or_else(ApiError::unauthorized)?;
+    if l.stop_requested {
+        return Err(ApiError::new(
+            StatusCode::CONFLICT,
+            "conflict",
+            "this session is already ending",
+        ));
+    }
+    l.wake_at = until;
+    l.sleep_requested = true;
+    l.stop_requested = true;
+    tracing::info!(
+        "session {}: the agent asked to sleep{}",
+        ops::short_id(&sid),
+        until
+            .map(|t| format!(" until {}", alarm::rfc3339(t)))
+            .unwrap_or_default()
+    );
+    Ok(Json(json!({
+        "session": sid,
+        "sleeping": true,
+        "until": until.map(alarm::rfc3339),
+        "until_unix": until.map(|t| t.timestamp()),
+    })))
 }
 
 async fn bridge_whoami(State(app): S, h: HeaderMap) -> ApiResult<Json<Value>> {

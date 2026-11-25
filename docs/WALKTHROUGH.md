@@ -255,7 +255,12 @@ ooz run hermes-1 -d        # wakes it in a few seconds: the same Hermes process 
 Hermes also sleeps by itself: after 5 quiet minutes (no model call, CPU near zero; `ooz ps` shows `running, quiet
 3m`) the daemon logs `quiet for 300s … it goes to sleep` and freezes it the same way. Its `--timeout` and, on E2B, 55
 minutes awake put it to sleep too, never a stop. On Docker `ooz sleep` answers `unsupported` (exit code 9): Docker
-keeps only the disk. Waking by itself on an alarm or a message comes next in milestone 2 (docs/M2.md).
+keeps only the disk.
+
+It wakes by itself too. Ask Hermes through its API server for a job ("in 10 minutes, write the date to
+/root/date.txt"); once it sleeps, `ooz ls` shows `asleep: disk+memory, wakes in 8m30s (…)`: 90 s before the job. At
+that time the daemon logs `alarm: node … woke as session …`, the job runs, and after 5 quiet minutes Hermes sleeps
+again with a new node and its next alarm. Waking on a message comes next in milestone 2 (docs/M2.md).
 
 ## Try: the proxy is down
 

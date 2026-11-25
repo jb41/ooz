@@ -24,6 +24,8 @@ pub struct App {
     pub live: Mutex<HashMap<String, Live>>,
     /// Session tokens: token → session ID. Only live sessions are here; a stopped session's token is gone.
     pub tokens: Mutex<HashMap<String, String>>,
+    /// Pending alarms of sleeping agents: node ID → its `wake` note.
+    pub alarms: Mutex<HashMap<String, crate::alarm::Alarm>>,
     pub project_key: String,
     pub proxy_key: String,
     pub http: reqwest::Client,
@@ -127,6 +129,8 @@ pub struct Live {
     pub inflight: i64,
     /// The last sign of work: the session's start or wake, or a model call starting or ending.
     pub last_activity: Instant,
+    /// The time the agent asked to wake at (`ooz-bridge sleep --until`), for the alarm when it sleeps.
+    pub wake_at: Option<chrono::DateTime<chrono::Utc>>,
     pub agent: Option<String>,
     pub posts: Vec<Instant>,
     /// Set when the session's end could not freeze the machine: the machine is kept and the end waits here until

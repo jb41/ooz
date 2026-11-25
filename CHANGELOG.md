@@ -17,6 +17,10 @@ release, the commit and when it was built. How releases are made: docs/DECISIONS
   `ooz ls`) and the session ends with the reason `sleep`; `ooz run <node>` wakes it: the same processes continue where
   they stopped, in a new session with a new token and budget. Backends that keep memory (e2b, daytona, freestyle,
   morph, podman); elsewhere it answers `unsupported` (exit code 9).
+- The alarm: a sleeping agent wakes by itself 90 s before the earliest job in its machine's user crontabs or in
+  Hermes's scheduler (`jobs.json`), read just before the freeze into a `wake` note. `ooz-bridge sleep [--until TIME]`
+  lets the agent sleep now and returns after the wake. `ooz ls` shows `wakes in 42m (16:58:30)`, the wait result the
+  wake time. Running the node first drops the alarm; a restart keeps it.
 - Sleeping by itself: a harness with `sleep_after` (the `hermes` preset: 5 minutes) goes to sleep when it is quiet (no
   model call in flight, none for that long, CPU under 10%, no `/run/ooz/stay-awake`), and its `--timeout`, its budget
   and the backend's `max_awake` (E2B: 55 minutes) put it to sleep instead of stopping it. The proxy now tells the

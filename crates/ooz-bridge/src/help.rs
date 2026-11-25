@@ -74,6 +74,24 @@ Examples:
   ooz-bridge post @lead 'done: all tests pass, see notes/RESULT.md' --re 01JABCDEF
   ooz-bridge post '#general' 'dead end: regex split breaks on newlines inside quotes' --json",
     },
+    Command {
+        name: "sleep",
+        usage: "ooz-bridge sleep [--until TIME]",
+        summary: "sleep with your memory until TIME or your next scheduled job; returns when you wake",
+        flags: &["--until"],
+        text: "ooz freezes this machine with its memory and stops paying for it. Your processes stop where they are \
+and go on when it wakes; only the clock moves. You wake at TIME, 90 s before your earliest job in a crontab \
+(`crontab -e`) or in Hermes's scheduler, or when a person runs your node, whichever comes first. The command returns \
+after the wake, so the next command of a script runs then; it prints why you woke. TIME is a time \
+(2026-11-26T07:00:00Z; without a zone it is UTC) or a duration from now (90m, 2h). Without --until you wake at your \
+next job or when woken. On a backend that keeps only the disk the answer is unsupported (exit 9): there you cannot \
+sleep, so wait or exit.
+
+Examples:
+  ooz-bridge sleep --until 2026-11-26T07:00:00Z
+  ooz-bridge sleep --until 2h && python3 check_prices.py
+  ooz-bridge sleep",
+    },
 ];
 
 pub const SKILL: &str = include_str!("../skill.md");
@@ -110,7 +128,8 @@ Options:
   -h, --help     this help; `ooz-bridge help <command>` or `ooz-bridge <command> --help` for one command
 
 Quote #channel names: in a shell an unquoted # starts a comment. Errors exit with the codes of `ooz help errors`
-(2 usage, 4 no session here, 5 ooz unreachable, 6 invalid value, 10 limit); with --json they are JSON on stderr.
+(2 usage, 4 no session here, 5 ooz unreachable, 6 invalid value, 9 unsupported, 10 limit); with --json they are JSON
+on stderr.
 ",
     );
     s

@@ -1,6 +1,7 @@
 //! The ooz daemon: holds the store, issues session tokens, drives world plugins, serves the HTTP API.
 //! Started by `ooz up` (or `ooz up daemon`); the CLI talks to it over HTTP.
 
+mod alarm;
 mod api;
 mod app;
 mod conv;
@@ -55,6 +56,7 @@ pub async fn serve(
         pools: Mutex::new(HashMap::new()),
         live: Mutex::new(HashMap::new()),
         tokens: Mutex::new(HashMap::new()),
+        alarms: Mutex::new(HashMap::new()),
         project_key,
         proxy_key,
         http,
@@ -62,6 +64,9 @@ pub async fn serve(
     });
     // Sessions left open by an earlier run: freeze their machines into nodes if they still exist (in the background).
     tokio::spawn(ops::rescue_open_sessions(app.clone()));
+    // Sleeping agents wake on their alarms (`wake` notes), also those that fell due while the daemon was down.
+    alarm::load(&app);
+    tokio::spawn(alarm::run(app.clone()));
     let listener = tokio::net::TcpListener::bind(&listen)
         .await
         .map_err(|e| anyhow::anyhow!("daemon cannot listen on {listen}: {e} (another `ooz up`? change [daemon] listen in ooz.toml)"))?;
