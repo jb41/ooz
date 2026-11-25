@@ -69,6 +69,9 @@ api = "openai-chat"                   # the format it speaks to the proxy
 files = []                            # local files, copied to /judge/<file name>
 command = "sh /judge/score.sh"        # required; the last stdout line with a JSON object holding "score" is the verdict
 timeout = "10m"
+
+[diff]                                # what `ooz diff` leaves out, on top of its built-in list and of --ignore
+ignore = ["*.log", "node_modules/"]   # *.log: a name anywhere; node_modules/: a directory anywhere; /work/build: a path
 ```
 
 Each table has its own topic with examples: `ooz help providers`, `ooz help backends`, `ooz help recipes`,

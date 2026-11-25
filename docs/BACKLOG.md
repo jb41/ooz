@@ -83,12 +83,6 @@ the session ends as `error` without a node. Seen on instabox, whose snapshot sta
 pause; if it still fails, keep the machine running, record its id in the stop record, and let `ooz stop <session>`
 (or the next daemon start) try the freeze again; destroy only after a node exists.
 
-## `ooz diff`: an ignore list (proposed 2026-11-24, Michał)
-
-Today `ooz diff` leaves out a fixed list (pseudo filesystems, ooz's session files, /etc/hostname, /etc/hosts,
-/etc/resolv.conf, `__pycache__`). Patterns of our own, like `.gitignore` (`*.log`, `node_modules/`, caches), either in
-a file or as a key in `ooz.toml` (e.g. `[diff] ignore = [...]`). Not now; a candidate GitHub issue.
-
 ## c4 kit for the next race (agreed 2026-11-23, c4 races)
 
 - **Judge:** 6 openings, one of them twice (`[4,4]`): one game is 0.04 per opponent, and the openings decide more than

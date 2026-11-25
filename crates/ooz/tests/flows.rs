@@ -418,6 +418,30 @@ fn fork_judge_label(p: &Project) {
         Some(0)
     );
     assert_eq!(code(&["diff", "-q", tips[0], tips[0]]), Some(0));
+    // Ignore patterns: --ignore and [diff] ignore in ooz.toml, a name anywhere or a directory anywhere.
+    let st = p.ok(&["diff", "base", tips[0], "--stat", "--ignore", "child.*"]);
+    assert_eq!(st, "M  /work/seen.txt\n1 file changed: 1 modified\n");
+    let st = p.ok(&["diff", "base", tips[0], "--stat", "--ignore", "work/", "-q"]);
+    assert_eq!(st, "", "a directory pattern matches at any depth");
+    let toml = p.root.join("ooz.toml");
+    let before = std::fs::read_to_string(&toml).unwrap();
+    std::fs::write(
+        &toml,
+        format!("{before}\n[diff]\nignore = [\"seen.txt\"]\n"),
+    )
+    .unwrap();
+    let st = p.ok(&["diff", "base", tips[0], "--stat", "--ignore", "child.txt"]);
+    std::fs::write(&toml, before).unwrap();
+    assert!(
+        st.starts_with("no changes"),
+        "[diff] ignore and --ignore add up: {st}"
+    );
+    let o = p.run(&["diff", "base", tips[0], "--ignore", "a'b", "--json"]);
+    assert_eq!(
+        o.status.code(),
+        Some(6),
+        "a pattern with a quote is invalid"
+    );
     // Colors: never into a pipe or with --json; --color always forces them, like git.
     assert!(!full.contains('\x1b'), "no colors into a pipe");
     let colored = p.ok(&["diff", "base", tips[0], "--color", "always"]);
@@ -434,7 +458,7 @@ fn fork_judge_label(p: &Project) {
     let lineage = p.ok(&["lineage", "best", "-q"]);
     assert!(lineage.lines().count() >= 3, "{lineage}");
     println!(
-        "ok   fork -n 2, judge (one at a time, -j 2 at once), label, lineage, diff (--stat, -q, PATH), --color"
+        "ok   fork -n 2, judge (one at a time, -j 2 at once), label, lineage, diff (--stat, -q, PATH, --ignore, [diff] ignore), --color"
     );
 }
 

@@ -939,6 +939,35 @@ pub struct DiffReq {
     /// Also the unified diff of each changed file (else only the list of changes).
     #[serde(default)]
     pub content: bool,
+    /// Patterns to leave out, besides DIFF_SKIP: `*.log` (a name anywhere), `node_modules/` (a directory anywhere),
+    /// `/work/build` (a path in the machine). `*` and `?` as in shell globs.
+    #[serde(default)]
+    pub ignore: Vec<String>,
+}
+
+/// `find` tests that prune one ignore pattern, or why the pattern cannot be used.
+fn prune_test(pattern: &str) -> Result<String, String> {
+    let p = pattern.trim();
+    if p.is_empty()
+        || p == "/"
+        || p.contains('\'')
+        || p.contains('\n')
+        || p.split('/').any(|c| c == "..")
+    {
+        return Err(format!("bad ignore pattern {pattern:?}"));
+    }
+    let (body, dir) = match p.strip_suffix('/') {
+        Some(b) => (b, " -type d"),
+        None => (p, ""),
+    };
+    Ok(if let Some(abs) = body.strip_prefix('/') {
+        format!("\\( -path './{abs}'{dir} \\)")
+    } else if body.contains('/') {
+        // A relative path with a slash matches at any depth, like `src/gen` → `*/src/gen`.
+        format!("\\( -path '*/{body}'{dir} \\)")
+    } else {
+        format!("\\( -name '{body}'{dir} \\)")
+    })
 }
 
 /// Never part of a diff: pseudo filesystems, ooz's own session files, and what the container runtime writes for each
@@ -959,10 +988,11 @@ const DIFF_MAX_BYTES: u64 = 256 * 1024;
 
 /// `sha256  ./path` and `size ./path` lines for every regular file under `path`, run from `/` (relative paths, so it
 /// works in any world that maps the machine's root).
-fn listing_script(path: &str) -> String {
+fn listing_script(path: &str, ignore: &[String]) -> String {
     // Python's byte-code caches are rewritten whenever a script runs; they would drown the real changes.
     let mut prune: Vec<String> = DIFF_SKIP.iter().map(|p| format!("-path '{p}'")).collect();
     prune.push("-name __pycache__".into());
+    prune.extend(ignore.iter().cloned());
     format!(
         "H=sha256sum; echo | sha256sum >/dev/null 2>&1 || H='shasum -a 256'; \
          mkdir -p ./tmp/ooz-diff; \
@@ -1035,8 +1065,14 @@ pub async fn diff(app: &Arc<App>, req: DiffReq) -> ApiResult<Value> {
     if path.contains('\'') || path.split('/').any(|c| c == "..") {
         return Err(ApiError::invalid(format!("bad path {path:?}")));
     }
-    let mut out =
-        json!({"a": na.id, "b": nb.id, "path": path, "changes": [], "same_snapshot": false});
+    let ignore = req
+        .ignore
+        .iter()
+        .map(|p| prune_test(p))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(ApiError::invalid)?;
+    let mut out = json!({"a": na.id, "b": nb.id, "path": path, "changes": [], "same_snapshot": false,
+                         "ignore": req.ignore});
     if wa.snapshot == wb.snapshot {
         // A fork node shares its parent's disk.
         out["same_snapshot"] = json!(true);
@@ -1060,11 +1096,14 @@ pub async fn diff(app: &Arc<App>, req: DiffReq) -> ApiResult<Value> {
             _ => return Err(ApiError::internal("restore returned no machine")),
         };
         // `find ./` prints `.//x` on BSD; start from `.` for the whole disk.
-        let script = listing_script(&if path == "/" {
-            ".".to_string()
-        } else {
-            format!(".{path}")
-        });
+        let script = listing_script(
+            &if path == "/" {
+                ".".to_string()
+            } else {
+                format!(".{path}")
+            },
+            &ignore,
+        );
         let no_env = json!({});
         let (xa, xb) = tokio::join!(
             pool.exec(&la, &script, &no_env, Some("/"), 600),

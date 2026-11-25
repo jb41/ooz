@@ -267,6 +267,10 @@ no changes. Text files show as a unified diff (up to 100 files of 256 KB each; n
         /// Only the changed files: A added, M modified, D deleted, then a count
         #[arg(long)]
         stat: bool,
+        /// Leave out files that match (repeatable), on top of [diff] ignore in ooz.toml: `*.log` a name anywhere,
+        /// `node_modules/` a directory anywhere, `/work/build` a path in the machine
+        #[arg(long = "ignore", value_name = "PATTERN")]
+        ignore: Vec<String>,
     },
     /// List sessions (running by default)
     Ps {
@@ -1545,13 +1549,21 @@ async fn command(p: &Project, c: &Client, out: &Out, cmd: Cmd) -> Result<()> {
                 out.show(&v, |v| ids_of(v, "/id"), pretty::history);
             }
         }
-        Cmd::Diff { a, b, path, stat } => {
+        Cmd::Diff {
+            a,
+            b,
+            path,
+            stat,
+            ignore,
+        } => {
             let (a, b) = (c.resolve(&a).await?, c.resolve(&b).await?);
             let content = !stat && !out.quiet;
+            let mut patterns = p.cfg.diff.ignore.clone();
+            patterns.extend(ignore);
             let v = c
                 .post(
                     "/v1/diff",
-                    json!({"a": a, "b": b, "path": path, "content": content}),
+                    json!({"a": a, "b": b, "path": path, "content": content, "ignore": patterns}),
                 )
                 .await?;
             let changed = v["changes"].as_array().is_some_and(|c| !c.is_empty());

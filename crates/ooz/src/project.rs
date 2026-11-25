@@ -58,6 +58,18 @@ pub struct Config {
     /// USD per 1M tokens by `provider/model` (as in `--model`), for providers whose responses carry no cost.
     #[serde(default)]
     pub prices: BTreeMap<String, ooz_proxy::Price>,
+    #[serde(default)]
+    pub diff: DiffCfg,
+}
+
+/// `[diff]`: what `ooz diff` leaves out besides its built-in list.
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+pub struct DiffCfg {
+    /// Patterns like .gitignore's: `*.log` (a name anywhere), `node_modules/` (a directory anywhere), `/work/build`
+    /// (a path in the machine).
+    #[serde(default)]
+    pub ignore: Vec<String>,
 }
 
 #[derive(Deserialize, Default)]

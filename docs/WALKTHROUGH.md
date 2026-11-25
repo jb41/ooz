@@ -191,6 +191,7 @@ ooz label main <best node>
 ooz label                              # all labels
 ooz diff $N1 main --stat               # files the winner added, modified or deleted since N1
 ooz diff $N1 main csvsum.sh            # the agent's change to one file, as a unified diff
+ooz diff $N1 main --stat --ignore '*.bats'   # leave out the tests the agents added ([diff] ignore in ooz.toml: always)
 ooz lineage main
 ooz ls
 ooz log --kind note

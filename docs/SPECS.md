@@ -98,6 +98,11 @@ api = "openai-chat"                   # the format it speaks to the proxy
 files = []                            # local files, copied to /judge/<file name>
 command = "…"                         # required; the last stdout line with a JSON object holding "score" is the verdict
 timeout = "10m"
+
+[diff]                                # what `ooz diff` leaves out, on top of its built-in list (pseudo filesystems,
+ignore = []                           # ooz's session files, /etc/hostname, /etc/hosts, /etc/resolv.conf, __pycache__)
+                                      # and of `ooz diff --ignore`: "*.log" a name anywhere, "node_modules/" a
+                                      # directory anywhere, "/work/build" a path in the machine; * and ? as in globs
 ```
 
 The same recipe, harness and judge tables can live in their own files: `--recipe path.toml`, `--harness path.toml`,

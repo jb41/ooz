@@ -334,6 +334,7 @@ fn every_ooz_toml_key_is_documented() {
         ("harnesses.NAME", fields::<HarnessCfg>()),
         ("judges.NAME", fields::<JudgeCfg>()),
         ("prices", fields::<ooz_proxy::Price>()),
+        ("diff", fields::<crate::project::DiffCfg>()),
     ];
     let docs = [
         ("ooz help ooz.toml", help::topic("ooz.toml").unwrap().text()),

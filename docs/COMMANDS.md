@@ -665,6 +665,9 @@ Options:
       --stat
           Only the changed files: A added, M modified, D deleted, then a count
 
+      --ignore <PATTERN>
+          Leave out files that match (repeatable), on top of [diff] ignore in ooz.toml: `*.log` a name anywhere, `node_modules/` a directory anywhere, `/work/build` a path in the machine
+
   -h, --help
           Print help (see a summary with '-h')
 
