@@ -210,6 +210,14 @@ system prompt. No tuning for a kind of task (prompt, command timeout, format-err
 suffered from mini's defaults (30 s per command, 3 format errors in a row end the session): someone who picks the
 preset expects mini's behavior. A project that wants other settings can define its own `[harnesses.NAME]`.
 
+The ooz wiring in the system prompt is one line since 2026-11-25: "Other agents work in copies of this machine; run
+`ooz-bridge --skill` to learn how to work with them" (before: the `post`, `read` and `whoami` syntax). Tested on
+csvsum with DeepSeek V4.1 Flash, 4 sessions per prompt, about $0.35 in all: with a task that does not ask for it, no
+agent used the bridge under either prompt (the reasoning shows they noticed it and judged it optional); with a task
+that asks to share findings on `#csv`, every agent read the channel and posted under both prompts, and under the
+one-line prompt all 4 ran `ooz-bridge --skill` first (1 of 4 with the old prompt). Every session passed the hidden
+tests. So the task decides whether agents talk, and the manual in the binary is enough to show them how.
+
 ## RAM freeze on E2B works (tested 2026-11-24)
 
 The test milestone 2 waited for. A standalone script on E2B SDK 2.64.0 and the `base` template (2 vCPU, 512 MiB, 57 MiB

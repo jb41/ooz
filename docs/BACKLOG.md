@@ -37,14 +37,6 @@ need only the address. If Embed cannot size sandboxes or copy them, then Incus, 
 keeps memory. A KVM server costs money: renting one waits for Michał's OK. When a service passes, add it to
 `ooz help backends`, docs/SPECS.md, docs/WALKTHROUGH.md and docs/SUPPORT.md (what the server needs and what passed).
 
-## Shorter session prompt once small models read `ooz-bridge --skill` (from the --skill work, 2026-11-25)
-
-`ooz --skill`, `ooz-bridge --skill` and a full `ooz-bridge --help` are built (2026-11-25). The mini-swe-agent preset's
-system prompt (`crates/ooz/src/presets/mini-ooz.yaml`) still names `post`, `read` and `whoami` and now also points at
-`ooz-bridge --skill`. Agreed on 2026-11-24: the prompt shrinks to one line ("other agents work in copies of this
-machine; run `ooz-bridge --skill` to learn how to work with them") once a run shows that small models actually run it.
-That check costs a run (cents), so it waits for Michał's OK.
-
 ## Graph reads for agents in `ooz-bridge` (agreed 2026-11-23, Michał)
 
 Agents in machines can ask the store the questions a person asks with `ooz lineage`, `ooz ls` and `board.sh`:

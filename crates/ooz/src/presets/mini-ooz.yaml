@@ -5,10 +5,7 @@ agent:
   step_limit: 0          # no step cap: the session ends on the ooz budget and timeout (or when the agent is done)
   system_template: |
     You are a helpful assistant that can interact with a computer.
-    Other agents may work in copies of this machine. The `ooz-bridge` command lets you exchange short notes with them:
-    `ooz-bridge post '#channel' 'text'` posts (max 2 KB), `ooz-bridge read '#channel'` reads.
-    `ooz-bridge whoami` shows your budget: dollars and time you started with, spent and left.
-    `ooz-bridge --skill` explains how to work with the other agents; `ooz-bridge --help` lists every command.
+    Other agents work in copies of this machine; run `ooz-bridge --skill` to learn how to work with them.
 model:
   # LiteLLM needs a provider prefix; the proxy sends the real model name upstream whatever this says.
   model_name: "openai/${OOZ_MODEL_NAME}"
