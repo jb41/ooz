@@ -41,6 +41,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/v1/sessions", get(sessions))
         .route("/v1/sessions/{id}", get(session))
         .route("/v1/sessions/{id}/stop", post(stop_session))
+        .route("/v1/sessions/{id}/sleep", post(sleep_session))
         .route("/v1/labels", get(labels))
         .route("/v1/labels/{name}", put(put_label))
         .route("/v1/notes", post(post_note).get(get_notes))
@@ -182,6 +183,57 @@ async fn stop_session(
     }
     l.stop_requested = true;
     Ok(Json(json!({"session": id, "stopping": true})))
+}
+
+/// `ooz sleep`: end the session with the machine's memory frozen too; a session from the node it writes wakes the
+/// processes where they stopped. Only backends whose machines keep memory (`caps().ram_snapshot`).
+async fn sleep_session(
+    State(app): S,
+    h: HeaderMap,
+    Path(id): Path<String>,
+) -> ApiResult<Json<Value>> {
+    app.check_project(&h)?;
+    let backend = {
+        let live = app.live.lock().unwrap_or_else(|e| e.into_inner());
+        let l = live
+            .get(&id)
+            .ok_or_else(|| ApiError::not_found("no live session with this id"))?;
+        if l.pending.is_some() {
+            return Err(ApiError::new(
+                StatusCode::CONFLICT,
+                "conflict",
+                "its machine could not be frozen; `ooz stop` tries again",
+            ));
+        }
+        if l.status != "running" {
+            return Err(ApiError::new(
+                StatusCode::CONFLICT,
+                "conflict",
+                format!("the session is {}, not running", l.status),
+            ));
+        }
+        l.backend.clone()
+    };
+    let pool = app.pool(&backend)?;
+    if pool.caps().await?["ram_snapshot"] != true {
+        return Err(ApiError::new(
+            StatusCode::NOT_IMPLEMENTED,
+            "unsupported",
+            format!(
+                "backend {backend} keeps only the disk, so a machine cannot sleep with its memory; `ooz stop` freezes \
+                 the disk. Memory: e2b, daytona, freestyle, morph, podman\n→ ooz help backends"
+            ),
+        ));
+    }
+    let mut live = app.live.lock().unwrap_or_else(|e| e.into_inner());
+    let l = live
+        .get_mut(&id)
+        .ok_or_else(|| ApiError::not_found("no live session with this id"))?;
+    l.sleep_requested = true;
+    l.stop_requested = true;
+    Ok(Json(
+        json!({"session": id, "sleeping": true, "relay": l.relay}),
+    ))
 }
 
 // ---------- read ----------

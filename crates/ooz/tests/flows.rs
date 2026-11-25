@@ -158,6 +158,7 @@ fn main() {
     watching(&p, &n0);
     error_kinds(&p, &n0);
     freeze_failures(&p, &n0);
+    sleep_and_wake(&p, &n0);
     concurrency(&p, &n0);
     rejected_field(&p, &up, &n0);
     prices_and_reload(&p, &n0);
@@ -804,6 +805,81 @@ fn freeze_failures(p: &Project, n0: &str) {
     );
 }
 
+/// `ooz sleep` freezes the machine's memory too, and a session from that node wakes the same process where it stopped
+/// (M2.md step 4). The fake world keeps "memory" by stopping the machine's processes and moving the machine.
+fn sleep_and_wake(p: &Project, n0: &str) {
+    let lines = |f: &PathBuf| -> Vec<u64> {
+        std::fs::read_to_string(f)
+            .unwrap_or_default()
+            .lines()
+            .filter_map(|l| l.trim().parse().ok())
+            .collect()
+    };
+    let wait_for = |f: &PathBuf, n: usize| {
+        let t0 = Instant::now();
+        while lines(f).len() < n && t0.elapsed() < Duration::from_secs(20) {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    };
+    let count_log = |session: &str| -> PathBuf {
+        let m = p.json(&["show", session])["start"]["sandbox"]
+            .as_str()
+            .unwrap_or("")
+            .to_string();
+        p.root
+            .join(".fake-world/machines")
+            .join(m)
+            .join("work/count.log")
+    };
+    // The harness's state lives only in its memory: a counter that appends to count.log.
+    let task = "i=0; while [ $i -lt 2000 ]; do i=$((i+1)); echo $i >> count.log; sleep 0.05; done";
+    let s1 = p.ok(&["run", n0, "--task", task, "-d", "-q"]);
+    let s1 = s1.trim();
+    let f1 = count_log(s1);
+    wait_for(&f1, 10);
+    assert!(p.ok(&["sleep", s1]).contains("goes to sleep"));
+    let r = p.json(&["wait", s1]);
+    assert!(r[0]["reason"] == "sleep" && r[0]["node"].is_string(), "{r}");
+    let node = r[0]["node"].as_str().unwrap().to_string();
+    let shown = p.json(&["show", &node]);
+    assert!(
+        shown.to_string().contains(r#""holds":["disk","ram"]"#)
+            && shown.to_string().contains(r#""proc":"#),
+        "{shown}"
+    );
+    assert!(p.ok(&["show", &node]).contains("asleep: disk+memory"));
+    let asleep = lines(&f1);
+    std::thread::sleep(Duration::from_millis(400));
+    assert_eq!(lines(&f1), asleep, "asleep: the process does not run");
+    let code = |args: &[&str]| p.run(args).status.code();
+    assert_eq!(
+        code(&["run", &node, "--task", "start over"]),
+        Some(6),
+        "the harness already has its task"
+    );
+    // Waking: the same process counts on from where it stopped.
+    let s2 = p.ok(&["run", &node, "-d", "-q"]);
+    let s2 = s2.trim();
+    assert_eq!(p.json(&["show", s2])["start"]["data"]["resume"], true);
+    let f2 = count_log(s2);
+    wait_for(&f2, asleep.len() + 10);
+    let after = lines(&f2);
+    let expected: Vec<u64> = (1..=after.len() as u64).collect();
+    assert_eq!(
+        after,
+        expected,
+        "one counter, no restart: {} lines before the sleep",
+        asleep.len()
+    );
+    assert!(after.len() > asleep.len() + 5);
+    p.ok(&["stop", s2]);
+    let r = p.json(&["wait", s2]);
+    assert_eq!(r[0]["reason"], "killed", "{r}");
+    println!(
+        "ok   sleep and wake: ooz sleep keeps the memory; ooz run wakes the same process where it stopped; no --task"
+    );
+}
+
 /// Many sessions recording calls while ps, show and log poll (the 2026-11-20 deadlock froze exactly this).
 fn concurrency(p: &Project, n0: &str) {
     let ids = p.ok(&[
@@ -1255,6 +1331,13 @@ fn docker_smoke() {
         "the whole disk has no other changes (no Docker noise)"
     );
     println!("ok   docker diff: the child's one added file, also over the whole disk");
+    let o = p.run(&["sleep", stop.trim(), "--json"]);
+    let e: Value = serde_json::from_slice(&o.stderr).unwrap_or_default();
+    assert!(
+        o.status.code() == Some(9) && e["error"]["kind"] == "unsupported",
+        "docker keeps only the disk: {e}"
+    );
+    println!("ok   docker sleep: refused as unsupported (exit 9); docker keeps only the disk");
     p.ok(&["stop", stop.trim()]);
     let k = p.json(&["wait", stop.trim()]);
     assert_eq!(k[0]["reason"], "killed", "{k}");
@@ -1707,6 +1790,17 @@ mod fake_world {
         root.join(path.trim_start_matches('/'))
     }
 
+    /// Process groups of a machine's spawned processes.
+    fn pids(root: &Path) -> Vec<i32> {
+        std::fs::read_dir(at(root, "/var/lib/ooz/proc"))
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|e| e.path().extension().is_some_and(|x| x == "pid"))
+            .filter_map(|e| std::fs::read_to_string(e.path()).ok()?.trim().parse().ok())
+            .collect()
+    }
+
     fn sh(root: &Path, cmd: &str, p: &Value) -> Command {
         let wd = at(root, p["workdir"].as_str().unwrap_or("/"));
         let _ = std::fs::create_dir_all(&wd);
@@ -1735,7 +1829,7 @@ mod fake_world {
     fn handle(base: &Path, method: &str, p: &Value) -> R {
         match method {
             "caps" => Ok(
-                json!({"backend": "fake", "disk_snapshot": true, "ram_snapshot": false, "fork_max": 64,
+                json!({"backend": "fake", "disk_snapshot": true, "ram_snapshot": true, "fork_max": 64,
                                "screen": false, "gpu": false, "os": ["linux"], "arch": "fake"}),
             ),
             "create" => {
@@ -1800,13 +1894,18 @@ mod fake_world {
                 std::fs::write(f("out"), "").unwrap();
                 std::fs::write(f("err"), "").unwrap();
                 let q = |s: &str| format!("'{}'", s.replace('\'', "'\\''"));
+                // Paths relative to the workdir: a machine woken from a "memory" snapshot is the same directory
+                // under another name, and the wrapper's working directory moves with it.
+                let wd = p["workdir"].as_str().unwrap_or("/").trim_matches('/');
+                let up = "../".repeat(wd.split('/').filter(|c| !c.is_empty()).count());
+                let r = |ext: &str| format!("{up}var/lib/ooz/proc/{proc}.{ext}");
                 let wrapper = format!(
                     "sh -c {} < {} > {} 2> {}; echo $? > {}",
                     q(cmd),
-                    q(&f("in")),
-                    q(&f("out")),
-                    q(&f("err")),
-                    q(&f("exit"))
+                    q(&r("in")),
+                    q(&r("out")),
+                    q(&r("err")),
+                    q(&r("exit"))
                 );
                 let mut child = sh(&root, &wrapper, p)
                     .stdin(Stdio::null())
@@ -1871,15 +1970,28 @@ mod fake_world {
                     let _ = std::fs::write(&fails, (n - 1).to_string());
                     return Err((-32003, "fake freeze failure".into()));
                 }
-                if p["holds"]
+                let ram = p["holds"]
                     .as_array()
-                    .is_some_and(|h| h.iter().any(|x| x == "ram"))
-                {
-                    return Err((-32002, "fake world keeps only the disk".into()));
-                }
+                    .is_some_and(|h| h.iter().any(|x| x == "ram"));
                 let snap = new_id("s");
                 copy(&root, &base.join("snapshots").join(&snap))?;
-                Ok(json!({"snapshot": snap, "holds": ["disk"]}))
+                if !ram {
+                    return Ok(json!({"snapshot": snap, "holds": ["disk"]}));
+                }
+                // "Memory": the machine's processes are stopped and the machine is handed to the snapshot; destroy
+                // leaves it alone, and the first restore moves it under the new name and lets the processes go on.
+                for pid in pids(&root) {
+                    unsafe {
+                        libc::kill(-pid, libc::SIGSTOP);
+                    }
+                }
+                std::fs::write(root.join(".fake-held"), &snap).unwrap();
+                std::fs::write(
+                    base.join("snapshots").join(format!("{snap}.ram")),
+                    root.to_string_lossy().as_bytes(),
+                )
+                .unwrap();
+                Ok(json!({"snapshot": snap, "holds": ["disk", "ram"]}))
             }
             "restore" => {
                 let snap = base
@@ -1888,31 +2000,54 @@ mod fake_world {
                 if !snap.is_dir() {
                     return Err((NOT_FOUND, "no such snapshot".into()));
                 }
+                let ram = snap.with_extension("ram");
+                let held = std::fs::read_to_string(&ram).ok().map(PathBuf::from);
                 let mut lives = Vec::new();
-                for _ in 0..p["n"].as_u64().unwrap_or(1) {
+                for i in 0..p["n"].as_u64().unwrap_or(1) {
                     let live = new_id("m");
-                    copy(&snap, &base.join("machines").join(&live))?;
+                    let dest = base.join("machines").join(&live);
+                    match &held {
+                        // The first copy of a "memory" snapshot is the held machine itself, processes and all.
+                        Some(h) if i == 0 && h.is_dir() => {
+                            std::fs::rename(h, &dest).map_err(|e| (-32003, e.to_string()))?;
+                            let _ = std::fs::remove_file(dest.join(".fake-held"));
+                            let _ = std::fs::remove_file(&ram);
+                            for pid in pids(&dest) {
+                                unsafe {
+                                    libc::kill(-pid, libc::SIGCONT);
+                                }
+                            }
+                        }
+                        // Further copies get the disk; a process cannot be copied here, so theirs count as killed.
+                        Some(_) => {
+                            copy(&snap, &dest)?;
+                            for e in std::fs::read_dir(dest.join("var/lib/ooz/proc"))
+                                .into_iter()
+                                .flatten()
+                                .flatten()
+                            {
+                                if e.path().extension().is_some_and(|x| x == "pid")
+                                    && !e.path().with_extension("exit").exists()
+                                {
+                                    let _ = std::fs::write(e.path().with_extension("exit"), "137");
+                                }
+                            }
+                        }
+                        None => copy(&snap, &dest)?,
+                    }
                     lives.push(live);
                 }
                 Ok(json!({"lives": lives}))
             }
             "destroy" => {
                 let root = machine(base, p)?;
+                if root.join(".fake-held").exists() {
+                    return Ok(json!({})); // a "memory" snapshot holds it
+                }
                 // Stop the machine's processes (each runs in its own process group).
-                for e in std::fs::read_dir(at(&root, "/var/lib/ooz/proc"))
-                    .into_iter()
-                    .flatten()
-                    .flatten()
-                {
-                    if e.path().extension().is_some_and(|x| x == "pid")
-                        && let Ok(pid) = std::fs::read_to_string(e.path())
-                            .unwrap_or_default()
-                            .trim()
-                            .parse::<i32>()
-                    {
-                        unsafe {
-                            libc::kill(-pid, libc::SIGKILL);
-                        }
+                for pid in pids(&root) {
+                    unsafe {
+                        libc::kill(-pid, libc::SIGKILL);
                     }
                 }
                 let _ = std::fs::remove_dir_all(&root);

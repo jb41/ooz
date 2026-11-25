@@ -17,6 +17,7 @@ and exit codes: `ooz help errors`; the manual for agents: `ooz --skill`.
 | [`ooz run`](#ooz-run) | Run the harness from a node; prints the new node when it ends |
 | [`ooz fork`](#ooz-fork) | Run several sessions from one node, optionally with another model or harness |
 | [`ooz stop`](#ooz-stop) | Stop running sessions (they still freeze into nodes) |
+| [`ooz sleep`](#ooz-sleep) | Put running sessions to sleep: disk and memory freeze into a node; `ooz run <node>` wakes it |
 | [`ooz wait`](#ooz-wait) | Watch sessions until they end and print their nodes (starts nothing) |
 | [`ooz judge`](#ooz-judge) | Score nodes with a test command run in fresh copies of their machines |
 | [`ooz label`](#ooz-label) | Point a name at a node, or list names |
@@ -61,6 +62,7 @@ Commands:
   run       Run the harness from a node; prints the new node when it ends
   fork      Run several sessions from one node, optionally with another model or harness
   stop      Stop running sessions (they still freeze into nodes)
+  sleep     Put running sessions to sleep: disk and memory freeze into a node; `ooz run <node>` wakes it
   wait      Watch sessions until they end and print their nodes (starts nothing)
   judge     Score nodes with a test command run in fresh copies of their machines
   label     Point a name at a node, or list names
@@ -459,6 +461,40 @@ Global options:
       --json          Print JSON instead of text
   -q, --quiet         Print only IDs
       --color <WHEN>  Color on a terminal: auto (not with NO_COLOR or TERM=dumb), always or never; --json and -q never are [default: auto] [possible values: auto, always, never]
+```
+
+## ooz sleep
+
+```text
+Put running sessions to sleep: the machine's disk and memory freeze into a node and the machine is destroyed; the session ends with the reason `sleep`. A sleeping agent costs nothing but its snapshot.
+
+`ooz run <node>` (or the label that moved to it) wakes it: the machine comes back with its memory, the harness and its processes continue where they stopped (the same process, not a new start), and the new session gets a new token and a new budget; `ooz fork <node> -n N` wakes N copies. `--task` does not apply: the harness already has its task. Only backends whose machines keep memory: e2b, daytona, freestyle, morph, podman (`ooz help backends`); elsewhere `ooz stop` freezes the disk.
+
+Usage: ooz sleep [OPTIONS] <SESSIONS>...
+
+Arguments:
+  <SESSIONS>...
+          
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+Global options:
+  -C <DIR>
+          Run as if started in DIR
+
+      --json
+          Print JSON instead of text
+
+  -q, --quiet
+          Print only IDs
+
+      --color <WHEN>
+          Color on a terminal: auto (not with NO_COLOR or TERM=dumb), always or never; --json and -q never are
+          
+          [default: auto]
+          [possible values: auto, always, never]
 ```
 
 ## ooz wait

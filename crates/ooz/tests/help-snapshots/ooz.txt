@@ -17,6 +17,7 @@ Commands:
   run       Run the harness from a node; prints the new node when it ends
   fork      Run several sessions from one node, optionally with another model or harness
   stop      Stop running sessions (they still freeze into nodes)
+  sleep     Put running sessions to sleep: disk and memory freeze into a node; `ooz run <node>` wakes it
   wait      Watch sessions until they end and print their nodes (starts nothing)
   judge     Score nodes with a test command run in fresh copies of their machines
   label     Point a name at a node, or list names

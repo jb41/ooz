@@ -13,6 +13,10 @@ release, the commit and when it was built. How releases are made: docs/DECISIONS
   session's token (read from `/run/ooz/session.json`, which now also holds `proxy_url`), reconnects when a freeze has
   dropped the connection and sends a call again when its connection failed before any answer. Machines whose bridge
   has no relay (nodes made before this) talk to the proxy directly, as before.
+- `ooz sleep <session>`: the machine's disk and memory freeze into a node (`asleep: disk+memory` in `ooz show` and
+  `ooz ls`) and the session ends with the reason `sleep`; `ooz run <node>` wakes it: the same processes continue where
+  they stopped, in a new session with a new token and budget. Backends that keep memory (e2b, daytona, freestyle,
+  morph, podman); elsewhere it answers `unsupported` (exit code 9).
 - Built-in harness `hermes`: Hermes Agent 0.23.4 (pinned to the release's commit) as a daemon harness, its model
   through the relay, its API server on `127.0.0.1:8642` in the machine as the channel (`ooz help harnesses`).
 

@@ -245,8 +245,15 @@ docker exec <container> sh -c 'K=$(grep ^API_SERVER_KEY= /root/.hermes/.env | cu
   -d "{\"model\": \"hermes-agent\", \"messages\": [{\"role\": \"user\", \"content\": \"Say ready\"}]}"'
 ```
 
-On E2B give the machine 2 GiB: `[backends.e2b] memory_mb = 2048`. Sleeping with its memory and waking on an alarm or
-a message is milestone 2 (docs/M2.md).
+On E2B give the machine 2 GiB: `[backends.e2b] memory_mb = 2048`. There Hermes can sleep with its memory and wake:
+
+```sh
+ooz sleep <session>        # disk and memory freeze into a node (`asleep: disk+memory` in ooz show); the label moves
+ooz run hermes-1 -d        # wakes it in a few seconds: the same Hermes process (same PID), a new session and token
+```
+
+On Docker `ooz sleep` answers `unsupported` (exit code 9): Docker keeps only the disk. Waking by itself on an alarm or
+a message comes next in milestone 2 (docs/M2.md).
 
 ## Try: the proxy is down
 

@@ -45,8 +45,20 @@ pub fn node_line(n: &Value) -> String {
         .as_array()
         .map(|a| a.iter().filter_map(Value::as_str).collect())
         .unwrap_or_default();
+    let changed = n
+        .pointer("/data/changed")
+        .map(|c| format!("  changed {c}"))
+        .unwrap_or_default();
+    let asleep = if n["world"]["holds"]
+        .as_array()
+        .is_some_and(|h| h.iter().any(|x| x == "ram"))
+    {
+        format!("  {}", crate::color::cyan("asleep: disk+memory"))
+    } else {
+        String::new()
+    };
     format!(
-        "{}  {:<6} {}  by {}  model {}  harness {}{}{}",
+        "{}  {:<6} {}  by {}  model {}  harness {}{}{changed}{asleep}",
         s(n, "/id"),
         s(n, "/op"),
         time(s(n, "/id")),
@@ -62,9 +74,6 @@ pub fn node_line(n: &Value) -> String {
         } else {
             format!("  from {}", parents.join(","))
         },
-        n.pointer("/data/changed")
-            .map(|c| format!("  changed {c}"))
-            .unwrap_or_default(),
     )
 }
 

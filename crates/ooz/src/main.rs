@@ -174,6 +174,20 @@ keeps running the build it started with: after a new build, `ooz down && ooz up 
         #[arg(required = true)]
         sessions: Vec<String>,
     },
+    /// Put running sessions to sleep: disk and memory freeze into a node; `ooz run <node>` wakes it
+    #[command(
+        long_about = "Put running sessions to sleep: the machine's disk and memory freeze into a node and the machine \
+is destroyed; the session ends with the reason `sleep`. A sleeping agent costs nothing but its snapshot.\n\n\
+`ooz run <node>` (or the label that moved to it) wakes it: the machine comes back with its memory, the harness and \
+its processes continue where they stopped (the same process, not a new start), and the new session gets a new \
+token and a new budget; `ooz fork <node> -n N` wakes N copies. `--task` does not apply: the harness already has \
+its task. Only backends whose machines keep memory: e2b, daytona, freestyle, morph, podman (`ooz help backends`); \
+elsewhere `ooz stop` freezes the disk."
+    )]
+    Sleep {
+        #[arg(required = true)]
+        sessions: Vec<String>,
+    },
     /// Watch sessions until they end and print their nodes (starts nothing)
     #[command(
         long_about = "Watch sessions until they end and print the node each one wrote.\n\n\
@@ -1473,6 +1487,35 @@ async fn command(p: &Project, c: &Client, out: &Out, cmd: Cmd) -> Result<()> {
                             );
                         } else {
                             println!("stopping session {id} (it freezes into a node)");
+                        }
+                    }
+                },
+            );
+        }
+        Cmd::Sleep { sessions } => {
+            let mut res = Vec::new();
+            for s in split_ids(sessions) {
+                res.push(
+                    c.post(&format!("/v1/sessions/{s}/sleep"), json!({}))
+                        .await?,
+                );
+            }
+            let v = Value::Array(res);
+            out.show(
+                &v,
+                |v| ids_of(v, "/session"),
+                |v| {
+                    for s in v.as_array().into_iter().flatten() {
+                        let id = s["session"].as_str().unwrap_or("");
+                        println!(
+                            "session {id} goes to sleep: its disk and memory freeze into a node (`ooz wait {id}` \
+prints it; `ooz run <node>` wakes it)"
+                        );
+                        if s["relay"] == false {
+                            println!(
+                                "  warning: it runs without the model relay (its machine's bridge is older), so after \
+a wake its model calls carry the old token and fail"
+                            );
                         }
                     }
                 },

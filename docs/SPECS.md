@@ -21,6 +21,8 @@ Every `ooz` command finds the project by walking up from the current directory (
 |---|---|---|
 | `ooz create` (once) | start a machine from `image`, create `workdir`, copy `files`, run `setup`, run `harness.install`, upload `ooz-bridge`, freeze the disk into a node | recipe, harness |
 | every session (`run`, `fork`) | restore the node's disk into a new machine, set the variables below, copy the harness `files` (with `${OOZ_…}` filled), copy the session's `--file LOCAL:PATH` files (as they are), run `harness.command` in `workdir` | harness, the node's model, `ooz run` / `ooz fork` flags |
+| `ooz sleep` | freeze the disk and the memory into a node (`holds: ["disk", "ram"]`, `data.proc` = the harness process, `data.relay`), stop reason `sleep`, destroy the machine (backends that keep memory) | – |
+| a session from a node that holds memory (a wake) | restore the machine with its memory: the processes continue; rewrite `/run/ooz/session.json` with the new session's token (the relay sends it), copy `--file` files, watch the same harness process; `--task` is refused | the node |
 | a session ends | freeze the disk into a node, write the stop record, destroy the machine; a failed freeze is tried three times, then the machine is kept and the session stays open as `freeze failed` until `ooz stop` or the next `ooz up` freezes it | – |
 | `ooz judge` | restore the node's disk into a fresh machine, copy the judge files to `/judge/`, run `judge.command` in `workdir` | judge |
 

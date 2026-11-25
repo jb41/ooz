@@ -299,6 +299,20 @@ pub async fn fork(app: &Arc<App>, node_id: &str, req: ForkReq) -> ApiResult<Valu
     if let Some(h) = req.overrides.as_ref().and_then(|o| o.harness.as_ref()) {
         check_reserved(&h.env, "the harness env")?;
     }
+    if holds_ram(&parent) {
+        if req.task.is_some() || req.stdin.is_some() {
+            return Err(ApiError::invalid(
+                "this node holds a sleeping agent's memory: a session from it wakes the harness where it stopped, \
+                 which already has its task; to start a fresh harness on its disk, fork it with --harness",
+            ));
+        }
+        if req.overrides.as_ref().is_some_and(|o| o.model.is_some()) {
+            return Err(ApiError::invalid(
+                "this node holds a sleeping agent's memory: the process in it keeps its model; fork it with \
+                 --harness to start a fresh harness with another model",
+            ));
+        }
+    }
     app.check_proxy_up().await?;
     let mut base = parent.clone();
     let mut fork_node = None;
@@ -364,6 +378,13 @@ pub async fn fork(app: &Arc<App>, node_id: &str, req: ForkReq) -> ApiResult<Valu
     Ok(json!({"fork_node": fork_node, "sessions": sessions}))
 }
 
+/// A node that holds a machine's memory (a sleeping agent): a session from it resumes the processes.
+fn holds_ram(node: &Node) -> bool {
+    node.world
+        .as_ref()
+        .is_some_and(|w| w.holds.iter().any(|h| h == "ram"))
+}
+
 pub struct SessionOpts {
     pub env: Map<String, Value>,
     pub task: Option<String>,
@@ -418,6 +439,7 @@ async fn start_session(app: &Arc<App>, node: Node, opts: SessionOpts) -> ApiResu
             "env": opts.env.keys().collect::<Vec<_>>(),
             "files": opts.files.keys().collect::<Vec<_>>(),
             "why": opts.why,
+            "resume": holds_ram(&node),
         })),
     };
     if let Err(e) = app.append(Record::Session(start)) {
@@ -443,6 +465,8 @@ async fn start_session(app: &Arc<App>, node: Node, opts: SessionOpts) -> ApiResu
             calls: 0,
             status: "starting".into(),
             stop_requested: false,
+            sleep_requested: false,
+            relay: false,
             agent: opts.advance.clone(),
             posts: Vec::new(),
             pending: None,
@@ -459,7 +483,12 @@ async fn start_session(app: &Arc<App>, node: Node, opts: SessionOpts) -> ApiResu
         opts.limits.timeout_s
     );
 
-    match launch(app, &pool, &node, &world, &sandbox, &sid, &token, &opts).await {
+    let started = if holds_ram(&node) {
+        resume(app, &pool, &node, &world, &sandbox, &sid, &token, &opts).await
+    } else {
+        launch(app, &pool, &node, &world, &sandbox, &sid, &token, &opts).await
+    };
+    match started {
         Ok(proc) => {
             tracing::info!(
                 "session {sl}: harness running in machine {}; its model calls go through the proxy",
@@ -488,6 +517,68 @@ async fn start_session(app: &Arc<App>, node: Node, opts: SessionOpts) -> ApiResu
         }
     }
     Ok(sid)
+}
+
+/// Wake a sleeping agent: its machine was restored from a node that holds memory, so the harness and the relay run
+/// again where they stopped. Nothing is started: the session file gets the new session's token (the relay sends it
+/// from the next call on) and the daemon watches the same harness process. Files of `--file` are copied in.
+#[allow(clippy::too_many_arguments)]
+async fn resume(
+    app: &Arc<App>,
+    pool: &Pool,
+    node: &Node,
+    world: &WorldRef,
+    sandbox: &str,
+    sid: &str,
+    token: &str,
+    opts: &SessionOpts,
+) -> ApiResult<String> {
+    let proc = node
+        .data
+        .get("proc")
+        .and_then(Value::as_str)
+        .ok_or_else(|| ApiError::invalid("this node holds memory but names no harness process"))?
+        .to_string();
+    let relay = node
+        .data
+        .get("relay")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let (daemon_url, proxy_url) = app.public_urls(&world.backend);
+    let session_json = json!({
+        "daemon_url": daemon_url, "proxy_url": proxy_url, "session_token": token, "session_id": sid,
+        "node_id": node.id, "agent": opts.advance,
+    });
+    pool.write(
+        sandbox,
+        "/run/ooz/session.json",
+        serde_json::to_string_pretty(&session_json)?.as_bytes(),
+        Some("644"),
+    )
+    .await?;
+    for (path, v) in &opts.files {
+        let (bytes, mode) = file_bytes(app, v)?;
+        pool.write(sandbox, path, &bytes, mode.as_deref()).await?;
+    }
+    if let Some(l) = app
+        .live
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get_mut(sid)
+    {
+        l.relay = relay;
+    }
+    tracing::info!(
+        "session {}: woke node {}: the harness (proc {proc}) continues where it slept{}",
+        short_id(sid),
+        node.id,
+        if relay {
+            "; the relay sends the new token"
+        } else {
+            "; no relay in this machine, so its model calls carry the old token and fail"
+        }
+    );
+    Ok(proc)
 }
 
 /// The model relay in every machine (`ooz-bridge relay`, docs/M2.md step 2): the harness's model address.
@@ -589,6 +680,14 @@ async fn launch(
     .await?;
     let model_url = if start_relay(pool, sandbox, sid).await {
         ooz.insert("OOZ_RELAY_URL".into(), json!(RELAY_URL));
+        if let Some(l) = app
+            .live
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get_mut(sid)
+        {
+            l.relay = true;
+        }
         RELAY_URL.to_string()
     } else {
         proxy_url.clone()
@@ -669,19 +768,25 @@ async fn monitor(
     let mut errors = 0;
     let (exit, reason, error) = loop {
         tokio::time::sleep(Duration::from_millis(1500)).await;
-        let (wall_over, stop, budget_over) = {
+        let (wall_over, stop, sleep, budget_over) = {
             let live = app.live.lock().unwrap_or_else(|e| e.into_inner());
             match live.get(&sid) {
                 Some(l) => (
                     l.started.elapsed().as_secs() > l.limits.timeout_s,
                     l.stop_requested,
+                    l.sleep_requested,
                     l.limits.spent(l.spent_usd, l.calls),
                 ),
                 None => return,
             }
         };
         if stop {
-            break (None, StopReason::Killed, None);
+            let reason = if sleep {
+                StopReason::Sleep
+            } else {
+                StopReason::Killed
+            };
+            break (None, reason, None);
         }
         if wall_over {
             break (None, StopReason::Limit, Some("wall time limit".to_string()));
@@ -781,7 +886,7 @@ async fn finish(
     advance: Option<String>,
 ) {
     set_status(app, sid, "stopping");
-    let Some((sandbox, token, started, heads, spent, calls, backend)) = ({
+    let Some((sandbox, token, started, heads, spent, calls, backend, relay)) = ({
         let live = app.live.lock().unwrap_or_else(|e| e.into_inner());
         live.get(sid).map(|l| {
             (
@@ -792,10 +897,17 @@ async fn finish(
                 l.spent_usd,
                 l.calls,
                 l.backend.clone(),
+                l.relay,
             )
         })
     }) else {
         return;
+    };
+    // A sleep keeps the memory too: the processes continue when a session wakes the node.
+    let holds_wanted: &[&str] = if reason == StopReason::Sleep {
+        &["disk", "ram"]
+    } else {
+        &["disk"]
     };
     let sl = short_id(sid);
     tracing::info!(
@@ -828,7 +940,7 @@ async fn finish(
     let mut node_id = None;
     let mut attempt = 0;
     let frozen = loop {
-        match pool.freeze(&sandbox, &["disk"]).await {
+        match pool.freeze(&sandbox, holds_wanted).await {
             Ok(v) => break Ok(v),
             Err(e) if attempt < FREEZE_PAUSES_S.len() => {
                 tracing::warn!(
@@ -870,6 +982,21 @@ async fn finish(
         }
     };
     let mut error = error;
+    let with_ram = holds.iter().any(|h| h == "ram");
+    // A node that holds memory records the harness process to keep watching when it wakes, and whether that process
+    // reaches the model through the relay (without it a woken process keeps the old, revoked token).
+    let mut node_data = Data::new();
+    let mut reason = reason;
+    if with_ram {
+        node_data.insert("proc".into(), json!(proc));
+        node_data.insert("relay".into(), json!(relay));
+    } else if reason == StopReason::Sleep {
+        reason = StopReason::Killed;
+        error = Some(format!(
+            "{}the backend kept only the disk, so the session was stopped instead of put to sleep",
+            error.map(|e| format!("{e}; ")).unwrap_or_default()
+        ));
+    }
     let recipe = from
         .world
         .as_ref()
@@ -890,7 +1017,7 @@ async fn finish(
             holds,
             recipe,
         }),
-        data: Data::new(),
+        data: node_data,
     };
     match app.append(Record::Node(Box::new(node.clone()))) {
         Ok(_) => {
@@ -1458,6 +1585,12 @@ pub async fn rescue_open_sessions(app: Arc<App>) {
                 calls,
                 status: "rescuing".into(),
                 stop_requested: false,
+                sleep_requested: false,
+                relay: node
+                    .data
+                    .get("relay")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(true),
                 agent: advance.clone(),
                 posts: Vec::new(),
                 pending: None,

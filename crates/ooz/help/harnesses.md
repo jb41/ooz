@@ -34,7 +34,9 @@ It needs about 2 GiB of machine memory: on E2B `[backends.e2b] memory_mb = 2048`
 
 ```sh
 ooz create --harness hermes --label hermes-1
-ooz run hermes-1 -d --timeout 2h -e HERMES_TIMEZONE=Europe/Warsaw
+S=$(ooz run hermes-1 -d -q --timeout 2h -e HERMES_TIMEZONE=Europe/Warsaw)
+ooz sleep $S          # disk and memory freeze into a node; the label moves to it (backends that keep memory)
+ooz run hermes-1 -d   # wakes it: the same Hermes process, its memory and conversations, a new session and token
 ```
 
 ## Your own: `[harnesses.NAME]`
@@ -90,6 +92,7 @@ change existing nodes.
 | `exit` | `command` exited (its exit code is in the stop record) |
 | `limit` | wall time (`--timeout`), budget (`--budget`) or 300 model calls spent |
 | `killed` | `ooz stop <session>` |
+| `sleep` | `ooz sleep <session>`: the disk and the memory froze into a node; `ooz run <node>` wakes the same processes where they stopped (backends that keep memory) |
 | `error` | the harness could not start, or the machine failed |
 | `lost` | the daemon restarted while the session ran and could not re-attach it (below); the machine is frozen as it was |
 

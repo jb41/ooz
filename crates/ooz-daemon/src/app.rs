@@ -119,6 +119,10 @@ pub struct Live {
     pub calls: u64,
     pub status: String,
     pub stop_requested: bool,
+    /// `ooz sleep`: end with the machine's memory frozen too (stop reason `sleep`).
+    pub sleep_requested: bool,
+    /// Whether the harness reaches the model through the relay (a woken process needs it for the new token).
+    pub relay: bool,
     pub agent: Option<String>,
     pub posts: Vec<Instant>,
     /// Set when the session's end could not freeze the machine: the machine is kept and the end waits here until
