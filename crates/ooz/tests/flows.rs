@@ -132,6 +132,7 @@ fn main() {
     stop_reasons_and_proxy(&p, &up, &n0);
     fork_judge_label(&p);
     concurrency(&p, &n0);
+    rejected_field(&p, &up, &n0);
     prices_and_reload(&p, &n0);
     pin_warning(&p, &n0);
     down_and_reattach(&p, &n0);
@@ -478,6 +479,54 @@ fn concurrency(p: &Project, n0: &str) {
         );
     }
     println!("ok   concurrency: 8 sessions × 3 calls while {polls} ps/show/log polls ran");
+}
+
+/// A provider that rejects a message field by name (Groq and reasoning_content): the proxy drops it, sends the
+/// call again once, and leaves it out of every later request to that upstream.
+fn rejected_field(p: &Project, up: &Upstream, n0: &str) {
+    let s = p
+        .ok(&[
+            "fork",
+            n0,
+            "--model",
+            "strict/strict-model",
+            "--task",
+            "sh call.sh plain reasoning && sh call.sh plain reasoning",
+            "-d",
+            "-q",
+        ])
+        .trim()
+        .to_string();
+    let r = p.json(&["wait", &s]);
+    assert_eq!(
+        (r[0]["reason"].as_str(), r[0]["calls"].as_u64()),
+        (Some("exit"), Some(2)),
+        "{r}"
+    );
+    let reqs = up.requests.lock().unwrap().clone();
+    let strict: Vec<&Value> = reqs
+        .iter()
+        .filter(|q| q["body"]["model"] == "strict-model")
+        .collect();
+    let with = strict
+        .iter()
+        .filter(|q| q["body"].to_string().contains("reasoning_content"))
+        .count();
+    assert_eq!(
+        (strict.len(), with),
+        (3, 1),
+        "rejected once, retried, then left out: {strict:?}"
+    );
+    let log = std::fs::read_to_string(p.root.join(".ooz/logs/proxy.log")).unwrap_or_default();
+    assert_eq!(
+        log.matches("rejects the message field(s) reasoning_content")
+            .count(),
+        1,
+        "logged once"
+    );
+    println!(
+        "ok   a field the provider rejects by name: dropped, the call retried once, left out afterwards"
+    );
 }
 
 /// A provider without a cost field: [prices] fill it in and the budget holds; a model without a price gets a warning;
@@ -916,6 +965,10 @@ url = "http://127.1:{upstream}/v1"
 key_env = "LATE_KEY"
 
 # The fake provider says every call was served by "FakeProv".
+[providers.strict]
+url = "http://127.0.0.1:{upstream}/v1"
+key_env = "FAKE_UPSTREAM_KEY"
+
 [providers.pinned]
 url = "http://127.0.0.1:{upstream}/v1"
 key_env = "FAKE_UPSTREAM_KEY"
@@ -936,11 +989,13 @@ params = {{ provider = {{ order = ["fakeprov/fp8"], allow_fallbacks = false }} }
         std::fs::write(
             root.join("call.sh"),
             r#"#!/bin/sh
-# call.sh [stream]: one chat call through the proxy; prints the body, then the HTTP status
+# call.sh [stream] [reasoning]: one chat call through the proxy; prints the body, then the HTTP status.
+# With "reasoning" the earlier assistant message carries reasoning_content, as LiteLLM sends it back.
 s=false; [ "$1" = stream ] && s=true
+r=""; [ "$2" = reasoning ] && r=',"reasoning_content":"earlier thoughts"'
 curl -s -w '\nHTTP %{http_code}\n' "$OPENAI_BASE_URL/chat/completions" \
   -H "Authorization: Bearer $OPENAI_API_KEY" -H 'Content-Type: application/json' \
-  -d "{\"model\":\"x\",\"stream\":$s,\"messages\":[{\"role\":\"user\",\"content\":\"hi $OOZ_SESSION_ID $$\"},{\"role\":\"assistant\",\"content\":\"earlier\",\"provider_specific_fields\":{}},{\"role\":\"user\",\"content\":\"again\"}]}"
+  -d "{\"model\":\"x\",\"stream\":$s,\"messages\":[{\"role\":\"user\",\"content\":\"hi $OOZ_SESSION_ID $$\"},{\"role\":\"assistant\",\"content\":\"earlier\",\"provider_specific_fields\":{}$r},{\"role\":\"user\",\"content\":\"again\"}]}"
 "#,
         )
         .unwrap();
@@ -1093,6 +1148,24 @@ fn answer(mut s: TcpStream, reqs: &Mutex<Vec<Value>>) {
     } else {
         json!({"prompt_tokens": 5, "completion_tokens": 2, "cost": COST})
     };
+    // Models named strict-* answer 400 to reasoning_content, in Groq's words.
+    if body["model"]
+        .as_str()
+        .is_some_and(|m| m.starts_with("strict"))
+        && body["messages"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|m| m.get("reasoning_content").is_some())
+    {
+        let out = r#"{"error":{"message":"'messages.2' : for 'role:assistant' the following must be satisfied[('messages.2' : property 'reasoning_content' is unsupported)]","type":"invalid_request_error"}}"#;
+        let _ = write!(
+            s,
+            "HTTP/1.1 400 Bad Request\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{out}",
+            out.len()
+        );
+        return;
+    }
     let has_tools = body["tools"].as_array().is_some_and(|t| !t.is_empty());
     let after_tool = body["messages"]
         .as_array()

@@ -63,6 +63,8 @@ struct Proxy {
     cache: Mutex<HashMap<String, (Instant, Value)>>,
     /// Sessions already warned that a call was served outside their route's pin (one log line per session).
     warned: Mutex<std::collections::HashSet<String>>,
+    /// Message fields each upstream URL rejected; dropped from every later request to it.
+    rejected: Mutex<HashMap<String, std::collections::BTreeSet<String>>>,
 }
 
 /// The cost of one call: what the response reports (OpenRouter's `usage.cost`, DeepInfra's `usage.estimated_cost`,
@@ -131,6 +133,83 @@ pub fn upstream_request(route: &Value, mut req: Value) -> Value {
         }
     }
     req
+}
+
+/// Fields of the OpenAI Chat message and tool-call shapes. Anything else in a request's messages was added by a
+/// provider (Gemini's `extra_content`) or a client library (`reasoning_content` from LiteLLM).
+const STANDARD_MESSAGE_FIELDS: &[&str] = &[
+    "role",
+    "content",
+    "name",
+    "tool_calls",
+    "tool_call_id",
+    "function_call",
+    "refusal",
+    "audio",
+];
+const STANDARD_TOOL_CALL_FIELDS: &[&str] = &["id", "type", "function", "index"];
+
+/// The extra fields of a request's messages and tool calls that an upstream error names. One rule for every route:
+/// such a field is dropped and the call sent again (Groq and Cerebras reject `reasoning_content`, which LiteLLM
+/// sends back with gpt-oss's earlier answers; other providers use it to continue the reasoning, so it stays where
+/// it is accepted).
+pub fn rejected_fields(req: &Value, error: &str) -> Vec<String> {
+    let mut extra = std::collections::BTreeSet::new();
+    for m in req["messages"].as_array().into_iter().flatten() {
+        for k in m.as_object().into_iter().flatten().map(|(k, _)| k) {
+            if !STANDARD_MESSAGE_FIELDS.contains(&k.as_str()) {
+                extra.insert(k.clone());
+            }
+        }
+        for tc in m["tool_calls"].as_array().into_iter().flatten() {
+            for k in tc.as_object().into_iter().flatten().map(|(k, _)| k) {
+                if !STANDARD_TOOL_CALL_FIELDS.contains(&k.as_str()) {
+                    extra.insert(k.clone());
+                }
+            }
+        }
+    }
+    extra.into_iter().filter(|f| mentions(error, f)).collect()
+}
+
+/// Whether `text` names `word` as a whole identifier (`reasoning` is not named by `reasoning_content`).
+fn mentions(text: &str, word: &str) -> bool {
+    let ident = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    text.match_indices(word).any(|(i, _)| {
+        !text[..i].chars().next_back().is_some_and(ident)
+            && !text[i + word.len()..].chars().next().is_some_and(ident)
+    })
+}
+
+/// Remove fields from every message and tool call of a request.
+pub fn drop_message_fields<'a>(
+    req: &mut Value,
+    fields: impl IntoIterator<Item = &'a String> + Clone,
+) {
+    for m in req
+        .get_mut("messages")
+        .and_then(Value::as_array_mut)
+        .into_iter()
+        .flatten()
+    {
+        if let Some(o) = m.as_object_mut() {
+            for f in fields.clone() {
+                o.remove(f);
+            }
+        }
+        for tc in m
+            .get_mut("tool_calls")
+            .and_then(Value::as_array_mut)
+            .into_iter()
+            .flatten()
+        {
+            if let Some(o) = tc.as_object_mut() {
+                for f in fields.clone() {
+                    o.remove(f);
+                }
+            }
+        }
+    }
 }
 
 fn err(status: StatusCode, kind: &str, msg: &str) -> Response {
@@ -369,7 +448,15 @@ async fn chat(State(p): S, h: HeaderMap, body: Bytes) -> Response {
         .unwrap_or("")
         .trim_end_matches('/')
         .to_string();
-    let req = upstream_request(route, req);
+    let mut req = upstream_request(route, req);
+    let known: Vec<String> = p
+        .rejected
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(&upstream)
+        .map(|s| s.iter().cloned().collect())
+        .unwrap_or_default();
+    drop_message_fields(&mut req, &known);
     let stream = req.get("stream").and_then(Value::as_bool).unwrap_or(false);
     let key_env = route["key_env"].as_str().unwrap_or("");
     let key = p.upstream_key(key_env);
@@ -389,30 +476,56 @@ async fn chat(State(p): S, h: HeaderMap, body: Bytes) -> Response {
             &format!("{key_env} is not set on the proxy (add it to .env; → ooz help providers)"),
         );
     }
-    let t0 = Instant::now();
-    let resp = match p
-        .http
-        .post(format!("{upstream}/chat/completions"))
-        .bearer_auth(if key.is_empty() { "none" } else { &key })
-        .json(&req)
-        .send()
-        .await
-    {
-        Ok(r) => r,
-        Err(e) => {
-            return err(
-                StatusCode::BAD_GATEWAY,
-                "upstream_unreachable",
-                &e.to_string(),
-            );
+    let mut t0 = Instant::now();
+    let mut retried = false;
+    let (resp, status) = loop {
+        let resp = match p
+            .http
+            .post(format!("{upstream}/chat/completions"))
+            .bearer_auth(if key.is_empty() { "none" } else { &key })
+            .json(&req)
+            .send()
+            .await
+        {
+            Ok(r) => r,
+            Err(e) => {
+                return err(
+                    StatusCode::BAD_GATEWAY,
+                    "upstream_unreachable",
+                    &e.to_string(),
+                );
+            }
+        };
+        let status =
+            StatusCode::from_u16(resp.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
+        if status.is_success() {
+            break (resp, status);
         }
-    };
-    let status = StatusCode::from_u16(resp.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
-    if !status.is_success() {
         let text = resp.text().await.unwrap_or_default();
-        tracing::warn!(session = %info["session"], "upstream {status}: {}", text.chars().take(300).collect::<String>());
-        return (status, [(header::CONTENT_TYPE, "application/json")], text).into_response();
-    }
+        let fields = if retried {
+            Vec::new()
+        } else {
+            rejected_fields(&req, &text)
+        };
+        if fields.is_empty() {
+            tracing::warn!(session = %info["session"], "upstream {status}: {}", text.chars().take(300).collect::<String>());
+            return (status, [(header::CONTENT_TYPE, "application/json")], text).into_response();
+        }
+        // The upstream named a field it does not take: drop it from now on and send the call again, once.
+        tracing::warn!(
+            "{upstream} rejects the message field(s) {}; dropped from its requests from now on",
+            fields.join(", ")
+        );
+        p.rejected
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .entry(upstream.clone())
+            .or_default()
+            .extend(fields.iter().cloned());
+        drop_message_fields(&mut req, &fields);
+        retried = true;
+        t0 = Instant::now();
+    };
     let session = info["session"].as_str().unwrap_or("").to_string();
     if !stream {
         let bytes = match resp.bytes().await {
@@ -642,6 +755,7 @@ pub async fn serve(
         reload: cfg.reload,
         cache: Mutex::new(HashMap::new()),
         warned: Mutex::new(std::collections::HashSet::new()),
+        rejected: Mutex::new(HashMap::new()),
     });
     let app = Router::new()
         .route("/v1/chat/completions", post(chat))
@@ -689,6 +803,39 @@ mod tests {
             Some((4.3218e-05, "provider")),
             "DeepInfra"
         );
+    }
+
+    #[test]
+    fn fields_an_upstream_rejects_by_name() {
+        let mut req = json!({"messages": [
+            {"role": "user", "content": "hi"},
+            {"role": "assistant", "content": "x", "reasoning_content": "r",
+             "tool_calls": [{"id": "1", "type": "function", "function": {}, "extra_content": {}}]},
+        ]});
+        let groq = "'messages.2' : for 'role:assistant' the following must be satisfied[('messages.2' : property 'reasoning_content' is unsupported)]";
+        assert_eq!(rejected_fields(&req, groq), ["reasoning_content"]);
+        req["messages"][1]["reasoning"] = json!("r");
+        assert_eq!(
+            rejected_fields(&req, groq),
+            ["reasoning_content"],
+            "a whole name only"
+        );
+        req["messages"][1]
+            .as_object_mut()
+            .unwrap()
+            .remove("reasoning");
+        assert!(
+            rejected_fields(&req, "the content is too long").is_empty(),
+            "standard fields are never dropped"
+        );
+        let fields = rejected_fields(&req, "unknown field extra_content");
+        drop_message_fields(&mut req, &fields);
+        assert!(
+            req["messages"][1]["tool_calls"][0]
+                .get("extra_content")
+                .is_none()
+        );
+        assert_eq!(req["messages"][1]["reasoning_content"], "r");
     }
 
     #[test]
