@@ -100,6 +100,14 @@ conversation as the proxy recorded it, cut to a few lines.
 To decide: `cat` is cheap on Docker (read from the snapshot) but costs a machine start on E2B, unless the daemon keeps
 the files a session changed as blobs when it freezes the node; this is the same work as `ooz diff` (below).
 
+## A failed freeze destroys the machine (found 2026-11-25)
+
+When `freeze` fails at the end of a session, the daemon still destroys the machine, so the agent's work is gone and
+the session ends as `error` without a node. Seen on instabox, whose snapshot stayed "pending" past the plugin's
+30-minute deadline (other snapshots took 14 to 17 minutes that day). Proposal: retry the freeze a few times with a
+pause; if it still fails, keep the machine running, record its id in the stop record, and let `ooz stop <session>`
+(or the next daemon start) try the freeze again; destroy only after a node exists.
+
 ## Colors and bold in the CLI (agreed 2026-11-24, Michał, later)
 
 On by default where it is safe: `ooz diff` (red/green lines like `git diff`), status words in `ps` / `show` / `wait`

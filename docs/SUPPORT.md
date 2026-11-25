@@ -58,7 +58,7 @@ copies, the counter keeps going in both.
 | `modal` | passes, 25 s | passes | no (Modal's memory snapshots end the source) | `MODAL_TOKEN_ID`, `MODAL_TOKEN_SECRET` | |
 | `vercel` | passes, 24 s | passes | no | token, team and project ids; the recipe image in the project's registry (amd64) | a snapshot stops the sandbox; the next call resumes it |
 | `boat` | passes, 169 s (a snapshot takes about 130 s) | passes | no | the $20 plan, past the trial | Docker-in-VM; Docker's data lives in /srv/ooz because boat's snapshots do not keep /var/lib/docker |
-| `instabox` | passes, 208 s | see the end of this file | no | a paid plan (the free one allows one machine) | Docker-in-VM |
+| `instabox` | passes, 208 s | passes, but slowly (below) | no | a paid plan (the free one allows one machine) | Docker-in-VM |
 | `blaxel` | passes up to freeze | – | – | snapshots and fork enabled for the workspace (private preview; asked by email 2026-11-24) | |
 
 ## Bugs the real accounts found (fixed)
@@ -81,5 +81,6 @@ copies, the counter keeps going in both.
 
 ## Still open
 
-- `instabox` real session: its first snapshot stayed "pending" for more than ten minutes (a conformance run took
-  78 s).
+- `instabox` on 2026-11-25: snapshots took 14 to 17 minutes, and one stayed "pending" past the plugin's 30-minute
+  deadline (78 s on 2026-11-24). That session ended without a node, and the daemon destroyed its machine, so its work
+  was lost; see the backlog item "A failed freeze destroys the machine".
