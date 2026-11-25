@@ -61,3 +61,4 @@ Help topics (ooz help <topic>):
   harnesses  the agent program: built-in mini-swe-agent, [harnesses.NAME], how a session ends
   judges     scoring nodes with a test command ([judges.NAME]), the verdict
   variables  OOZ_* and other variables in the machine, who talks to whom
+  errors     error kinds and exit codes (the same in ooz and ooz-bridge), errors as JSON

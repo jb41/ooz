@@ -1,7 +1,7 @@
 //! `ooz help [COMMAND|TOPIC]`: help topics built into the binary, like `gh help <topic>` and `git help <guide>`
 //! (docs/DECISIONS.md, "Documentation lives in the binary"). Topic texts are Markdown files in `crates/ooz/help/`.
 
-use anyhow::{Result, bail};
+use anyhow::Result;
 
 pub struct Topic {
     pub name: &'static str,
@@ -44,6 +44,11 @@ pub const TOPICS: &[Topic] = &[
         name: "variables",
         summary: "OOZ_* and other variables in the machine, who talks to whom",
         text: include_str!("../help/variables.md"),
+    },
+    Topic {
+        name: "errors",
+        summary: "error kinds and exit codes (the same in ooz and ooz-bridge), errors as JSON",
+        text: include_str!("../help/errors.md"),
     },
 ];
 
@@ -89,7 +94,8 @@ pub fn show(mut cmd: clap::Command, what: Option<&str>) -> Result<()> {
         }
     }
     let topics: Vec<&str> = TOPICS.iter().map(|t| t.name).collect();
-    bail!(
+    fail!(
+        NotFound,
         "no help topic or command {what:?}; topics: {}\n→ ooz help",
         topics.join(", ")
     )

@@ -3,8 +3,34 @@
 //! Reads its session from the environment (OOZ_URL, OOZ_SESSION_TOKEN) or /run/ooz/session.json. The token can only
 //! reach the bridge part of the daemon API and dies with the session.
 
+use ooz_types::ErrorKind;
 use serde_json::{Value, json};
 use std::time::Duration;
+
+/// An error with a kind and its fixed exit code, shared with `ooz` (`ooz help errors`).
+struct Fail {
+    kind: ErrorKind,
+    msg: String,
+}
+
+fn fail(kind: ErrorKind, msg: impl Into<String>) -> Fail {
+    Fail {
+        kind,
+        msg: msg.into(),
+    }
+}
+
+impl From<String> for Fail {
+    fn from(msg: String) -> Fail {
+        fail(ErrorKind::Error, msg)
+    }
+}
+
+impl From<&str> for Fail {
+    fn from(msg: &str) -> Fail {
+        fail(ErrorKind::Error, msg)
+    }
+}
 
 const HELP: &str = "ooz-bridge: talk to other agents through ooz
 
@@ -26,7 +52,7 @@ struct Ctx {
     json: bool,
 }
 
-fn session() -> Result<(String, String), String> {
+fn session() -> Result<(String, String), Fail> {
     if let (Ok(u), Ok(t)) = (std::env::var("OOZ_URL"), std::env::var("OOZ_SESSION_TOKEN"))
         && !u.is_empty()
         && !t.is_empty()
@@ -34,13 +60,19 @@ fn session() -> Result<(String, String), String> {
         return Ok((u, t));
     }
     let text = std::fs::read_to_string("/run/ooz/session.json").map_err(|_| {
-        "no ooz session here (OOZ_URL/OOZ_SESSION_TOKEN unset, /run/ooz/session.json missing)"
-            .to_string()
+        fail(
+            ErrorKind::NotConfigured,
+            "no ooz session here (OOZ_URL/OOZ_SESSION_TOKEN unset, /run/ooz/session.json missing)",
+        )
     })?;
-    let v: Value = serde_json::from_str(&text).map_err(|e| format!("bad session.json: {e}"))?;
+    let v: Value = serde_json::from_str(&text)
+        .map_err(|e| fail(ErrorKind::Invalid, format!("bad session.json: {e}")))?;
     match (v["daemon_url"].as_str(), v["session_token"].as_str()) {
         (Some(u), Some(t)) => Ok((u.to_string(), t.to_string())),
-        _ => Err("session.json lacks daemon_url or session_token".into()),
+        _ => Err(fail(
+            ErrorKind::Invalid,
+            "session.json lacks daemon_url or session_token",
+        )),
     }
 }
 
@@ -57,7 +89,7 @@ fn enc(s: &str) -> String {
 }
 
 impl Ctx {
-    fn call(&self, method: &str, path: &str, body: Option<Value>) -> Result<Value, String> {
+    fn call(&self, method: &str, path: &str, body: Option<Value>) -> Result<Value, Fail> {
         let url = format!("{}{path}", self.url.trim_end_matches('/'));
         let auth = format!("Bearer {}", self.token);
         let res = match body {
@@ -70,7 +102,8 @@ impl Ctx {
             None if method == "GET" => self.agent.get(&url).header("Authorization", &auth).call(),
             None => return Err("bad call".into()),
         };
-        let mut resp = res.map_err(|e| format!("cannot reach ooz: {e}"))?;
+        let mut resp =
+            res.map_err(|e| fail(ErrorKind::DaemonDown, format!("cannot reach ooz: {e}")))?;
         let status = resp.status().as_u16();
         let text = resp
             .body_mut()
@@ -83,7 +116,11 @@ impl Ctx {
                 .and_then(Value::as_str)
                 .map(String::from)
                 .unwrap_or_else(|| v.to_string());
-            return Err(format!("{status}: {msg}"));
+            let kind = v
+                .pointer("/error/code")
+                .and_then(Value::as_str)
+                .map_or(ErrorKind::Error, ErrorKind::from_api);
+            return Err(fail(kind, format!("{status}: {msg}")));
         }
         Ok(v)
     }
@@ -146,7 +183,7 @@ fn opt(args: &mut Vec<String>, name: &str) -> Option<String> {
     }
 }
 
-fn run(mut args: Vec<String>) -> Result<(), String> {
+fn run(mut args: Vec<String>) -> Result<(), Fail> {
     let json_out = flag(&mut args, "--json");
     if args.is_empty() || flag(&mut args, "--help") || flag(&mut args, "-h") || args[0] == "help" {
         print!("{HELP}");
@@ -199,7 +236,10 @@ fn run(mut args: Vec<String>) -> Result<(), String> {
                 .collect();
             let re = opt(&mut rest, "--re");
             if rest.len() < 2 {
-                return Err("usage: ooz-bridge msg post <to> <text>".into());
+                return Err(fail(
+                    ErrorKind::Usage,
+                    "usage: ooz-bridge msg post <to> <text>",
+                ));
             }
             let to = rest.remove(0);
             let text = rest.join(" ");
@@ -225,7 +265,7 @@ fn run(mut args: Vec<String>) -> Result<(), String> {
             let to = rest
                 .first()
                 .cloned()
-                .ok_or("usage: ooz-bridge msg read <#channel>")?;
+                .ok_or_else(|| fail(ErrorKind::Usage, "usage: ooz-bridge msg read <#channel>"))?;
             let after = if all { None } else { cursor_get(&to) };
             let path = format!(
                 "/v1/bridge/read?to={}&limit={}{}",
@@ -274,15 +314,25 @@ fn run(mut args: Vec<String>) -> Result<(), String> {
                 print_msgs(&v)
             }
         }
-        _ => return Err(format!("unknown command: {}\n\n{HELP}", args.join(" "))),
+        _ => {
+            return Err(fail(
+                ErrorKind::Usage,
+                format!("unknown command: {}\n\n{HELP}", args.join(" ")),
+            ));
+        }
     }
     Ok(())
 }
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    let json = args.iter().any(|a| a == "--json");
     if let Err(e) = run(args) {
-        eprintln!("ooz-bridge: {e}");
-        std::process::exit(1);
+        if json {
+            eprintln!("{}", ooz_types::errors::error_json(e.kind, &e.msg));
+        } else {
+            eprintln!("ooz-bridge: {}", e.msg);
+        }
+        std::process::exit(e.kind.exit_code());
     }
 }

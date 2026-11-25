@@ -132,6 +132,7 @@ fn main() {
     stop_reasons_and_proxy(&p, &up, &n0);
     fork_judge_label(&p);
     watching(&p, &n0);
+    error_kinds(&p, &n0);
     concurrency(&p, &n0);
     rejected_field(&p, &up, &n0);
     prices_and_reload(&p, &n0);
@@ -579,6 +580,71 @@ fn watching(p: &Project, n0: &str) {
     );
 }
 
+/// Every error has a kind with a fixed exit code; with --json it is one JSON object on stderr (`ooz help errors`).
+fn error_kinds(p: &Project, n0: &str) {
+    let err = |args: &[&str]| -> (Option<i32>, Value, String) {
+        let o = p.run(args);
+        let text = String::from_utf8_lossy(&o.stderr).into_owned();
+        (
+            o.status.code(),
+            serde_json::from_str(text.trim()).unwrap_or_default(),
+            text,
+        )
+    };
+    let (code, _, text) = err(&["show", "nosuch"]);
+    assert!(code == Some(3) && text.starts_with("ooz: nosuch"), "{text}");
+    let (code, e, _) = err(&["show", "nosuch", "--json"]);
+    assert_eq!(
+        (
+            code,
+            e["error"]["kind"].as_str(),
+            e["error"]["exit_code"].as_i64()
+        ),
+        (Some(3), Some("not_found"), Some(3)),
+        "{e}"
+    );
+    let (code, e, _) = err(&["provider", "test", "late/m", "--json"]);
+    assert_eq!(
+        (
+            code,
+            e["error"]["kind"].as_str(),
+            e["error"]["hint"].as_str()
+        ),
+        (Some(4), Some("not_configured"), Some("ooz help providers")),
+        "{e}"
+    );
+    let (code, e, _) = err(&["wait", n0, "--timeout", "soon", "--json"]);
+    assert_eq!(
+        (code, e["error"]["kind"].as_str()),
+        (Some(6), Some("invalid")),
+        "{e}"
+    );
+    let busy = p.ok(&["fork", n0, "--task", "sleep 30", "-d", "-q"]);
+    let busy = busy.trim();
+    let (code, e, _) = err(&["run", busy, "--json"]);
+    assert_eq!(
+        (code, e["error"]["kind"].as_str()),
+        (Some(7), Some("conflict")),
+        "{e}"
+    );
+    p.ok(&["stop", busy]);
+    p.ok(&["wait", "-q", busy]);
+    let (code, e, _) = err(&["wait", "--bogus", "--json"]);
+    assert_eq!(
+        (code, e["error"]["kind"].as_str()),
+        (Some(2), Some("usage")),
+        "{e}"
+    );
+    let (code, _, text) = err(&["wait", "--bogus"]);
+    assert!(
+        code == Some(2) && text.contains("unexpected argument"),
+        "{text}"
+    );
+    println!(
+        "ok   error kinds: not_found 3, not_configured 4, invalid 6, conflict 7, usage 2; JSON on stderr with --json"
+    );
+}
+
 /// Many sessions recording calls while ps, show and log poll (the 2026-11-20 deadlock froze exactly this).
 fn concurrency(p: &Project, n0: &str) {
     let ids = p.ok(&[
@@ -910,8 +976,21 @@ fn proxy_down(p: &Project, n0: &str) {
         err.contains("proxy is not reachable") && err.contains("→ ooz help up"),
         "{err}"
     );
+    assert_eq!(
+        o.status.code(),
+        Some(5),
+        "the proxy down is daemon_down: {err}"
+    );
     p.ok(&["down"]);
-    println!("ok   proxy down: the daemon refuses to start a session");
+    let o = p.run(&["ps", "--json"]);
+    let e: Value = serde_json::from_slice(&o.stderr).unwrap_or_default();
+    assert!(
+        o.status.code() == Some(5)
+            && e["error"]["kind"] == "daemon_down"
+            && e["error"]["hint"] == "ooz help up",
+        "{e}"
+    );
+    println!("ok   proxy down: the daemon refuses to start a session; daemon_down (5) for both");
 }
 
 /// The same main path on local Docker, without a model (free, about 30 s): create on debian:bookworm-slim with

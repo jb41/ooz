@@ -76,21 +76,6 @@ agent is often a small cheap model, has no docs and maybe no internet, only the 
   work today.
 - The docs tests check its examples like `ooz`'s.
 
-## Errors as JSON with a kind and a fixed exit code (agreed 2026-11-24, Michał)
-
-Copied from herdr-core: errors are `{"error": {"kind", "message", "hint"}}` on stderr, and each kind has its own exit
-code (3 not found, 7 needs a target, 9 blocked, 10 status mismatch, 11 already finished; syntax errors 2). An agent
-branches on the exit code or `kind` instead of parsing an English sentence.
-
-For ooz and `ooz-bridge`:
-- With `--json`, an error goes to stderr as that JSON; `hint` carries what our errors already end with
-  (`→ ooz help providers` becomes `"hint": "ooz help providers"`). Without `--json` the text stays as it is.
-- A fixed exit code per kind, always, with or without `--json`. Kinds come from the errors we have, e.g. not found
-  (node, label, session), not configured (provider key, backend), daemon not running (`ooz up`), budget or limit
-  reached, a machine or provider failed. Usage errors keep clap's 2.
-- The list of kinds and codes in `ooz help` (a topic, or a part of `--skill`) and in SPECS.md; tests keep every error
-  path on a listed kind.
-
 ## A command reference generated from the binary (agreed 2026-11-24, Michał)
 
 Copied from herdr-core: its `docs/commands.md` is generated from the binary's help, and `just docs-check` (run in CI)

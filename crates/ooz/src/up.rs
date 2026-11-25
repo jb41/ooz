@@ -1,7 +1,7 @@
 //! `ooz up / down / logs / status`: the daemon and the proxy as services of one process, like `docker compose`.
 
 use crate::project::{self, Project};
-use anyhow::{Context, Result, anyhow, bail};
+use anyhow::{Context, Result};
 use std::collections::HashMap;
 use std::fmt;
 use std::io::{BufRead, Read, Seek, SeekFrom};
@@ -203,10 +203,10 @@ async fn open_tunnel(port: &str) -> Result<(tokio::process::Child, String)> {
                 return Ok::<_, anyhow::Error>(u.trim_end_matches('|').to_string());
             }
         }
-        Err(anyhow!("cloudflared exited before giving a URL"))
+        Err(failure!(Failed, "cloudflared exited before giving a URL"))
     })
     .await
-    .map_err(|_| anyhow!("cloudflared gave no URL within 60 s"))??;
+    .map_err(|_| failure!(Failed, "cloudflared gave no URL within 60 s"))??;
     tokio::spawn(async move { while let Ok(Some(_)) = lines.next_line().await {} });
     Ok((child, url))
 }
@@ -218,13 +218,19 @@ fn port_of(listen: &str) -> String {
 pub async fn up(p: &Project, services: &[String], detach: bool, tunnel: bool) -> Result<()> {
     for s in services {
         if !SERVICES.contains(&s.as_str()) {
-            bail!("unknown service {s:?}: use daemon, proxy, or nothing for both");
+            fail!(
+                Invalid,
+                "unknown service {s:?}: use daemon, proxy, or nothing for both"
+            );
         }
     }
     let want = |s: &str| services.is_empty() || services.iter().any(|x| x == s);
     std::fs::create_dir_all(&p.store)?;
     if let Some(pid) = running_pid(p) {
-        bail!("ooz is already up in this project (pid {pid}); `ooz down` stops it");
+        fail!(
+            Conflict,
+            "ooz is already up in this project (pid {pid}); `ooz down` stops it"
+        );
     }
     if detach {
         return spawn_detached(p, services, tunnel).await;
@@ -302,7 +308,7 @@ pub async fn up(p: &Project, services: &[String], detach: bool, tunnel: bool) ->
             key = ooz_types::local::read_key(&p.store, "proxy");
         }
         let key = std::env::var("OOZ_PROXY_KEY").ok().or(key).ok_or_else(|| {
-            anyhow!("no proxy key: start the daemon first in this project, or set OOZ_PROXY_KEY to the daemon's .ooz/keys/proxy.key\n→ ooz help variables")
+            failure!(NotConfigured, "no proxy key: start the daemon first in this project, or set OOZ_PROXY_KEY to the daemon's .ooz/keys/proxy.key\n→ ooz help variables")
         })?;
         let cfg = ooz_proxy::ProxyConfig {
             listen: p.cfg.proxy.listen.clone(),
@@ -404,7 +410,8 @@ async fn spawn_detached(p: &Project, services: &[String], tunnel: bool) -> Resul
             return Ok(());
         }
     }
-    bail!(
+    fail!(
+        Failed,
         "ooz did not come up within 20 s; see {}",
         logs_dir(p).join("up.out").display()
     )
@@ -440,7 +447,7 @@ pub async fn down(p: &Project) -> Result<()> {
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
-    bail!("pid {pid} did not stop within 10 s")
+    fail!(Failed, "pid {pid} did not stop within 10 s")
 }
 
 fn last_lines(path: &Path, n: usize) -> Vec<String> {
@@ -458,7 +465,7 @@ pub async fn logs(p: &Project, service: Option<&str>, follow: bool, n: usize) ->
     let names: Vec<&str> = match service {
         None => SERVICES.to_vec(),
         Some(s) if SERVICES.contains(&s) => vec![s],
-        Some(s) => bail!("unknown service {s:?}: use daemon or proxy"),
+        Some(s) => fail!(Invalid, "unknown service {s:?}: use daemon or proxy"),
     };
     let label = |s: &str| {
         if names.len() > 1 {

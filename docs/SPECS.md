@@ -169,3 +169,26 @@ How the values reach the machine depends on where it runs:
 
 The machine only knows 6 and 7, and only one secret: its session token. Before starting a session the daemon checks
 the proxy's `/health` and refuses with a clear error when the proxy is down.
+
+## Errors and exit codes
+
+Every error has a kind with a fixed exit code, the same in `ooz` and `ooz-bridge`; with `--json` the error goes to
+stderr as `{"error": {"kind", "exit_code", "message", "hint"}}` (`hint`: the help to read, or null). The same table is
+`ooz help errors`; the list lives in `crates/ooz-types/src/errors.rs`.
+
+| exit code | kind | when |
+|---|---|---|
+| 1 | `error` | anything else |
+| 2 | `usage` | a wrong command line: unknown command or flag, missing argument |
+| 3 | `not_found` | no such node, label, session, blob, provider, backend, recipe, harness, judge or help topic |
+| 4 | `not_configured` | something ooz.toml, .env or the session must give is missing: the project, a key, a default, a price |
+| 5 | `daemon_down` | the daemon or the proxy does not answer (`ooz up`) |
+| 6 | `invalid` | a value ooz cannot use: a duration, LOCAL:PATH, K=V, a model name, a reserved OOZ_* variable, a bad ooz.toml |
+| 7 | `conflict` | the state does not allow it: a session still running, ooz already up, a file that exists |
+| 8 | `failed` | a machine, a world plugin, a model provider or a tunnel failed |
+| 9 | `unsupported` | the backend cannot do it |
+| 10 | `limit` | a budget, call or rate limit was reached |
+
+Not errors: 0 done (for `run`, `fork`, `wait`: every session ended, whatever its own result); 1 from `ooz diff -q`
+(the nodes differ) and from `ooz provider test` / `ooz backend test` (the check failed); 124 the time of
+`wait --timeout` / `run`, `fork --wait-timeout` ran out with sessions still running; 130 Ctrl-C while watching.

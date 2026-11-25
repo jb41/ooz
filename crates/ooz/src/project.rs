@@ -1,7 +1,7 @@
 //! The project: `ooz.toml` (found by walking up from the current directory), `.ooz/` next to it, `.env`, and the
 //! resolution of `--model`, `--recipe`, `--harness` and `--with` into what the daemon takes.
 
-use anyhow::{Context, Result, anyhow, bail};
+use anyhow::{Context, Result};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use std::collections::{BTreeMap, HashMap};
@@ -243,7 +243,7 @@ fn is_path(s: &str) -> bool {
 fn load_toml<T: DeserializeOwned>(path: &Path) -> Result<T> {
     let text =
         std::fs::read_to_string(path).with_context(|| format!("cannot read {}", path.display()))?;
-    toml::from_str(&text).map_err(|e| anyhow!("{}: {e}", path.display()))
+    toml::from_str(&text).map_err(|e| failure!(Invalid, "{}: {e}", path.display()))
 }
 
 fn read_file(base: &Path, src: &FileSrc, machine_path: &str) -> Result<FileSpec> {
@@ -275,17 +275,20 @@ pub fn parse_duration(s: &str) -> Result<u64> {
         }
         let n: u64 = num
             .parse()
-            .map_err(|_| anyhow!("bad duration {s:?} (use 90s, 30m, 1h)"))?;
+            .map_err(|_| failure!(Invalid, "bad duration {s:?} (use 90s, 30m, 1h)"))?;
         total += n * match c {
             's' => 1,
             'm' => 60,
             'h' => 3600,
-            _ => bail!("bad duration {s:?} (use 90s, 30m, 1h)"),
+            _ => fail!(Invalid, "bad duration {s:?} (use 90s, 30m, 1h)"),
         };
         num.clear();
     }
     if !num.is_empty() {
-        bail!("bad duration {s:?}: a number needs a unit (s, m, h)");
+        fail!(
+            Invalid,
+            "bad duration {s:?}: a number needs a unit (s, m, h)"
+        );
     }
     Ok(total)
 }
@@ -439,7 +442,8 @@ impl Project {
                 return Project::load(&dir);
             }
             if !dir.pop() {
-                bail!(
+                fail!(
+                    NotConfigured,
                     "no {FILE} in {} or any parent directory; run `ooz init` to create one\n→ ooz help ooz.toml",
                     start.display()
                 );
@@ -484,7 +488,8 @@ impl Project {
             .filter(|k| !k.is_empty())
             .or_else(|| ooz_types::local::read_key(&self.store, "project"))
             .ok_or_else(|| {
-                anyhow!(
+                failure!(
+                    NotConfigured,
                     "no project key in {}/keys; start the daemon once with `ooz up`\n→ ooz help up",
                     self.store.display()
                 )
@@ -503,14 +508,15 @@ impl Project {
             .map(String::from)
             .or_else(|| self.cfg.defaults.model.clone())
             .ok_or_else(|| {
-                anyhow!(
+                failure!(
+                    NotConfigured,
                     "no model: pass --model provider/name or set defaults.model in {FILE}\n→ ooz help providers"
                 )
             })?;
         let (provider, name) = spec
             .split_once('/')
             .filter(|(p, n)| !p.is_empty() && !n.is_empty())
-            .ok_or_else(|| anyhow!("model {spec:?} must be provider/name, e.g. openrouter/deepseek/deepseek-v4.1-flash-1017\n→ ooz help providers"))?;
+            .ok_or_else(|| failure!(Invalid, "model {spec:?} must be provider/name, e.g. openrouter/deepseek/deepseek-v4.1-flash-1017\n→ ooz help providers"))?;
         let p = self
             .cfg
             .providers
@@ -519,7 +525,8 @@ impl Project {
             .or_else(|| builtin_provider(provider))
             .ok_or_else(|| {
                 let names: Vec<&str> = BUILTIN_PROVIDERS.iter().map(|(n, _, _)| *n).collect();
-                anyhow!(
+                failure!(
+                    NotFound,
                     "unknown provider {provider:?}: built in are {}; \
                  add [providers.{provider}] with url and key_env to {FILE}\n→ ooz help providers",
                     names.join(", ")
@@ -593,7 +600,7 @@ impl Project {
             }
             Some(n) => (
                 self.cfg.recipes.get(n).cloned().ok_or_else(|| {
-                    anyhow!("no recipe {n:?}: add [recipes.{n}] to {FILE} or pass a .toml file\n→ ooz help recipes")
+                    failure!(NotFound, "no recipe {n:?}: add [recipes.{n}] to {FILE} or pass a .toml file\n→ ooz help recipes")
                 })?,
                 self.root.clone(),
                 format!("recipes.{n}"),
@@ -613,7 +620,7 @@ impl Project {
         for f in files {
             let (local, mp) = f
                 .split_once(':')
-                .ok_or_else(|| anyhow!("--file wants LOCAL:PATH, got {f:?}"))?;
+                .ok_or_else(|| failure!(Invalid, "--file wants LOCAL:PATH, got {f:?}"))?;
             out_files.push(read_file(
                 &std::env::current_dir()?,
                 &FileSrc::Path(local.into()),
@@ -694,7 +701,7 @@ impl Project {
             }
             Some(n) => {
                 let h = self.cfg.harnesses.get(n).cloned().ok_or_else(|| {
-                    anyhow!("no harness {n:?}: built in is {DEFAULT_HARNESS}; add [harnesses.{n}] to {FILE} or pass a .toml file\n→ ooz help harnesses")
+                    failure!(NotFound, "no harness {n:?}: built in is {DEFAULT_HARNESS}; add [harnesses.{n}] to {FILE} or pass a .toml file\n→ ooz help harnesses")
                 })?;
                 let files = h
                     .files
@@ -707,10 +714,16 @@ impl Project {
         let command = command
             .map(String::from)
             .or(h.command.clone())
-            .ok_or_else(|| anyhow!("harness {label} has no command\n→ ooz help harnesses"))?;
+            .ok_or_else(|| {
+                failure!(
+                    Invalid,
+                    "harness {label} has no command\n→ ooz help harnesses"
+                )
+            })?;
         for k in h.env.keys() {
             if k.starts_with("OOZ_") {
-                bail!(
+                fail!(
+                    Invalid,
                     "{k} in harness {label}: OOZ_* variables are set by the daemon\n→ ooz help variables"
                 );
             }
@@ -733,7 +746,8 @@ impl Project {
             .map(String::from)
             .or_else(|| self.cfg.defaults.judge.clone())
             .ok_or_else(|| {
-                anyhow!(
+                failure!(
+                    NotConfigured,
                     "no judge: pass --with NAME|FILE or set defaults.judge in {FILE}\n→ ooz help judges"
                 )
             })?;
@@ -751,7 +765,10 @@ impl Project {
             )
         } else {
             let j = self.cfg.judges.get(&name).cloned().ok_or_else(|| {
-                anyhow!("no judge {name:?}: add [judges.{name}] to {FILE}\n→ ooz help judges")
+                failure!(
+                    NotFound,
+                    "no judge {name:?}: add [judges.{name}] to {FILE}\n→ ooz help judges"
+                )
             })?;
             (j, self.root.clone(), name.clone())
         };

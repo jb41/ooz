@@ -5,6 +5,7 @@ edition.workspace = true
 
 # Runs inside machines: static musl build, few dependencies (scripts/build-bridge.sh).
 [dependencies]
+ooz-types = { path = "../ooz-types" }
 serde_json.workspace = true
 ureq = "3"
 

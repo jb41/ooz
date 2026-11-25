@@ -1,5 +1,7 @@
 //! ooz: one binary for the CLI, the daemon and the model proxy (`ooz up`).
 
+#[macro_use]
+mod error;
 #[cfg(test)]
 mod docs_tests;
 mod help;
@@ -8,7 +10,7 @@ mod project;
 mod up;
 mod viz;
 
-use anyhow::{Context, Result, anyhow, bail};
+use anyhow::{Context, Result, bail};
 use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
 use futures_util::StreamExt;
 use project::{FileSpec, Project};
@@ -445,7 +447,8 @@ impl Client {
 
     pub async fn send(&self, req: reqwest::RequestBuilder) -> Result<Value> {
         let resp = req.bearer_auth(&self.key).send().await.map_err(|_| {
-            anyhow!(
+            failure!(
+                DaemonDown,
                 "the daemon is not running at {}; start it with `ooz up`\n→ ooz help up",
                 self.url
             )
@@ -459,7 +462,11 @@ impl Client {
                 .and_then(Value::as_str)
                 .map(String::from)
                 .unwrap_or_else(|| v.to_string());
-            bail!("{msg}");
+            let kind = v
+                .pointer("/error/code")
+                .and_then(Value::as_str)
+                .map_or(error::Kind::Error, error::Kind::from_api);
+            return Err(error::of(kind, msg));
         }
         Ok(v)
     }
@@ -493,13 +500,15 @@ impl Client {
             Some("session") => {
                 let stop = &v["stop"];
                 if stop.is_null() {
-                    bail!(
+                    fail!(
+                        Conflict,
                         "session {id} is still running; `ooz wait {id}` waits for it and prints its node"
                     );
                 }
                 match stop["node"].as_str() {
                     Some(n) => Ok((n.to_string(), false)),
-                    None => bail!(
+                    None => fail!(
+                        Conflict,
                         "session {id} ended without a node ({}{})",
                         stop["reason"].as_str().unwrap_or("?"),
                         stop.pointer("/data/error")
@@ -509,8 +518,8 @@ impl Client {
                     ),
                 }
             }
-            Some(k) => bail!("{id} is a {k}, not a node, label or session"),
-            None => bail!("{id}: no such node, label or session"),
+            Some(k) => fail!(Invalid, "{id} is a {k}, not a node, label or session"),
+            None => fail!(NotFound, "{id}: no such node, label or session"),
         }
     }
     /// Store bytes as a blob, return the `blob:sha256:…` reference.
@@ -522,7 +531,7 @@ impl Client {
             "blob:sha256:{}",
             r["sha256"]
                 .as_str()
-                .ok_or_else(|| anyhow!("blob upload gave no sha256"))?
+                .ok_or_else(|| failure!(Failed, "blob upload gave no sha256"))?
         ))
     }
     async fn files(&self, files: Vec<FileSpec>) -> Result<Value> {
@@ -567,9 +576,10 @@ fn session_body(p: &Project, s: &SessionArgs) -> Result<Map<String, Value>> {
     for kv in &s.env {
         let (k, v) = kv
             .split_once('=')
-            .ok_or_else(|| anyhow!("-e wants K=V, got {kv:?}"))?;
+            .ok_or_else(|| failure!(Invalid, "-e wants K=V, got {kv:?}"))?;
         if k.starts_with("OOZ_") {
-            bail!(
+            fail!(
+                Invalid,
                 "{k}: OOZ_* variables are set by the daemon (use --task for OOZ_TASK)\n→ ooz help variables"
             );
         }
@@ -599,7 +609,7 @@ fn local_files(specs: &[String]) -> Result<Vec<FileSpec>> {
         .map(|f| {
             let (local, path) = f
                 .split_once(':')
-                .ok_or_else(|| anyhow!("--file wants LOCAL:PATH, got {f:?}"))?;
+                .ok_or_else(|| failure!(Invalid, "--file wants LOCAL:PATH, got {f:?}"))?;
             let bytes = std::fs::read(local).with_context(|| format!("cannot read {local}"))?;
             Ok(FileSpec {
                 path: path.to_string(),
@@ -831,13 +841,37 @@ async fn main() {
         libc::signal(libc::SIGPIPE, libc::SIG_DFL);
     }
     if let Err(e) = run().await {
-        eprintln!("ooz: {e:#}");
-        std::process::exit(1);
+        // `--json` is global, so a plain look at the arguments also covers errors before or during parsing.
+        let json = std::env::args().any(|a| a == "--json");
+        std::process::exit(error::report(&e, json));
     }
 }
 
 async fn run() -> Result<()> {
-    let cli = Cli::from_arg_matches(&cli_command().get_matches()).unwrap_or_else(|e| e.exit());
+    let matches = match cli_command().try_get_matches() {
+        Ok(m) => m,
+        // Help and version print and exit 0; a wrong command line prints clap's text and exits 2, or with --json
+        // the same as an error of the kind `usage`.
+        Err(e)
+            if std::env::args().any(|a| a == "--json")
+                && !matches!(
+                    e.kind(),
+                    clap::error::ErrorKind::DisplayHelp
+                        | clap::error::ErrorKind::DisplayVersion
+                        | clap::error::ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand
+                ) =>
+        {
+            let first = e.to_string();
+            let first = first
+                .lines()
+                .next()
+                .unwrap_or("")
+                .trim_start_matches("error: ");
+            fail!(Usage, "{first}\n→ ooz help");
+        }
+        Err(e) => e.exit(),
+    };
+    let cli = Cli::from_arg_matches(&matches).unwrap_or_else(|e| e.exit());
     // Like `git -C`: relative paths in arguments (--file, --task-file, --recipe x.toml, -o) are relative to DIR too.
     if let Some(d) = &cli.dir {
         std::env::set_current_dir(d).with_context(|| format!("-C {}", d.display()))?;
@@ -920,7 +954,8 @@ fn backend(p: &Project, out: &Out, cmd: &BackendCmd) -> Result<()> {
             let Some(cmd) = plugins.get(name) else {
                 let mut known: Vec<&str> = plugins.keys().map(String::as_str).collect();
                 known.sort();
-                bail!(
+                fail!(
+                    NotFound,
                     "no backend {name:?} (known: {}); add [backends.{name}] command to ooz.toml\n→ ooz help backends",
                     known.join(", ")
                 );
@@ -1005,7 +1040,10 @@ async fn provider_test(p: &Project, spec: &str) -> Result<Value> {
     let key_env = route["key_env"].as_str().unwrap_or("");
     let key = ooz_types::local::var(&p.env, key_env).unwrap_or_default();
     if key.is_empty() && project::cost_source(&url) != "free" {
-        bail!("{key_env} is not set in .env (or the environment)\n→ ooz help providers");
+        fail!(
+            NotConfigured,
+            "{key_env} is not set in .env (or the environment)\n→ ooz help providers"
+        );
     }
     let price = p.cfg.prices.get(spec).copied();
     let http = reqwest::Client::builder()
@@ -1114,7 +1152,8 @@ async fn down(p: &Project, out: &Out, stop: bool, force: bool) -> Result<()> {
                 };
                 if !std::io::stdin().is_terminal() {
                     list();
-                    bail!(
+                    fail!(
+                        Conflict,
                         "`ooz down --stop` freezes them into nodes first; `ooz down --force` leaves them running in their \
                      machines (the next `ooz up` re-attaches them)"
                     );
@@ -1151,7 +1190,11 @@ async fn down(p: &Project, out: &Out, stop: bool, force: bool) -> Result<()> {
 fn init(dir: &std::path::Path, backend: &str, force: bool) -> Result<()> {
     let path = dir.join(project::FILE);
     if path.exists() && !force {
-        bail!("{} exists (use --force to overwrite)", path.display());
+        fail!(
+            Conflict,
+            "{} exists (use --force to overwrite)",
+            path.display()
+        );
     }
     let text = project::INIT_TOML.replacen(
         "backend = \"docker\"",
@@ -1551,7 +1594,8 @@ async fn command(p: &Project, c: &Client, out: &Out, cmd: Cmd) -> Result<()> {
                 .unwrap_or(&blob)
                 .to_string();
             if sha.len() != 64 || !sha.chars().all(|c| c.is_ascii_hexdigit()) {
-                bail!(
+                fail!(
+                    Invalid,
                     "not a blob reference: {sha:?} (want 64 hex characters or blob:sha256:<hex>; \"null\" usually means the field is missing in the record you read)"
                 );
             }
@@ -1562,7 +1606,7 @@ async fn command(p: &Project, c: &Client, out: &Out, cmd: Cmd) -> Result<()> {
                 .send()
                 .await?;
             if !resp.status().is_success() {
-                bail!("no blob {sha}");
+                fail!(NotFound, "no blob {sha}");
             }
             use std::io::Write;
             std::io::stdout().write_all(&resp.bytes().await?)?;
@@ -1618,7 +1662,7 @@ async fn check_budget(
     };
     if let Some(spec) = project::unpriced(p, route) {
         let budget = s.budget.unwrap_or(p.cfg.limits.budget);
-        bail!("{}", project::no_budget_error(&spec, budget));
+        fail!(NotConfigured, "{}", project::no_budget_error(&spec, budget));
     }
     Ok(())
 }
@@ -1677,7 +1721,7 @@ async fn follow_log(
         .send()
         .await?;
     if !resp.status().is_success() {
-        bail!("stream: {}", resp.status());
+        fail!(Failed, "stream: {}", resp.status());
     }
     let mut buf = String::new();
     let mut s = resp.bytes_stream();

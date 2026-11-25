@@ -426,6 +426,18 @@ fn minimal_plugin_passes_conformance() {
     );
 }
 
+/// The error table in `ooz help errors` and in docs/SPECS.md is the list in the code, row for row.
+#[test]
+fn error_kinds_are_documented() {
+    let topic = help::topic("errors").expect("errors topic").text();
+    let specs = read("docs/SPECS.md");
+    for k in ooz_types::ErrorKind::ALL {
+        let row = format!("| {} | `{}` | {} |", k.exit_code(), k.name(), k.about());
+        assert!(topic.contains(&row), "ooz help errors lacks the row: {row}");
+        assert!(specs.contains(&row), "docs/SPECS.md lacks the row: {row}");
+    }
+}
+
 /// Golden files of `ooz --help` and every `ooz <command> --help`, so an interface change is always a visible diff
 /// (agents depend on it). After a deliberate change: `OOZ_UPDATE_SNAPSHOTS=1 cargo test -p ooz`, then read the diff.
 #[test]

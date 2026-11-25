@@ -224,7 +224,9 @@ ooz run csv-d
 ## Try: the proxy is down
 
 Stop T1, start only the daemon (`ooz up daemon`), then `ooz run csv-1`: the daemon refuses at once with
-"the ooz proxy is not reachable", instead of starting a session that can only collect connection errors.
+"the ooz proxy is not reachable", instead of starting a session that can only collect connection errors. The exit
+code is 5 (`daemon_down`); with `--json` the error is one JSON object on stderr. Every error kind has its own exit
+code, the same in `ooz-bridge`: `ooz help errors`.
 
 ## Where things live
 
