@@ -246,7 +246,7 @@ What it means for milestone 2:
   quiet moment (no calls in flight), as planned, and `ooz-bridge relay` owns the machine's connection to the proxy:
   it reconnects after a wake and retries a call cut by a freeze, so the harness, which talks to the relay over
   localhost inside the machine, does not see the drop (a loopback connection survives a freeze: see the cron test
-  below). For "Fork self" (BACKLOG.md): on E2B the freeze also cuts the `ooz-bridge fork` call that asked for it, so
+  below). For a fork of a live agent (M2.md, step 9): on E2B the freeze also cuts the `ooz-bridge fork` call that asked for it, so
   the daemon answers first and freezes after.
 - **Copies are identical in memory.** The same secret in all four copies, so every copy holds its parent's session
   token: the relay with a new token per copy is required, as planned.

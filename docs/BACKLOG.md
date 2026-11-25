@@ -1,13 +1,146 @@
 # Backlog
 
-Agreed work that waits for its moment. Newest first, except the last sections: "More built-in harnesses" and
-"Shared filesystem for a swarm" are parked until the rest is done (Michał, 2026-11-23), and "Ideas to remember" holds
+Agreed work that waits for its moment, in groups. Milestone 2 is planned in [M2.md](M2.md) and its work is not listed
+here. What each provider and backend passed on a real account: [SUPPORT.md](SUPPORT.md). "Ideas to remember" holds
 ideas that are not agreed work, kept so they are not lost.
 
-The sections marked "c4 races" come from the Connect Four races of 2026-11-19..23; the numbers behind them are in
+Order (Michał, 2026-11-25): milestone 2 first, built by one session step by step; the groups below after it. The
+items marked "c4 races" come from the Connect Four races of 2026-11-19..23; the numbers behind them are in
 examples/c4/README.md ("Results so far").
 
-## Self-hosted backends: sandboxes from one big server of our own (agreed 2026-11-25, Michał)
+Moved out on 2026-11-25: "A failed freeze destroys the machine" is step 1 of M2.md and "Fork self" its step 9; the
+provider and backend checklists live in SUPPORT.md (what passed, what waits for a key, a balance or a preview).
+
+## Swarm: agents that share what they learn (after milestone 2, or before the next race)
+
+### Graph reads for agents in `ooz-bridge` (agreed 2026-11-23, Michał)
+
+Agents in machines can ask the store the questions a person asks with `ooz lineage`, `ooz ls` and `board.sh`:
+read only, with the session token, through daemon endpoints the CLI already uses. "The agent forgets; the graph does
+not": a swarm gets a shared memory of what was tried and how it scored, without an orchestrator.
+
+| command (where the name comes from) | returns |
+|---|---|
+| `ooz-bridge lineage [NODE]` (`ooz lineage`, AgentHub `ah lineage`) | the path from the first node to NODE (default: the node this session started from); per step: who made it (model, harness), `why`, calls and cost, the verdict score, and the agent's last message in that session ("last words") |
+| `ooz-bridge children [NODE]` (AgentHub `ah children`) | the sessions and nodes made from NODE (default: this session's start node), running ones too: status, `why` or task, verdict, last words. Answers "did someone already try X from here" |
+| `ooz-bridge leaves` (AgentHub `ah leaves`) | the tips of the tree (nodes without children), best verdict first: where to work next |
+| `ooz-bridge verdict NODE` | a judge's verdict on any node: score, per-opponent results, the games or tests it lost (what `examples/c4/feedback.py` prints today) |
+| `ooz-bridge cat NODE:PATH` (`git show REV:PATH`) | a file from another node's disk, e.g. a sibling's `bot.py` |
+
+Why: in the c4 races children of one parent changed the same evaluation weights independently because they could not
+see each other, and the parent's judge report reached them only because a person ran `feedback.py` and passed it with
+`ooz fork --file`. With these reads an agent fetches the reports of its parent, siblings and the leader itself.
+
+Shape: short text that fits a model's context, `--json` for programs, the same calls later through `ooz-bridge mcp`.
+Scope: the whole project (the point of a swarm). "Last words" = the last assistant message of the session's
+conversation as the proxy recorded it, cut to a few lines.
+
+To decide: `cat` is cheap on Docker (read from the snapshot) but costs a machine start on E2B, unless the daemon keeps
+the files a session changed as blobs when it freezes the node; `ooz diff` (built 2026-11-23) restores both machines today.
+
+### c4 kit for the next race (agreed 2026-11-23, c4 races)
+
+- **Judge:** 6 openings, one of them twice (`[4,4]`): one game is 0.04 per opponent, and the openings decide more than
+  the bot (see "What the runs showed"). Use more openings without duplicates, print a noise band, and add a stronger
+  opponent (minimax-6 or a solver) so progress above 0.9 is visible.
+- **Referee:** must fit the harness's command limit (play games in parallel) with a sample big enough to tell two
+  bots apart; same opening distribution as the judge, other openings.
+- **TASK.md:** also copy it to `/work/c4` (only 4 of 31 children found `/work/TASK.md`, they looked in the workdir);
+  do not write the budget into it, point to `ooz-bridge whoami` (TASK.md said $0.25 while sessions had $10).
+- **board.sh:** drop clones (`ooz diff -q PARENT CHILD /work/c4/bot.py` exits 0 for an unchanged bot); pick parents by
+  a margin over the noise, not by rank.
+- **ooz.toml:** pin gpt-oss-120b away from AkashML, `or-pinned` without Groq, DeepSeek on the `deepinfra/fp8` +
+  `relace/fp4` pair.
+
+### Shared filesystem for a swarm, with the history of every file (agreed 2026-11-23, Michał)
+
+One filesystem mounted in every machine of a swarm, next to each machine's own disk. Every file keeps its history and
+any version can be checked out (like a git or jj repository per directory), and there are write rules: which agent
+(label, session) may write where. Michał's words: one file system connected to the whole swarm, with history of every
+file, checkoutable, with access control.
+
+Why:
+- Agents in a swarm do not coordinate through chat. In race 2 nobody read `#c4` after round 1 (0 reads in rounds 2–4).
+  Anthropic's C compiler run coordinated 16 Claude Code agents through git and lock files in `current_tasks/`, no
+  orchestrator (lab facts checked 2026-11-13).
+- Today every fork gets a private copy of its parent's disk: what one branch learns reaches another only through notes
+  or a person.
+- The "Agent platform 2027" document Michał read on 2026-11-23 proposes the same layer ("RBAC-ed filesystem": a shared
+  POSIX filesystem for swarms, access control separate from the computer, part GitHub, part Google Drive).
+
+To decide before building:
+- **Node and shared filesystem:** a node keeps its machine disk as today and also records which version of the shared
+  filesystem it saw, so a fork restores both and a branch can be replayed.
+- **When a version is made:** on every write, at every session stop, or when an agent commits.
+- **Write rules:** per label or session path prefixes (a branch writes under its own path, reads everything), who may
+  rewrite history. Security as a product stays out of scope (2026-11-10); these are coordination rules inside one swarm.
+- **Where it lives:** outside the machines, mounted over the network from every backend (Docker, E2B). Candidates named
+  in that document, not checked yet: JuiceFS, S3-backed filesystems, Archil.
+- **Relation to fork and merge:** branches can publish results to a shared path instead of merging disks; a fork of a
+  live agent (M2.md, step 9) and the remote MCP (below) could read it through the bridge.
+
+## The Claude Code harness (after milestone 2)
+
+The proxy learns Anthropic's Messages API, then the vendors' harnesses run as they ship; the remote MCP comes when a
+harness needs it.
+
+### Anthropic's native Messages API in the proxy (agreed 2026-11-25, Michał: needed later, parked with Claude Code)
+
+Today `anthropic/<model>` goes through Anthropic's OpenAI compatibility layer (`api.anthropic.com/v1/chat/completions`).
+Anthropic's docs call that layer a way to test and compare models, "not considered a long-term or production-ready
+solution": no prompt caching (long agent sessions cost much more), no thinking in the answer, no cost in the answer,
+system messages hoisted to the top, `temperature` below 1 is a 400 on newer models (checked 2026-11-25). Work:
+- upstream: `api = "anthropic-messages"` on a provider; the proxy turns OpenAI Chat requests into Messages requests
+  (with prompt caching) and the answers back into OpenAI Chat, streamed; entries stay OpenAI Chat;
+- downstream, for the Claude Code harness below: the proxy also serves `/v1/messages` to harnesses that speak it.
+Both share the conversion code, so they are built together with the Claude Code harness.
+
+### More built-in harnesses: Claude Code, then Codex CLI (agreed 2026-11-18, Codex added 2026-11-23)
+
+`--harness claude-code` and `--harness codex` give the vendor's harness as the vendor ships it, like the
+`mini-swe-agent` preset today (DECISIONS.md, "Built-in harness presets stay as their authors ship them"): the
+vendor's install command, plus only the ooz wiring. Claude Code first, because its part is designed below.
+
+#### Claude Code: Anthropic defaults
+
+Every harness process already gets `OPENAI_BASE_URL` and `OPENAI_API_KEY` pointing at the proxy with the session
+token (harness `env` overrides them). Claude Code and the Anthropic SDKs read other variables, so when we add the
+Claude Code harness:
+
+- the daemon sets `ANTHROPIC_BASE_URL` = the proxy **without** `/v1` (the SDK appends `/v1/messages` itself), e.g.
+  `http://host.docker.internal:7778`, and `ANTHROPIC_AUTH_TOKEN` = the session token (sent as `Authorization: Bearer`;
+  `ANTHROPIC_API_KEY` would be sent as `x-api-key`, which the proxy also accepts). Harness `[env]` can override both.
+- the proxy must speak Anthropic Messages at `/v1/messages`: streaming with Anthropic event types, assembly of the
+  final message for the call record, and the conversion to OpenAI Chat messages for entries (entries stay OpenAI
+  Chat). Check what else Claude Code calls: `/v1/messages/count_tokens`, model listing.
+- Claude Code sends Claude model names (`claude-…`); the proxy replaces them with the route's `name` as it does for
+  OpenAI calls. Check `ANTHROPIC_MODEL` / `ANTHROPIC_SMALL_FAST_MODEL` so the harness does not pick models we cannot
+  route.
+- Test against a real Claude Code session in a Docker world first, then E2B.
+
+#### Codex CLI
+
+To check first, in OpenAI's Codex docs and on a real install:
+- which API it speaks to a custom endpoint (OpenAI Chat or the Responses API); the proxy speaks only OpenAI Chat today,
+  so Responses means proxy work like the Anthropic part above (`api = "openai-responses"` on the harness);
+- how it takes the base URL and the key (environment variables or a provider entry in its `config.toml`), so the
+  daemon can point it at the proxy with the session token without editing its prompts;
+- how it runs one task without a person (its non-interactive mode) and where it writes its session log, for the
+  stdout blob and the stop record.
+
+### Remote MCP on the daemon (agreed 2026-11-19)
+
+`https://<daemon>/mcp` with the session token in the header: the same tools as `ooz-bridge mcp`, served by the
+daemon process, nothing of ours running in the machine. For harnesses that speak MCP over HTTP.
+
+When building it (noted 2026-11-24, Michał): describe the daemon's API once in a form programs read, like
+herdr-core's `hc schema` (OpenRPC with JSON Schema: every request, its parameters, what it returns, its errors), and
+generate from it both the MCP tools' input schemas and `docs/API.md`, instead of two descriptions kept by hand. It
+also lets others write their own clients (e.g. a race script talking to the daemon instead of parsing CLI output).
+
+## Scale (when E2B's price or limits start to hurt)
+
+### Self-hosted backends: sandboxes from one big server of our own (agreed 2026-11-25, Michał)
 
 Michał's words: rent one big server, run an open-source service on it that gives sandboxes of the right size through
 an API, and add that service as a backend. Every backend so far is a paid cloud (billed per vCPU-hour and GiB-hour: on
@@ -36,174 +169,6 @@ Proposed order: E2B Embed first, since our `e2b` plugin already passes conforman
 need only the address. If Embed cannot size sandboxes or copy them, then Incus, the most mature option, which also
 keeps memory. A KVM server costs money: renting one waits for Michał's OK. When a service passes, add it to
 `ooz help backends`, docs/SPECS.md, docs/WALKTHROUGH.md and docs/SUPPORT.md (what the server needs and what passed).
-
-## Graph reads for agents in `ooz-bridge` (agreed 2026-11-23, Michał)
-
-Agents in machines can ask the store the questions a person asks with `ooz lineage`, `ooz ls` and `board.sh`:
-read only, with the session token, through daemon endpoints the CLI already uses. "The agent forgets; the graph does
-not": a swarm gets a shared memory of what was tried and how it scored, without an orchestrator.
-
-| command (where the name comes from) | returns |
-|---|---|
-| `ooz-bridge lineage [NODE]` (`ooz lineage`, AgentHub `ah lineage`) | the path from the first node to NODE (default: the node this session started from); per step: who made it (model, harness), `why`, calls and cost, the verdict score, and the agent's last message in that session ("last words") |
-| `ooz-bridge children [NODE]` (AgentHub `ah children`) | the sessions and nodes made from NODE (default: this session's start node), running ones too: status, `why` or task, verdict, last words. Answers "did someone already try X from here" |
-| `ooz-bridge leaves` (AgentHub `ah leaves`) | the tips of the tree (nodes without children), best verdict first: where to work next |
-| `ooz-bridge verdict NODE` | a judge's verdict on any node: score, per-opponent results, the games or tests it lost (what `examples/c4/feedback.py` prints today) |
-| `ooz-bridge cat NODE:PATH` (`git show REV:PATH`) | a file from another node's disk, e.g. a sibling's `bot.py` |
-
-Why: in the c4 races children of one parent changed the same evaluation weights independently because they could not
-see each other, and the parent's judge report reached them only because a person ran `feedback.py` and passed it with
-`ooz fork --file`. With these reads an agent fetches the reports of its parent, siblings and the leader itself.
-
-Shape: short text that fits a model's context, `--json` for programs, the same calls later through `ooz-bridge mcp`.
-Scope: the whole project (the point of a swarm). "Last words" = the last assistant message of the session's
-conversation as the proxy recorded it, cut to a few lines.
-
-To decide: `cat` is cheap on Docker (read from the snapshot) but costs a machine start on E2B, unless the daemon keeps
-the files a session changed as blobs when it freezes the node; this is the same work as `ooz diff` (below).
-
-## A failed freeze destroys the machine (found 2026-11-25)
-
-When `freeze` fails at the end of a session, the daemon still destroys the machine, so the agent's work is gone and
-the session ends as `error` without a node. Seen on instabox, whose snapshot stayed "pending" past the plugin's
-30-minute deadline (other snapshots took 14 to 17 minutes that day). Proposal: retry the freeze a few times with a
-pause; if it still fails, keep the machine running, record its id in the stop record, and let `ooz stop <session>`
-(or the next daemon start) try the freeze again; destroy only after a node exists.
-
-## c4 kit for the next race (agreed 2026-11-23, c4 races)
-
-- **Judge:** 6 openings, one of them twice (`[4,4]`): one game is 0.04 per opponent, and the openings decide more than
-  the bot (see "What the runs showed"). Use more openings without duplicates, print a noise band, and add a stronger
-  opponent (minimax-6 or a solver) so progress above 0.9 is visible.
-- **Referee:** must fit the harness's command limit (play games in parallel) with a sample big enough to tell two
-  bots apart; same opening distribution as the judge, other openings.
-- **TASK.md:** also copy it to `/work/c4` (only 4 of 31 children found `/work/TASK.md`, they looked in the workdir);
-  do not write the budget into it, point to `ooz-bridge whoami` (TASK.md said $0.25 while sessions had $10).
-- **board.sh:** drop clones (`ooz diff -q PARENT CHILD /work/c4/bot.py` exits 0 for an unchanged bot); pick parents by
-  a margin over the noise, not by rank.
-- **ooz.toml:** pin gpt-oss-120b away from AkashML, `or-pinned` without Groq, DeepSeek on the `deepinfra/fp8` +
-  `relace/fp4` pair.
-
-## Built-in model providers: test each, then GitHub issues (agreed 2026-11-19, list agreed 2026-11-24)
-
-Built in since 2026-11-24 (`ooz provider ls`): hf, deepseek, deepinfra, fireworks, chutes, groq, cerebras, moonshot,
-zai, gemini, xai and local ollama, vllm, llamacpp, lmstudio, next to openrouter, openai, anthropic, together. Left: test
-each with `ooz provider test` once Michał has its key (Chutes' and Z.ai's key variable names are ours, not from their
-docs). Tested 2026-11-24: deepinfra (reports cost), chutes, groq, cerebras, gemini, xai (reports cost) and zai (free
-glm-4.7-flash) pass; hf answers 402 (no prepaid credits), moonshot and zai's paid models 429 (no balance); deepseek
-and fireworks have no key yet; left as recipes in `ooz help providers`, not built in: Parasail, Novita, Baseten, Mistral, DigitalOcean, Vercel
-AI Gateway, Cloudflare, Alibaba, SambaNova, Nebius.
-
-Then one GitHub issue per provider in jb41/ooz (needs Michał's OK), with the check list: URL, key variable, a model
-name, ping result, quirks.
-
-## More backends (agreed 2026-11-24, Michał)
-
-E2B passes milestone 1 (Michał, 23.11). Next world plugins, each checked with the conformance script against the real
-service once Michał has a key (provider research of 2026-11-23; speeds are the vendors' claims):
-
-| backend | what to know | status |
-|---|---|---|
-| Daytona | same price as E2B, any OCI image, open source; disk snapshot needs a stopped sandbox; memory fork in the VM class (`_experimental_fork`) | written on SDK 2.1 (API v2, released 2026-11-13, changes the above: a running sandbox's disk is captured as an image and keeps running; a snapshot holds memory and disk); conformance passed 2026-11-24 with a v2 project key minted by the CLI (`daytona key mint`, read/write/delete on sandboxes, images, snapshots); a v0 key does not work |
-| Modal | any image, Python SDK; disk snapshots; memory snapshot is alpha and stops the source | written (`snapshot_filesystem`, images kept until deleted; memory snapshots not used: they terminate the source and lose exec processes); conformance passed 2026-11-24 |
-| Vercel Sandbox | Firecracker; images only through Vercel's registry, amd64; a snapshot stops the sandbox, so freeze = snapshot + resume | written (persistent sandboxes: freeze = `snapshot()`, the next call resumes from it; images must be in VCR); conformance passed 2026-11-24 (project ooz-vms; image pushed with `vercel vcr login docker`, CLI 66; the plugin uses sudo only when the image does not run as root) |
-| Freestyle | live fork of a running VM (<50 ms claimed); only its own base images, so the recipe image runs in Docker inside the VM | written on the REST API v5 (no Python SDK for VMs): the recipe image runs as a Docker container in the VM, exec and files act in it; a snapshot holds memory, so the copies continue the container; conformance passed 2026-11-24 |
-| Blaxel | registry image with its `sandbox-api` binary; standby keeps RAM at $0 compute; fork is a private preview | written (image built once via `ImageInstance.from_registry`, freeze = Blaxel snapshot with memory, restore = fork of the snapshot; the harness runs with keep_alive); tested 2026-11-24: passes up to freeze, freeze answers 403 until the snapshot preview is enabled |
-| Morph | branches a running instance with its processes; no OCI images (its base images plus build steps) | written: the recipe image runs as a Docker container in the instance (base snapshot built once and cached by digest), exec and files act in it; snapshots hold memory, copies continue the container; conformance passed 2026-11-24 after two fixes (exec quoting, a deadline for instances stuck pending) |
-| Podman + CRIU | local live fork on Linux (`podman container checkpoint/restore`, one checkpoint restored many times); not on macOS | written (commit for disk, `checkpoint --export --leave-running` and `restore --import --name` per copy for memory); conformance passed 2026-11-24 on Ubuntu in a Lima VM (podman 5.7, CRIU 4.2) after two fixes: harness processes are children of PID 1 so CRIU saves them, and a restore retries without --tcp-close, which crun does not know; copies from a memory snapshot keep counting |
-| instabox.sh, boat.dev | named by Michał; to check what they offer | instabox written on the REST API (the recipe image runs as a Docker container in the machine; live disk snapshot, many machines from one; no memory); conformance passed 2026-11-24 on a paid plan. boat written on the REST API (same design; freeze = saved snapshot, which boat refuses during the free trial); conformance passed 2026-11-24 on the paid plan, after moving Docker's data to /srv/ooz (boat's snapshots do not keep /var/lib/docker) and restarting Docker after a restore. |
-
-
-## Fork self (agreed possible 2026-11-19)
-
-An agent forks its own current moment: `ooz-bridge fork -n 3 --task "…"`. The bridge sends it to the daemon with the
-session token; the daemon freezes the running machine now (Docker `commit` and E2B snapshots work on a running
-machine), writes a node, starts n sessions from it with the same `fork` operation the CLI uses, takes the children's
-budget from the parent's, and posts each child's result to the parent's inbox (`to: session:<parent>`), where
-`ooz-bridge inbox` reads it. Disk only: children start a fresh harness on the parent's disk. With RAM (milestone 2)
-each copy continues the same process and needs its own token through `ooz-bridge relay`. Creating unrelated agents
-is an orchestrator's job: `ooz` with a budget-limited key inside the machine, not the bridge.
-
-## Remote MCP on the daemon (agreed 2026-11-19)
-
-`https://<daemon>/mcp` with the session token in the header: the same tools as `ooz-bridge mcp`, served by the
-daemon process, nothing of ours running in the machine. For harnesses that speak MCP over HTTP.
-
-When building it (noted 2026-11-24, Michał): describe the daemon's API once in a form programs read, like
-herdr-core's `hc schema` (OpenRPC with JSON Schema: every request, its parameters, what it returns, its errors), and
-generate from it both the MCP tools' input schemas and `docs/API.md`, instead of two descriptions kept by hand. It
-also lets others write their own clients (e.g. a race script talking to the daemon instead of parsing CLI output).
-
-## Anthropic's native Messages API in the proxy (agreed 2026-11-25, Michał: needed later, parked with Claude Code)
-
-Today `anthropic/<model>` goes through Anthropic's OpenAI compatibility layer (`api.anthropic.com/v1/chat/completions`).
-Anthropic's docs call that layer a way to test and compare models, "not considered a long-term or production-ready
-solution": no prompt caching (long agent sessions cost much more), no thinking in the answer, no cost in the answer,
-system messages hoisted to the top, `temperature` below 1 is a 400 on newer models (checked 2026-11-25). Work:
-- upstream: `api = "anthropic-messages"` on a provider; the proxy turns OpenAI Chat requests into Messages requests
-  (with prompt caching) and the answers back into OpenAI Chat, streamed; entries stay OpenAI Chat;
-- downstream, for the Claude Code harness below: the proxy also serves `/v1/messages` to harnesses that speak it.
-Both share the conversion code, so they are built together with the Claude Code harness.
-
-## More built-in harnesses: Claude Code, then Codex CLI (agreed 2026-11-18, Codex added 2026-11-23)
-
-`--harness claude-code` and `--harness codex` give the vendor's harness as the vendor ships it, like the
-`mini-swe-agent` preset today (DECISIONS.md, "Built-in harness presets stay as their authors ship them"): the
-vendor's install command, plus only the ooz wiring. Claude Code first, because its part is designed below.
-
-### Claude Code: Anthropic defaults
-
-Every harness process already gets `OPENAI_BASE_URL` and `OPENAI_API_KEY` pointing at the proxy with the session
-token (harness `env` overrides them). Claude Code and the Anthropic SDKs read other variables, so when we add the
-Claude Code harness:
-
-- the daemon sets `ANTHROPIC_BASE_URL` = the proxy **without** `/v1` (the SDK appends `/v1/messages` itself), e.g.
-  `http://host.docker.internal:7778`, and `ANTHROPIC_AUTH_TOKEN` = the session token (sent as `Authorization: Bearer`;
-  `ANTHROPIC_API_KEY` would be sent as `x-api-key`, which the proxy also accepts). Harness `[env]` can override both.
-- the proxy must speak Anthropic Messages at `/v1/messages`: streaming with Anthropic event types, assembly of the
-  final message for the call record, and the conversion to OpenAI Chat messages for entries (entries stay OpenAI
-  Chat). Check what else Claude Code calls: `/v1/messages/count_tokens`, model listing.
-- Claude Code sends Claude model names (`claude-…`); the proxy replaces them with the route's `name` as it does for
-  OpenAI calls. Check `ANTHROPIC_MODEL` / `ANTHROPIC_SMALL_FAST_MODEL` so the harness does not pick models we cannot
-  route.
-- Test against a real Claude Code session in a Docker world first, then E2B.
-
-### Codex CLI
-
-To check first, in OpenAI's Codex docs and on a real install:
-- which API it speaks to a custom endpoint (OpenAI Chat or the Responses API); the proxy speaks only OpenAI Chat today,
-  so Responses means proxy work like the Anthropic part above (`api = "openai-responses"` on the harness);
-- how it takes the base URL and the key (environment variables or a provider entry in its `config.toml`), so the
-  daemon can point it at the proxy with the session token without editing its prompts;
-- how it runs one task without a person (its non-interactive mode) and where it writes its session log, for the
-  stdout blob and the stop record.
-
-## Shared filesystem for a swarm, with the history of every file (agreed 2026-11-23, Michał)
-
-One filesystem mounted in every machine of a swarm, next to each machine's own disk. Every file keeps its history and
-any version can be checked out (like a git or jj repository per directory), and there are write rules: which agent
-(label, session) may write where. Michał's words: one file system connected to the whole swarm, with history of every
-file, checkoutable, with access control.
-
-Why:
-- Agents in a swarm do not coordinate through chat. In race 2 nobody read `#c4` after round 1 (0 reads in rounds 2–4).
-  Anthropic's C compiler run coordinated 16 Claude Code agents through git and lock files in `current_tasks/`, no
-  orchestrator (lab facts checked 2026-11-13).
-- Today every fork gets a private copy of its parent's disk: what one branch learns reaches another only through notes
-  or a person.
-- The "Agent platform 2027" document Michał read on 2026-11-23 proposes the same layer ("RBAC-ed filesystem": a shared
-  POSIX filesystem for swarms, access control separate from the computer, part GitHub, part Google Drive).
-
-To decide before building:
-- **Node and shared filesystem:** a node keeps its machine disk as today and also records which version of the shared
-  filesystem it saw, so a fork restores both and a branch can be replayed.
-- **When a version is made:** on every write, at every session stop, or when an agent commits.
-- **Write rules:** per label or session path prefixes (a branch writes under its own path, reads everything), who may
-  rewrite history. Security as a product stays out of scope (2026-11-10); these are coordination rules inside one swarm.
-- **Where it lives:** outside the machines, mounted over the network from every backend (Docker, E2B). Candidates named
-  in that document, not checked yet: JuiceFS, S3-backed filesystems, Archil.
-- **Relation to fork and merge:** branches can publish results to a shared path instead of merging disks; "Fork self"
-  and the remote MCP (below) could read it through the bridge.
 
 ## Ideas to remember (not agreed, not planned)
 

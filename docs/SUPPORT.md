@@ -40,6 +40,11 @@ from the provider's answer, or from `[prices]` in `ooz.toml`; without either, `o
 | `fireworks` | – | not tested | – | `[prices]` | no key yet |
 | `ollama`, `vllm`, `llamacpp`, `lmstudio` | – | not tested | – | free (local) | needs a model on this computer |
 
+Not built in, but OpenAI-compatible, so a `[providers.NAME]` table with the URL and the key variable is enough
+(`ooz help providers`): Parasail, Novita, Baseten, Mistral, DigitalOcean, Vercel AI Gateway, Cloudflare, Alibaba,
+SambaNova, Nebius. A provider that gets a key or a balance is tested with `ooz provider test provider/model` and its
+row updated here.
+
 ## Backends
 
 Checked on 2026-11-24 and 25. "Conformance" is `ooz backend test`. "Real session": the daemon and a Cloudflare tunnel
@@ -83,4 +88,4 @@ copies, the counter keeps going in both.
 
 - `instabox` on 2026-11-25: snapshots took 14 to 17 minutes, and one stayed "pending" past the plugin's 30-minute
   deadline (78 s on 2026-11-24). That session ended without a node, and the daemon destroyed its machine, so its work
-  was lost; see the backlog item "A failed freeze destroys the machine".
+  was lost; the fix is step 1 of docs/M2.md ("a failed freeze keeps the machine").

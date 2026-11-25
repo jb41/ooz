@@ -4,7 +4,8 @@ Every agent is data you can freeze, fork, judge and keep in a lineage. A harness
 runs inside a sandbox machine the way it always does; ooz starts, freezes, forks and wakes those machines, records the
 model traffic, and gives agents a shared space (messages, files, the node graph, verdicts).
 
-Status: milestone 1 works on local Docker and on E2B ([docs/M1.md](docs/M1.md)).
+Status: milestone 1 works on local Docker and on E2B ([docs/M1.md](docs/M1.md)); milestone 2, agents that sleep with
+their memory and wake on an alarm or a message, is being built ([docs/M2.md](docs/M2.md)).
 
 ```sh
 cargo build --release && export PATH="$PWD/target/release:$PATH"
@@ -42,6 +43,7 @@ has `ooz-bridge --skill` (how to work with the other agents) and `ooz-bridge --h
 | [docs/API.md](docs/API.md) | API draft of the interfaces and the scheduler |
 | `ooz help <topic>` ([crates/ooz/help/](crates/ooz/help/)) | the help topics in the binary: every key, provider, backend (the world plugin protocol), harness, judge, variable |
 | [docs/M1.md](docs/M1.md) | milestone 1 plan and build status |
+| [docs/M2.md](docs/M2.md) | milestone 2: definition of done, build order, tests, costs, status |
 | [docs/BACKLOG.md](docs/BACKLOG.md) | agreed work waiting for its moment |
 | [docs/map/map.html](docs/map/map.html) | map of what runs where, who holds which key, which way traffic flows; open the file in a browser |
 | [docs/explorer/explorer.html](docs/explorer/explorer.html) | store explorer on a made-up scenario; open the file in a browser (sources: [docs/explorer/](docs/explorer/)) |

@@ -12,8 +12,8 @@
 - Where things are: docs/SPECS.md (every key and variable), docs/COMMANDS.md (every command and flag, generated:
   `OOZ_UPDATE_SNAPSHOTS=1 cargo test` rewrites it with the help snapshots), docs/BRIDGE.md (the same for
   `ooz-bridge`), docs/WALKTHROUGH.md (manual run), docs/DECISIONS.md, docs/BACKLOG.md (agreed work waiting),
-  docs/M1.md (milestone status), docs/SUPPORT.md (providers and backends and what passed `ooz provider test` /
-  `ooz backend test` on real accounts; update it after such a run).
+  docs/M1.md and docs/M2.md (milestones: plan and status), docs/SUPPORT.md (providers and backends and what passed
+  `ooz provider test` / `ooz backend test` on real accounts; update it after such a run).
 - Check before committing: `cargo fmt && cargo clippy --all-targets && cargo test` (includes the daemon flows without
   Docker); for daemon or plugin changes also `cargo test -p ooz -- --ignored` (Docker, free) and
   `ooz backend test <name>` (the plugin conformance check); end to end: `demo/m1.sh docker` (costs cents of model
