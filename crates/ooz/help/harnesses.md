@@ -45,7 +45,8 @@ change existing nodes.
 
 ## What the harness gets at every session
 
-- `OPENAI_BASE_URL` = the proxy and `OPENAI_API_KEY` = this session's token. Any OpenAI SDK, LiteLLM or plain HTTP
+- `OPENAI_BASE_URL` = the model relay on localhost (`ooz-bridge relay`, which sends each call to the proxy with the
+  current session's token) and `OPENAI_API_KEY` = this session's token. Any OpenAI SDK, LiteLLM or plain HTTP
   client works without configuration. The model name to send is `$OOZ_MODEL_NAME`; the proxy routes to the node's
   model whatever name the harness sends.
 - `OOZ_TASK`, `OOZ_SESSION_ID`, `OOZ_NODE_ID` and the rest: `ooz help variables`.

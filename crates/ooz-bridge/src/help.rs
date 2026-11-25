@@ -199,7 +199,8 @@ pub fn check(words: &[&str]) -> Result<(), String> {
     };
     if matches!(
         *first,
-        "--help" | "-h" | "--skill" | "--json" | "--version" | "-V"
+        // `relay` is the daemon's, not an agent's tool: known, but not in the help.
+        "--help" | "-h" | "--skill" | "--json" | "--version" | "-V" | "relay"
     ) {
         return Ok(());
     }

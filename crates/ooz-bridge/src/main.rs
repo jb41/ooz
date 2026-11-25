@@ -4,6 +4,7 @@
 //! reach the bridge part of the daemon API and dies with the session.
 
 mod help;
+mod relay;
 
 use ooz_types::ErrorKind;
 use serde_json::{Value, json};
@@ -194,6 +195,23 @@ fn run(mut args: Vec<String>) -> Result<(), Fail> {
     if args.first().is_some_and(|a| a == "--version" || a == "-V") {
         println!("ooz-bridge {}", env!("OOZ_VERSION"));
         return Ok(());
+    }
+    // The model relay the daemon starts before a harness (not an agent's tool, so not in --help).
+    if args.first().is_some_and(|a| a == "relay") {
+        let port = opt(&mut args, "--port")
+            .map(|p| p.parse::<u16>())
+            .transpose()
+            .map_err(|e| fail(ErrorKind::Invalid, format!("--port: {e}")))?
+            .unwrap_or(relay::PORT);
+        let file = opt(&mut args, "--session-file").unwrap_or_else(|| relay::SESSION_FILE.into());
+        if flag(&mut args, "--wait") {
+            let secs = opt(&mut args, "--timeout")
+                .and_then(|t| t.parse::<u64>().ok())
+                .unwrap_or(10);
+            return relay::wait(port, std::time::Duration::from_secs(secs))
+                .map_err(|e| fail(ErrorKind::Failed, e));
+        }
+        return relay::serve(port, &file).map_err(|e| fail(ErrorKind::Failed, e));
     }
     // The older spelling `msg post` / `msg read` still works.
     if args.first().is_some_and(|a| a == "msg")

@@ -490,6 +490,64 @@ async fn start_session(app: &Arc<App>, node: Node, opts: SessionOpts) -> ApiResu
     Ok(sid)
 }
 
+/// The model relay in every machine (`ooz-bridge relay`, docs/M2.md step 2): the harness's model address.
+const RELAY_URL: &str = "http://127.0.0.1:7779/v1";
+
+/// Start the relay and wait until it listens. A machine whose bridge has no relay (a node made before it, or no
+/// bridge at all) runs without one: the harness then talks to the proxy directly, as before.
+async fn start_relay(pool: &Pool, sandbox: &str, sid: &str) -> bool {
+    let sl = short_id(sid);
+    let no_env = json!({});
+    if let Err(e) = pool
+        .spawn(
+            sandbox,
+            &format!("{BRIDGE_PATH} relay"),
+            &no_env,
+            Some("/"),
+            None,
+        )
+        .await
+    {
+        tracing::info!(
+            "session {sl}: no model relay ({e}); the harness talks to the proxy directly"
+        );
+        return false;
+    }
+    match pool
+        .exec(
+            sandbox,
+            &format!("{BRIDGE_PATH} relay --wait"),
+            &no_env,
+            Some("/"),
+            30,
+        )
+        .await
+    {
+        Ok(r) if r.exit == 0 => {
+            tracing::info!("session {sl}: model relay up on {RELAY_URL}");
+            true
+        }
+        Ok(r) => {
+            tracing::info!(
+                "session {sl}: no model relay in this machine ({}); the harness talks to the proxy directly",
+                r.stderr
+                    .trim()
+                    .lines()
+                    .last()
+                    .unwrap_or("exit code ")
+                    .trim()
+            );
+            false
+        }
+        Err(e) => {
+            tracing::info!(
+                "session {sl}: no model relay ({e}); the harness talks to the proxy directly"
+            );
+            false
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn launch(
     app: &Arc<App>,
@@ -517,9 +575,27 @@ async fn launch(
     if let Some(t) = &opts.task {
         ooz.insert("OOZ_TASK".into(), json!(t));
     }
+    // The session file first: the relay reads the proxy's address and the token from it.
+    let session_json = json!({
+        "daemon_url": daemon_url, "proxy_url": proxy_url, "session_token": token, "session_id": sid,
+        "node_id": node.id, "agent": opts.advance,
+    });
+    pool.write(
+        sandbox,
+        "/run/ooz/session.json",
+        serde_json::to_string_pretty(&session_json)?.as_bytes(),
+        Some("644"),
+    )
+    .await?;
+    let model_url = if start_relay(pool, sandbox, sid).await {
+        ooz.insert("OOZ_RELAY_URL".into(), json!(RELAY_URL));
+        RELAY_URL.to_string()
+    } else {
+        proxy_url.clone()
+    };
     // Defaults most harnesses read; the harness env may override them.
     let mut env = Map::new();
-    env.insert("OPENAI_BASE_URL".into(), json!(proxy_url));
+    env.insert("OPENAI_BASE_URL".into(), json!(model_url));
     env.insert("OPENAI_API_KEY".into(), json!(token));
     let mut vars = ooz.clone();
     for (k, v) in &node.harness.env {
@@ -539,16 +615,6 @@ async fn launch(
     for (k, v) in &ooz {
         env.insert(k.clone(), v.clone());
     }
-    let session_json = json!({
-        "daemon_url": daemon_url, "session_token": token, "session_id": sid, "node_id": node.id, "agent": opts.advance,
-    });
-    pool.write(
-        sandbox,
-        "/run/ooz/session.json",
-        serde_json::to_string_pretty(&session_json)?.as_bytes(),
-        Some("644"),
-    )
-    .await?;
     for (path, v) in &node.harness.files {
         let (bytes, mode) = file_bytes(app, v)?;
         let text = render(&String::from_utf8_lossy(&bytes), &vars);

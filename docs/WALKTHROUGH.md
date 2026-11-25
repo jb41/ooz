@@ -13,7 +13,7 @@ machine sees. About 20 minutes and a few cents of model calls (DeepSeek V4.1 Fla
  │ ooz (CLI) ──HTTP──▶ daemon :7777 ◀──HTTP── proxy :7778 ──▶ OpenRouter                               │
  │                │    store: .ooz/      (one `ooz up` process)                                         │
  │                │ JSON-RPC over stdio                │         │ mini-swe-agent (the harness)             │
- │                ▼                                    │         │   model calls ─▶ OPENAI_BASE_URL (proxy) │
+ │                ▼                                    │         │   model calls ─▶ relay ─▶ proxy          │
  │       ooz-world-docker (Python, Docker SDK) ───────────────▶  │ ooz-bridge                               │
  │                                                    │         │   messages ─▶ OOZ_URL (daemon)           │
  └──────────────────────────────────────────────────┘         └──────────────────────────────────────────┘
@@ -75,7 +75,7 @@ where they are).
   `proxy |` lines; then token revoked → disk frozen → node written → machine destroyed → stopped.
 - T2: 5 entries (system, user, assistant with a tool call, tool, assistant), the new node, the stop record.
 - `ping.py` never names a URL or a key: it reads `OPENAI_BASE_URL` and `OPENAI_API_KEY`, which the daemon set to the
-  proxy and the session token.
+  model relay in the machine (`ooz-bridge relay`, which sends each call on to the proxy) and the session token.
 
 ## Step 1: create the task world
 

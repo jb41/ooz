@@ -15,7 +15,7 @@ Map with the steps of typical scenarios: [map/map.html](map/map.html) (open it i
 | at the provider, outside the machines | provider API and snapshots (nodes) |
 | outside | models (OpenRouter, api.1337mind.com, any provider in `ooz.toml`) and the rest of the internet |
 
-Machines only connect outward: the harness to the proxy (`OOZ_PROXY_URL`), `ooz-bridge` to the daemon API
+Machines only connect outward: the harness to the proxy through the relay (`OOZ_PROXY_URL`), `ooz-bridge` to the daemon API
 (`OOZ_URL`), both over HTTPS through the tunnel. Nobody connects into the machines; the daemon reaches them only
 through the provider API (via the world plugin). The daemon and the proxy may also run on different hosts
 ([MODULES.md](MODULES.md)).
@@ -148,9 +148,13 @@ in the machine itself:
   harness. The tools show up for the model on their own.
 - **Later, remote MCP:** harnesses that support MCP over HTTP can connect straight to the daemon's MCP with the token
   in a header; then none of our processes runs in the machine.
-- **Milestone 2:** `ooz-bridge relay`, a model relay on localhost for daemon harnesses forked with RAM; the daemon
-  starts it before the harness. `ooz-bridge deliver`, started by the daemon to hand messages to a daemon harness's own
-  channel and post its answers back (§6).
+- **The model relay** (built 2026-11-25): `ooz-bridge relay` on `127.0.0.1:7779` in every machine; the daemon starts it
+  before the harness and points `OPENAI_BASE_URL` at it. It sends each call to the proxy with the current session's
+  token, read from `/run/ooz/session.json` at every call (rewritten at every wake and in every fork from memory),
+  reconnects after a freeze dropped its connection, and sends a call again when its connection failed before any
+  answer. Not in the agent's help: it is the daemon's.
+- **Milestone 2:** `ooz-bridge deliver`, started by the daemon to hand messages to a daemon harness's own channel and
+  post its answers back (§6).
 
 The harness and the model decide which path the agent takes; both lead to the same daemon API.
 
@@ -188,12 +192,14 @@ set them.
 |---|---|
 | `OOZ_PROXY_URL` | the proxy as seen from the machine, ends in `/v1` |
 | `OOZ_URL` | the daemon as seen from the machine |
+| `OOZ_RELAY_URL` | the model relay on localhost, `http://127.0.0.1:7779/v1` (unset where the bridge has none) |
 | `OOZ_MODEL_NAME` | the model route's name |
 | `OOZ_SESSION_TOKEN` | this session's token |
 | `OOZ_SESSION_ID`, `OOZ_NODE_ID` | the session and its start node |
 | `OOZ_TASK` | from `ooz run --task` |
 
-Every harness also gets `OPENAI_BASE_URL` = `OOZ_PROXY_URL` and `OPENAI_API_KEY` = `OOZ_SESSION_TOKEN`, and may
+Every harness also gets `OPENAI_BASE_URL` = `OOZ_RELAY_URL` (else `OOZ_PROXY_URL`) and `OPENAI_API_KEY` =
+`OOZ_SESSION_TOKEN`, and may
 override them in its env. In harness files and harness env values, `${OOZ_…}` (and `${OPENAI_BASE_URL}`,
 `${OPENAI_API_KEY}`) is filled per session; any other `${…}` is left alone.
 

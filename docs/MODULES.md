@@ -13,7 +13,7 @@ Map: [map/map.html](map/map.html) (open it in a browser).
 | daemon | `ooz up` (both) or `ooz up daemon` | the Mac in milestone 1, later a server | you (or launchd, systemd) | the CLI, the proxy, `ooz-bridge`, `ooz-world-*` | store, scheduler, session tokens, sandbox provider key (passes it to the plugin) |
 | proxy | `ooz up` (both) or `ooz up proxy` | in the same process as the daemon, or on another host | you | harnesses (they come with model traffic), the daemon, models | real model keys, proxy key |
 | world plugin | `ooz-world-docker`, `ooz-world-e2b`, … (Python) | next to the daemon | the daemon, as its child process | the daemon (JSON-RPC over stdio), provider API | sandbox provider key |
-| bridge | `ooz-bridge` | in every machine at the provider | the agent's shell (`ooz-bridge post …`), later the harness (`ooz-bridge mcp`), in milestone 2 the daemon (`ooz-bridge relay`) | the daemon (HTTPS through the tunnel) | session token from `OOZ_SESSION_TOKEN` or `/run/ooz/session.json` |
+| bridge | `ooz-bridge` | in every machine at the provider | the agent's shell (`ooz-bridge post …`), later the harness (`ooz-bridge mcp`), the daemon (`ooz-bridge relay`, the model relay, since 0.3) | the daemon (HTTPS through the tunnel) | session token from `OOZ_SESSION_TOKEN` or `/run/ooz/session.json` |
 
 ## Crates
 
@@ -59,7 +59,7 @@ The harness already has two extension points; we plug into both without changing
 
 | path | extension point in the harness | protocol | where to |
 |---|---|---|---|
-| model traffic | the model address points to the proxy: `OPENAI_BASE_URL` (the daemon sets it to `OOZ_PROXY_URL` for every harness), `ANTHROPIC_BASE_URL`, `model.base_url` in Hermes | model API (OpenAI Chat, streaming) | to the model; the proxy checks the token with the daemon and sends it a copy of each call |
+| model traffic | the model address points to the relay in the machine, which sends each call to the proxy: `OPENAI_BASE_URL` (the daemon sets it to `OOZ_RELAY_URL` for every harness; `OOZ_PROXY_URL` where the bridge has no relay), `ANTHROPIC_BASE_URL`, `model.base_url` in Hermes | model API (OpenAI Chat, streaming) | to the model; the proxy checks the token with the daemon and sends it a copy of each call |
 | agent actions | tools: shell (`ooz-bridge post …`) or MCP (`ooz-bridge mcp`, later) | daemon API | straight to the daemon (`OOZ_URL`) |
 
 Both paths use the same session token (`OOZ_SESSION_TOKEN`; the harness also gets it as `OPENAI_API_KEY`). In

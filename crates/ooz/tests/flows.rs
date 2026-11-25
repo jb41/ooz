@@ -722,6 +722,11 @@ fn freeze_failures(p: &Project, n0: &str) {
         p.log_tail().contains("freeze failed"),
         "the retries are in the daemon log"
     );
+    let log = std::fs::read_to_string(p.root.join(".ooz/logs/daemon.log")).unwrap_or_default();
+    assert!(
+        log.contains("no model relay"),
+        "machines without a bridge run without the relay: the harness talks to the proxy directly"
+    );
     // Three failures: the session stays open as `freeze failed` and its machine is kept.
     let s = p.ok(&[
         "fork",
@@ -1152,6 +1157,13 @@ fn proxy_down(p: &Project, n0: &str) {
 fn docker_smoke() {
     let t0 = Instant::now();
     let p = Project::new(free_port());
+    // The static bridges `scripts/build-bridge.sh` builds: the machines get one, so the relay runs in them.
+    let bridges = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/bridge"));
+    let relay =
+        bridges.join("aarch64/ooz-bridge").is_file() && bridges.join("x86_64/ooz-bridge").is_file();
+    if relay {
+        std::os::unix::fs::symlink(&bridges, p.root.join("bridge")).unwrap();
+    }
     let toml = std::fs::read_to_string(p.root.join("ooz.toml")).unwrap();
     let toml = toml
         .replace("backend = \"fake\"", "backend = \"docker\"")
@@ -1191,10 +1203,20 @@ fn docker_smoke() {
         "run",
         "base",
         "--task",
-        "cat built.txt > seen.txt; echo done",
+        "cat built.txt > seen.txt; echo \"$OPENAI_BASE_URL $OOZ_RELAY_URL\" > model-url.txt; echo done",
     ]);
     assert_eq!(r[0]["reason"], "exit", "{r}");
     assert_ne!(p.ok(&["show", "base", "-q"]).trim(), n0, "label base moved");
+    let url = p.ok(&["diff", &n0, "base", "model-url.txt"]);
+    if relay {
+        assert!(
+            url.contains("+http://127.0.0.1:7779/v1 http://127.0.0.1:7779/v1"),
+            "the harness's model address is the relay in the machine: {url}"
+        );
+        println!("ok   docker relay: the harness's model address is ooz-bridge relay on localhost");
+    } else {
+        println!("skip docker relay: no target/bridge (scripts/build-bridge.sh builds it)");
+    }
     let ids = p.ok(&[
         "fork",
         "base",
@@ -1407,7 +1429,15 @@ curl -s -w '\nHTTP %{http_code}\n' "$OPENAI_BASE_URL/chat/completions" \
             .env_remove("OOZ_URL")
             .env_remove("OOZ_KEY")
             .env_remove("OOZ_PROXY_KEY")
-            .env("OOZ_BRIDGE_DIR", self.root.join("no-bridge"))
+            // Machines get the static bridge only where a test put one in `bridge/` (the Docker smoke test).
+            .env(
+                "OOZ_BRIDGE_DIR",
+                if self.root.join("bridge").is_dir() {
+                    self.root.join("bridge")
+                } else {
+                    self.root.join("no-bridge")
+                },
+            )
             .stdin(Stdio::null())
             .output()
             .expect("run ooz")

@@ -7,12 +7,13 @@ The daemon sets these for the harness process at the start of every session. `OO
 |---|---|---|
 | `OOZ_PROXY_URL` | the proxy as seen from the machine, ends in `/v1` | `[proxy]` listen / public_url, or the tunnel |
 | `OOZ_URL` | the daemon as seen from the machine | `[daemon]` listen / public_url, or the tunnel |
+| `OOZ_RELAY_URL` | `http://127.0.0.1:7779/v1`: `ooz-bridge relay`, the model relay in the machine; unset in a machine whose bridge has none (a node made before 0.3) | nothing |
 | `OOZ_MODEL_NAME` | the node's model name (without the provider) | `--model` at create, `fork --model` |
 | `OOZ_TASK` | instructions for this session; unset without `--task` | `ooz run --task` / `--task-file` |
 | `OOZ_SESSION_TOKEN` | this session's token, dead after the stop | nothing: made by the daemon |
 | `OOZ_SESSION_ID` | ULID of the session | nothing |
 | `OOZ_NODE_ID` | the node the session started from | nothing |
-| `OPENAI_BASE_URL`, `OPENAI_API_KEY` | defaults: `OOZ_PROXY_URL` and `OOZ_SESSION_TOKEN` | harness `env` may override them |
+| `OPENAI_BASE_URL`, `OPENAI_API_KEY` | defaults: `OOZ_RELAY_URL` (else `OOZ_PROXY_URL`) and `OOZ_SESSION_TOKEN` | harness `env` may override them |
 | anything else | from harness `env` and `ooz run -e K=V` (`-e` wins) | |
 
 ```sh
@@ -34,8 +35,10 @@ command = "my-agent --config /opt/ooz/agent.yaml"
 files = { "/opt/ooz/agent.yaml" = "agent.yaml" }    # inside: base_url: ${OPENAI_BASE_URL}  model: ${OOZ_MODEL_NAME}
 ```
 
-`/run/ooz/session.json` holds `daemon_url`, `session_token`, `session_id`, `node_id` and `agent` (the label the
-session moves, if any) for processes that did not inherit the environment; `ooz-bridge` falls back to it.
+`/run/ooz/session.json` holds `daemon_url`, `proxy_url`, `session_token`, `session_id`, `node_id` and `agent` (the
+label the session moves, if any) for processes that did not inherit the environment; `ooz-bridge` falls back to it,
+and the relay reads the token from it at every call, so a process woken from a memory snapshot uses the new session's
+token without knowing it.
 
 ## Where the addresses point
 
@@ -53,7 +56,7 @@ session moves, if any) for processes that did not inherit the environment; `ooz-
 | 3 | proxy → model provider | the route's URL | the variable named in the route's `key_env`, from `.env` |
 | 4 | daemon → world plugin | stdin/stdout of a child process | – (the plugin gets `.env` in its environment) |
 | 5 | world plugin → provider API | Docker socket; E2B's API | Docker: none; E2B: `E2B_API_KEY` |
-| 6 | harness in the machine → proxy | `OOZ_PROXY_URL` (= `OPENAI_BASE_URL`) | `OOZ_SESSION_TOKEN` (= `OPENAI_API_KEY`) |
+| 6 | harness in the machine → `ooz-bridge relay` → proxy | `OOZ_RELAY_URL` (= `OPENAI_BASE_URL`) on localhost; the relay sends to `OOZ_PROXY_URL` | the relay puts the current session's token (from `/run/ooz/session.json`) on every call |
 | 7 | `ooz-bridge` in the machine → daemon | `OOZ_URL` | `OOZ_SESSION_TOKEN` |
 
 The machine knows only 6 and 7 and holds one secret, its session token. Before a session starts, the daemon checks

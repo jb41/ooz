@@ -141,18 +141,25 @@ The daemon sets these for every harness process, at the start of each session.
 |---|---|---|
 | `OOZ_PROXY_URL` | the proxy as seen from the machine, ends in `/v1` | `[proxy]` listen / public_url, or the tunnel |
 | `OOZ_URL` | the daemon as seen from the machine | `[daemon]` listen / public_url, or the tunnel |
+| `OOZ_RELAY_URL` | `http://127.0.0.1:7779/v1`: `ooz-bridge relay`, the model relay in the machine; unset in a machine whose bridge has none (a node made before 0.3) | nothing |
 | `OOZ_MODEL_NAME` | the node's model name | `--model` at create, `fork --model` |
 | `OOZ_TASK` | instructions for this session | `ooz run --task` / `--task-file` |
 | `OOZ_SESSION_TOKEN` | this session's token, dead after the stop | nothing: made by the daemon |
 | `OOZ_SESSION_ID` | ULID of the session | nothing |
 | `OOZ_NODE_ID` | the node the session started from | nothing |
-| `OPENAI_BASE_URL`, `OPENAI_API_KEY` | defaults: `OOZ_PROXY_URL` and `OOZ_SESSION_TOKEN` | harness `env` may override them |
+| `OPENAI_BASE_URL`, `OPENAI_API_KEY` | defaults: `OOZ_RELAY_URL` (else `OOZ_PROXY_URL`) and `OOZ_SESSION_TOKEN` | harness `env` may override them |
 | anything else | from `harness.env` and `ooz run -e K=V` | |
 
 `OOZ_*` names are reserved: the harness env and `-e` cannot set them. In harness `files` and `env` values,
 `${OOZ_…}`, `${OPENAI_BASE_URL}` and `${OPENAI_API_KEY}` are filled; any other `${…}` stays as it is (so shell
 scripts keep `${HOME}`). In `command`, the shell expands `$OOZ_…` itself. `/run/ooz/session.json` holds
-`daemon_url`, `session_token`, `session_id`, `node_id` for processes that did not inherit the environment.
+`daemon_url`, `proxy_url`, `session_token`, `session_id`, `node_id`, `agent` for processes that did not inherit the
+environment; the relay reads the token from it at every call.
+
+The daemon starts `ooz-bridge relay` in every machine before the harness: the harness's model calls go to it on
+localhost, and it sends them to the proxy with the current session's token, reconnects when a freeze has dropped the
+connection and sends a call again when its connection failed before any answer. A machine whose bridge has no relay
+(a node made before 0.3.0, or no bridge) runs without one: `OPENAI_BASE_URL` is then the proxy itself.
 
 How the values reach the machine depends on where it runs:
 
@@ -170,7 +177,7 @@ How the values reach the machine depends on where it runs:
 | 3 | proxy → model provider | the route's URL | the variable named in the route's `key_env`, from `.env` |
 | 4 | daemon → world plugin | stdin/stdout of a child process | – (the plugin gets `.env` in its environment) |
 | 5 | world plugin → provider API | Docker socket; the provider's API | Docker: none; E2B: `E2B_API_KEY`; Daytona: `DAYTONA_API_KEY`; Modal: `MODAL_TOKEN_ID`, `MODAL_TOKEN_SECRET`; Vercel: `VERCEL_TOKEN`, `VERCEL_TEAM_ID`, `VERCEL_PROJECT_ID`; Blaxel: `BL_API_KEY`, `BL_WORKSPACE`; Freestyle: `FREESTYLE_API_KEY`; Morph: `MORPH_API_KEY`; InstaBox: `INSTABOX_API_KEY`; boat: `BOAT_API_KEY`; Podman: none (local) |
-| 6 | harness in the machine → proxy | `OOZ_PROXY_URL` (= `OPENAI_BASE_URL`) | `OOZ_SESSION_TOKEN` (= `OPENAI_API_KEY`) |
+| 6 | harness in the machine → `ooz-bridge relay` → proxy | `OOZ_RELAY_URL` (= `OPENAI_BASE_URL`) on localhost; the relay sends to `OOZ_PROXY_URL` | the relay puts the current session's token (from `/run/ooz/session.json`) on every call |
 | 7 | `ooz-bridge` in the machine → daemon | `OOZ_URL` | `OOZ_SESSION_TOKEN` |
 
 The machine only knows 6 and 7, and only one secret: its session token. Before starting a session the daemon checks

@@ -6,6 +6,14 @@ release, the commit and when it was built. How releases are made: docs/DECISIONS
 
 ## Unreleased
 
+### Added
+
+- `ooz-bridge relay`, the model relay: the daemon starts it in every machine before the harness, and `OPENAI_BASE_URL`
+  (new variable `OOZ_RELAY_URL`) points at it on localhost. It sends each model call to the proxy with the current
+  session's token (read from `/run/ooz/session.json`, which now also holds `proxy_url`), reconnects when a freeze has
+  dropped the connection and sends a call again when its connection failed before any answer. Machines whose bridge
+  has no relay (nodes made before this) talk to the proxy directly, as before.
+
 ### Fixed
 
 - A freeze that fails at the end of a session no longer destroys the machine: it is tried three times, then the machine
