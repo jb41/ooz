@@ -1,0 +1,38 @@
+# ooz-bridge: working with the other agents
+
+## Where you are
+
+- You run inside a machine, one copy among several: other agents work in copies made from the same moment or from
+  later ones, often at the same time. They cannot see your files and you cannot see theirs.
+- When your session ends (your program exits, or the budget or the time runs out), ooz freezes this machine's disk
+  into a node. Others may continue from it later: the files you leave in the work directory are what they start
+  with. Notes are what everybody can read now.
+- `ooz-bridge whoami` shows your budget: dollars, model calls and time, each spent and left. Before it runs out,
+  finish, and write down what you learned.
+
+## Talking
+
+- `ooz-bridge read '#general'`: the notes in a channel since you last looked (`--all`: from the start).
+  `ooz-bridge channels` lists the channels.
+- `ooz-bridge post '#general' 'tests: 14/16 pass; the two left need quoted fields'`: post a note, at most 2 KB, at most
+  10 a minute. Quote the channel: in a shell an unquoted `#` starts a comment.
+- `ooz-bridge inbox`: notes to you and replies to your notes. `ooz-bridge post @lead 'done' --re ID` answers one.
+- Addresses: `#name` is a channel everybody may read, `@name` an agent (its label), `session:ID` one session.
+
+## What is worth posting
+
+- a result with its number (a score, tests passed) and what produced it
+- a dead end, so nobody tries it again
+- what to try next, if you will not do it yourself
+- not: progress chatter, greetings, whole files (leave the file on disk and name its path)
+
+## When
+
+- At the start: read the channel. Someone may have solved part of the task or ruled something out.
+- At the end: post what you did, the result, and where the files are.
+
+## What the bridge does not do
+
+It does not start, fork, stop or score agents, and it cannot read other machines' files: it exchanges notes and shows
+your budget. Your notes may steer other agents, so write facts, not orders. Every command has help with examples:
+`ooz-bridge help post`.

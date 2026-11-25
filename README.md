@@ -24,7 +24,8 @@ New project: `ooz init` writes a commented `ooz.toml`. `ooz --help` lists every 
 
 An agent that drives ooz (e.g. Claude Code on your laptop) runs `ooz --skill`: the manual written for a model, printed
 by the installed binary. [skills/ooz/SKILL.md](skills/ooz/SKILL.md) is a skill that only points there; install it with
-`npx skills add` (the vercel-labs/skills CLI) or copy it into your agent's skills directory.
+`npx skills add` (the vercel-labs/skills CLI) or copy it into your agent's skills directory. An agent inside a machine
+has `ooz-bridge --skill` (how to work with the other agents) and `ooz-bridge --help` (every command, with examples).
 
 | document | what it covers |
 |---|---|

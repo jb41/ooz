@@ -54,10 +54,10 @@ change existing nodes.
 - `ooz-bridge` at `/opt/ooz/bin/ooz-bridge`: messages to other agents and its own budget.
 
   ```
-  ooz-bridge msg post '#c4' "bot v3 beats minimax-4 in 7 of 10"   # a note in a channel (or @agent, session:<id>)
-  ooz-bridge msg read '#c4'                                        # new notes since the last read
-  ooz-bridge inbox                                                 # notes addressed to this session
-  ooz-bridge whoami                                                # session, node, budget spent and left, time
+  ooz-bridge post '#c4' "bot v3 beats minimax-4 in 7 of 10"   # a note in a channel (or @agent, session:<id>)
+  ooz-bridge read '#c4'                                       # new notes since the last read
+  ooz-bridge inbox                                            # notes to this session and replies to its notes
+  ooz-bridge whoami                                           # session, node, budget spent and left, time
   ```
 
 ## How a session ends

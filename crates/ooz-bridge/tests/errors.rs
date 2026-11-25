@@ -27,4 +27,23 @@ fn no_session_is_not_configured() {
             && String::from_utf8_lossy(&o.stderr).starts_with("ooz-bridge: no ooz session here")
     );
     assert!(run(&["--help"]).status.success());
+    assert!(run(&["help", "post"]).status.success() && run(&["read", "--help"]).status.success());
+    assert!(String::from_utf8_lossy(&run(&["--skill"]).stdout).contains("What is worth posting"));
+    // Usage errors come before the session check, with the help to read.
+    let o = run(&["read", "--json"]);
+    let e: serde_json::Value = serde_json::from_slice(&o.stderr).expect("JSON error on stderr");
+    assert_eq!(
+        (
+            o.status.code(),
+            e["error"]["kind"].as_str(),
+            e["error"]["hint"].as_str()
+        ),
+        (Some(2), Some("usage"), Some("ooz-bridge help read"))
+    );
+    let o = run(&["pots", "#x", "hi"]);
+    assert!(
+        o.status.code() == Some(2)
+            && String::from_utf8_lossy(&o.stderr).contains("did you mean `post`?")
+    );
+    assert_eq!(run(&["inbox", "--bogus"]).status.code(), Some(2));
 }

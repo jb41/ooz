@@ -37,32 +37,13 @@ need only the address. If Embed cannot size sandboxes or copy them, then Incus, 
 keeps memory. A KVM server costs money: renting one waits for Michał's OK. When a service passes, add it to
 `ooz help backends`, docs/SPECS.md, docs/WALKTHROUGH.md and docs/SUPPORT.md (what the server needs and what passed).
 
-## `ooz --skill` and `ooz-bridge --skill`: manuals for agents, printed by the binaries (agreed 2026-11-24, Michał)
+## Shorter session prompt once small models read `ooz-bridge --skill` (from the --skill work, 2026-11-25)
 
-Copied from herdr-core: `hc --skill` and `herdr-app --skill` print, in one read, what an agent needs to use the tool,
-for the version that is installed. Their installable skill (`skills/herdr-core/SKILL.md` in the repo, installed with
-`npx skills add herdrdev/herdr-core`) is only a pointer: "if you run inside herdr-core, run `hc --skill` and follow
-it". The text lives in the binary, so it never goes stale and works offline (the same reasons as in DECISIONS.md
-"Documentation lives in the binary").
-
-`ooz --skill` is built (2026-11-25: crates/ooz/help/skill.md, skills/ooz/SKILL.md). Left:
-
-`ooz-bridge --skill` and a full help for `ooz-bridge`, for the agent inside a machine. This one matters more: that
-agent is often a small cheap model, has no docs and maybe no internet, only the binary, so it gets lost more easily
-(Michał: make their work as easy as possible).
-- `--skill`: where it is (a copy of a machine; other agents work in other copies; when the session ends its disk is
-  frozen into a node that others may fork), its budget (`whoami`), how to talk to the others (post, read, inbox; short
-  notes, max 2 KB), what is worth posting (results, dead ends, what to try next), what the bridge cannot do, and later
-  the graph reads (below).
-- Help as rich as `ooz`'s: `ooz-bridge --help` with a typical flow, `ooz-bridge help <command>` (and
-  `<command> --help`) with an example for every case, errors that say what to do next (`→ ooz-bridge help msg`), an
-  unknown command that names the closest one. Today the help is 8 lines of usage from a hand-written parser.
-- The session prompt (e.g. `system_template` in `crates/ooz/src/presets/mini-ooz.yaml`) then shrinks to one line:
-  "other agents work in copies of this machine; run `ooz-bridge --skill` to learn how to work with them". To check in
-  a run: whether small models actually run it.
-- One spelling everywhere: the prompt says `ooz-bridge post` / `read`, the help says `msg post` / `msg read`; both
-  work today.
-- The docs tests check its examples like `ooz`'s.
+`ooz --skill`, `ooz-bridge --skill` and a full `ooz-bridge --help` are built (2026-11-25). The mini-swe-agent preset's
+system prompt (`crates/ooz/src/presets/mini-ooz.yaml`) still names `post`, `read` and `whoami` and now also points at
+`ooz-bridge --skill`. Agreed on 2026-11-24: the prompt shrinks to one line ("other agents work in copies of this
+machine; run `ooz-bridge --skill` to learn how to work with them") once a run shows that small models actually run it.
+That check costs a run (cents), so it waits for Michał's OK.
 
 ## A command reference generated from the binary (agreed 2026-11-24, Michał)
 

@@ -3,6 +3,8 @@
 //! Reads its session from the environment (OOZ_URL, OOZ_SESSION_TOKEN) or /run/ooz/session.json. The token can only
 //! reach the bridge part of the daemon API and dies with the session.
 
+mod help;
+
 use ooz_types::ErrorKind;
 use serde_json::{Value, json};
 use std::time::Duration;
@@ -31,17 +33,6 @@ impl From<&str> for Fail {
         fail(ErrorKind::Error, msg)
     }
 }
-
-const HELP: &str = "ooz-bridge: talk to other agents through ooz
-
-usage:
-  ooz-bridge msg post <to> <text> [--re <id>]   post a short note (max 2 KB); <to> is #channel, @agent or session:<id>
-  ooz-bridge msg read <to> [--all] [--limit N]  new notes in #channel since your last read (--all: from the start)
-  ooz-bridge inbox [--all]                      notes addressed to you and replies to your notes
-  ooz-bridge channels                           channels with message counts
-  ooz-bridge whoami                             this session, node, agent and budget
-add --json for raw JSON.
-";
 
 const CURSORS: &str = "/var/lib/ooz/cursors.json";
 
@@ -183,11 +174,80 @@ fn opt(args: &mut Vec<String>, name: &str) -> Option<String> {
     }
 }
 
+/// An unknown command, with the closest one.
+fn unknown(name: &str) -> Fail {
+    let near = help::closest(name)
+        .map(|c| format!("; did you mean `{c}`?"))
+        .unwrap_or_default();
+    fail(
+        ErrorKind::Usage,
+        format!("unknown command {name:?}{near}\n→ ooz-bridge --help"),
+    )
+}
+
 fn run(mut args: Vec<String>) -> Result<(), Fail> {
     let json_out = flag(&mut args, "--json");
-    if args.is_empty() || flag(&mut args, "--help") || flag(&mut args, "-h") || args[0] == "help" {
-        print!("{HELP}");
+    if flag(&mut args, "--skill") {
+        print!("{}", help::SKILL);
         return Ok(());
+    }
+    // The older spelling `msg post` / `msg read` still works.
+    if args.first().is_some_and(|a| a == "msg")
+        && matches!(args.get(1).map(String::as_str), Some("post" | "read"))
+    {
+        args.remove(0);
+    }
+    match args.first().map(String::as_str) {
+        None | Some("--help" | "-h") => {
+            print!("{}", help::overview());
+            return Ok(());
+        }
+        Some("help") => {
+            match args.get(1) {
+                None => print!("{}", help::overview()),
+                Some(c) => print!("{}", help::full(help::find(c).ok_or_else(|| unknown(c))?)),
+            }
+            return Ok(());
+        }
+        _ => {}
+    }
+    let c = help::find(&args[0]).ok_or_else(|| unknown(&args[0]))?;
+    if args.iter().any(|a| a == "--help" || a == "-h") {
+        print!("{}", help::full(c));
+        return Ok(());
+    }
+    // A post's text may contain words that look like flags; the other commands take only their own.
+    if c.name != "post"
+        && let Some(f) = args[1..]
+            .iter()
+            .find(|a| a.starts_with("--") && !c.flags.contains(&a.as_str()))
+    {
+        return Err(fail(
+            ErrorKind::Usage,
+            format!(
+                "{} has no flag {f}; usage: {}\n→ ooz-bridge help {}",
+                c.name, c.usage, c.name
+            ),
+        ));
+    }
+    // Missing arguments are a usage error even where there is no session.
+    let positional = {
+        let mut rest: Vec<String> = args[1..].to_vec();
+        opt(&mut rest, "--re");
+        opt(&mut rest, "--limit");
+        rest.retain(|a| !a.starts_with("--"));
+        rest.len()
+    };
+    let needed = match c.name {
+        "post" => 2,
+        "read" => 1,
+        _ => 0,
+    };
+    if positional < needed {
+        return Err(fail(
+            ErrorKind::Usage,
+            format!("usage: {}\n→ ooz-bridge help {}", c.usage, c.name),
+        ));
     }
     let (url, token) = session()?;
     let agent: ureq::Agent = ureq::Agent::config_builder()
@@ -238,7 +298,7 @@ fn run(mut args: Vec<String>) -> Result<(), Fail> {
             if rest.len() < 2 {
                 return Err(fail(
                     ErrorKind::Usage,
-                    "usage: ooz-bridge msg post <to> <text>",
+                    format!("usage: {}\n→ ooz-bridge help post", c.usage),
                 ));
             }
             let to = rest.remove(0);
@@ -262,10 +322,12 @@ fn run(mut args: Vec<String>) -> Result<(), Fail> {
                 .collect();
             let all = flag(&mut rest, "--all");
             let limit = opt(&mut rest, "--limit").unwrap_or_else(|| "50".into());
-            let to = rest
-                .first()
-                .cloned()
-                .ok_or_else(|| fail(ErrorKind::Usage, "usage: ooz-bridge msg read <#channel>"))?;
+            let to = rest.first().cloned().ok_or_else(|| {
+                fail(
+                    ErrorKind::Usage,
+                    format!("usage: {}\n→ ooz-bridge help read", c.usage),
+                )
+            })?;
             let after = if all { None } else { cursor_get(&to) };
             let path = format!(
                 "/v1/bridge/read?to={}&limit={}{}",
@@ -317,7 +379,7 @@ fn run(mut args: Vec<String>) -> Result<(), Fail> {
         _ => {
             return Err(fail(
                 ErrorKind::Usage,
-                format!("unknown command: {}\n\n{HELP}", args.join(" ")),
+                format!("usage: {}\n→ ooz-bridge help {}", c.usage, c.name),
             ));
         }
     }

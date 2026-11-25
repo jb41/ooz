@@ -1,0 +1,333 @@
+//! Help for the agent in the machine: `ooz-bridge --help`, `ooz-bridge help <command>` (or `<command> --help`) with
+//! an example for every case, `ooz-bridge --skill`, and the closest command for a typo. That agent is often a small
+//! model with no docs and maybe no internet, only this binary, so the help says everything it needs.
+
+pub struct Command {
+    pub name: &'static str,
+    pub usage: &'static str,
+    pub summary: &'static str,
+    /// Flags the command takes, besides --json and --help.
+    pub flags: &'static [&'static str],
+    pub text: &'static str,
+}
+
+pub const COMMANDS: &[Command] = &[
+    Command {
+        name: "whoami",
+        usage: "ooz-bridge whoami",
+        summary: "this session, its node, agent and model, and the budget: dollars, calls and time, spent and left",
+        flags: &[],
+        text: "Fields: session, node (where this session started), agent (your label, or null), model, budget_usd, \
+spent_usd, left_usd, calls, calls_limit, elapsed_s, timeout_s, left_s. When dollars, calls or seconds run low, finish \
+and post what you learned: the session ends when any of them runs out.
+
+Examples:
+  ooz-bridge whoami
+  ooz-bridge whoami --json",
+    },
+    Command {
+        name: "channels",
+        usage: "ooz-bridge channels",
+        summary: "the #channels of this project with their note counts",
+        flags: &[],
+        text: "Examples:
+  ooz-bridge channels
+  ooz-bridge channels --json",
+    },
+    Command {
+        name: "read",
+        usage: "ooz-bridge read <#channel | @agent | session:ID> [--all] [--limit N]",
+        summary: "notes to that address since your last read, oldest first",
+        flags: &["--all", "--limit"],
+        text: "Prints up to 50 notes (--limit N, at most 200) and remembers the last one, so the next read starts after \
+it. The place is kept in this machine (/var/lib/ooz/cursors.json): a copy made from this machine continues from the \
+same place. --all reads from the start. Quote a #channel: in a shell an unquoted # starts a comment.
+
+Examples:
+  ooz-bridge read '#general'
+  ooz-bridge read '#general' --all
+  ooz-bridge read '#general' --limit 10
+  ooz-bridge read @lead
+  ooz-bridge read '#general' --json",
+    },
+    Command {
+        name: "inbox",
+        usage: "ooz-bridge inbox [--all]",
+        summary: "notes to you (your session or your @agent) and replies to your notes, since your last look",
+        flags: &["--all"],
+        text: "Examples:
+  ooz-bridge inbox
+  ooz-bridge inbox --all
+  ooz-bridge inbox --json",
+    },
+    Command {
+        name: "post",
+        usage: "ooz-bridge post <#channel | @agent | session:ID> <text> [--re ID]",
+        summary: "post a short note: at most 2 KB, at most 10 a minute",
+        flags: &["--re"],
+        text: "The text is everything after the address; quote it. --re ID answers a note (its ID is in the [brackets] \
+of read and inbox). For more than 2 KB, write a file in the work directory (it stays on your node's disk) and post \
+its path. Quote a #channel: in a shell an unquoted # starts a comment.
+
+Examples:
+  ooz-bridge post '#general' 'parser: quoted fields fixed, 14/16 tests pass'
+  ooz-bridge post @lead 'done: all tests pass, see notes/RESULT.md' --re 01JABCDEF
+  ooz-bridge post '#general' 'dead end: regex split breaks on newlines inside quotes' --json",
+    },
+];
+
+pub const SKILL: &str = include_str!("../skill.md");
+
+/// `ooz-bridge --help`.
+pub fn overview() -> String {
+    let mut s = String::from(
+        "ooz-bridge: talk to the other agents of this project from inside your machine
+
+You run in a copy of a machine; other agents may work in other copies at the same time. ooz-bridge leaves them short
+notes, reads theirs and shows your budget. Read `ooz-bridge --skill` once: how to work with the others.
+
+Usage: ooz-bridge <command> [args] [--json]
+
+Commands:
+",
+    );
+    for c in COMMANDS {
+        s.push_str(&format!("  {:<9} {}\n", c.name, c.summary));
+    }
+    s.push_str(
+        "  help      help for one command, with examples: ooz-bridge help post
+
+Typical flow:
+  ooz-bridge whoami                                    budget and time left
+  ooz-bridge read '#general'                           what the others found since you last looked
+  ooz-bridge post '#general' 'tried X: 0.71, worse'    what you found (at most 2 KB)
+  ooz-bridge inbox                                     notes to you and replies to yours
+
+Options:
+  --json      print JSON (for programs)
+  --skill     the manual for working with the other agents
+  -h, --help  this help; `ooz-bridge help <command>` or `ooz-bridge <command> --help` for one command
+
+Quote #channel names: in a shell an unquoted # starts a comment. Errors exit with the codes of `ooz help errors`
+(2 usage, 4 no session here, 5 ooz unreachable, 6 invalid value, 10 limit); with --json they are JSON on stderr.
+",
+    );
+    s
+}
+
+/// `ooz-bridge help <command>`.
+pub fn full(c: &Command) -> String {
+    format!(
+        "Usage: {} [--json]\n\n{}.\n\n{}\n",
+        c.usage,
+        capitalize(c.summary),
+        wrap(c.text, 110)
+    )
+}
+
+/// Wrap prose lines at `width`; indented lines (examples) stay as they are.
+fn wrap(text: &str, width: usize) -> String {
+    let mut out = Vec::new();
+    for line in text.lines() {
+        if line.starts_with(' ') || line.len() <= width {
+            out.push(line.to_string());
+            continue;
+        }
+        let mut cur = String::new();
+        for w in line.split(' ') {
+            if !cur.is_empty() && cur.len() + 1 + w.len() > width {
+                out.push(std::mem::take(&mut cur));
+            }
+            if !cur.is_empty() {
+                cur.push(' ');
+            }
+            cur.push_str(w);
+        }
+        out.push(cur);
+    }
+    out.join("\n")
+}
+
+fn capitalize(s: &str) -> String {
+    let mut ch = s.chars();
+    ch.next()
+        .map(|f| f.to_uppercase().collect::<String>() + ch.as_str())
+        .unwrap_or_default()
+}
+
+pub fn find(name: &str) -> Option<&'static Command> {
+    COMMANDS.iter().find(|c| c.name == name)
+}
+
+/// The closest command name, for "did you mean".
+pub fn closest(name: &str) -> Option<&'static str> {
+    COMMANDS
+        .iter()
+        .map(|c| (distance(name, c.name), c.name))
+        .filter(|(d, n)| *d <= 2.max(n.len() / 3))
+        .min()
+        .map(|(_, n)| n)
+}
+
+fn distance(a: &str, b: &str) -> usize {
+    let b: Vec<char> = b.chars().collect();
+    let mut prev: Vec<usize> = (0..=b.len()).collect();
+    for (i, ca) in a.chars().enumerate() {
+        let mut cur = vec![i + 1];
+        for (j, cb) in b.iter().enumerate() {
+            cur.push(
+                (prev[j] + usize::from(ca != *cb))
+                    .min(prev[j + 1] + 1)
+                    .min(cur[j] + 1),
+            );
+        }
+        prev = cur;
+    }
+    prev[b.len()]
+}
+
+/// Whether an example command line names a known command and only its flags (for the docs tests).
+#[cfg(test)]
+pub fn check(words: &[&str]) -> Result<(), String> {
+    let mut w: Vec<&str> = words.to_vec();
+    if w.first() == Some(&"msg") && matches!(w.get(1), Some(&"post") | Some(&"read")) {
+        w.remove(0);
+    }
+    let Some(first) = w.first() else {
+        return Ok(());
+    };
+    if matches!(*first, "--help" | "-h" | "--skill" | "--json") {
+        return Ok(());
+    }
+    if *first == "help" {
+        return match w.get(1) {
+            None => Ok(()),
+            Some(c) if find(c).is_some() || c.starts_with('<') => Ok(()),
+            Some(c) => Err(format!("help for an unknown command {c:?}")),
+        };
+    }
+    let c = find(first).ok_or_else(|| format!("unknown command {first:?}"))?;
+    for f in w.iter().skip(1).filter(|a| a.starts_with("--")) {
+        if !(c.flags.contains(f) || matches!(*f, "--json" | "--help")) {
+            return Err(format!("{} has no flag {f}", c.name));
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Shell-like words: quotes group, no expansion.
+    fn words(line: &str) -> Vec<String> {
+        let (mut out, mut cur, mut q, mut any) = (Vec::new(), String::new(), None, false);
+        for ch in line.chars() {
+            match (q, ch) {
+                (None, '\'' | '"') => {
+                    q = Some(ch);
+                    any = true;
+                }
+                (Some(c), _) if c == ch => q = None,
+                (None, c) if c.is_whitespace() => {
+                    if any {
+                        out.push(std::mem::take(&mut cur));
+                        any = false;
+                    }
+                }
+                _ => {
+                    cur.push(ch);
+                    any = true;
+                }
+            }
+        }
+        if any {
+            out.push(cur);
+        }
+        out
+    }
+
+    /// Every `ooz-bridge …` command line in a text: inline code spans and lines of code blocks.
+    fn examples(text: &str) -> Vec<String> {
+        let mut out = Vec::new();
+        for line in text.lines() {
+            let spans: Vec<&str> = if line.contains('`') {
+                line.split('`').skip(1).step_by(2).collect()
+            } else {
+                vec![line]
+            };
+            for span in spans {
+                let mut rest = span.trim_start();
+                while let Some(i) = rest.find("ooz-bridge ") {
+                    let before = rest[..i].trim_end();
+                    if before.is_empty() || before.ends_with('$') || before.ends_with('(') {
+                        let cmd = &rest[i + "ooz-bridge ".len()..];
+                        // A comment or a description after the command ends it.
+                        let cmd = cmd
+                            .split("  ")
+                            .next()
+                            .unwrap_or("")
+                            .split(" #")
+                            .next()
+                            .unwrap_or("");
+                        out.push(cmd.trim().to_string());
+                    }
+                    rest = &rest[i + 1..];
+                }
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn every_bridge_example_names_a_known_command_and_flag() {
+        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
+        let mut sources: Vec<(String, String)> = vec![
+            ("--help".into(), overview()),
+            ("--skill".into(), SKILL.into()),
+        ];
+        for c in COMMANDS {
+            sources.push((format!("help {}", c.name), full(c)));
+        }
+        for f in [
+            "crates/ooz/help/harnesses.md",
+            "crates/ooz/help/variables.md",
+            "crates/ooz/src/presets/mini-ooz.yaml",
+            "docs/WALKTHROUGH.md",
+            "examples/c4/README.md",
+            "examples/c4/TASK.md",
+            "examples/csvsum/TASK.md",
+        ] {
+            sources.push((
+                f.into(),
+                std::fs::read_to_string(format!("{root}/{f}")).unwrap(),
+            ));
+        }
+        let (mut bad, mut n) = (Vec::new(), 0);
+        for (src, text) in &sources {
+            for ex in examples(text) {
+                let w = words(&ex);
+                let w: Vec<&str> = w.iter().map(String::as_str).collect();
+                // Placeholders in prose (`ooz-bridge <command>`) are not examples.
+                if w.first()
+                    .is_none_or(|f| f.starts_with('<') || f.starts_with('…'))
+                {
+                    continue;
+                }
+                n += 1;
+                if let Err(e) = check(&w) {
+                    bad.push(format!("{src}: `ooz-bridge {ex}`: {e}"));
+                }
+            }
+        }
+        assert!(n > 20, "only {n} examples found; is the extraction broken?");
+        assert!(bad.is_empty(), "{}", bad.join("\n"));
+    }
+
+    #[test]
+    fn closest_names_a_typo() {
+        assert_eq!(closest("pots"), Some("post"));
+        assert_eq!(closest("whomai"), Some("whoami"));
+        assert_eq!(closest("xyzzy"), None);
+    }
+}
