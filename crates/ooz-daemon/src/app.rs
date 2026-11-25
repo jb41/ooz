@@ -72,7 +72,18 @@ pub struct Limits {
     /// Model calls.
     #[serde(default = "default_calls")]
     pub calls: u64,
+    /// Started with `--no-budget`: spend does not stop the session (the call limit and the wall time still do).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub no_budget: bool,
 }
+
+impl Limits {
+    /// Whether the session has used up what it may spend or call.
+    pub fn spent(&self, usd: f64, calls: u64) -> bool {
+        (!self.no_budget && usd >= self.budget) || calls >= self.calls
+    }
+}
+
 fn default_budget() -> f64 {
     0.50
 }
@@ -88,6 +99,7 @@ impl Default for Limits {
             budget: default_budget(),
             timeout_s: default_timeout(),
             calls: default_calls(),
+            no_budget: false,
         }
     }
 }

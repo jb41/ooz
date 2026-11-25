@@ -390,8 +390,12 @@ struct SessionArgs {
     #[arg(long = "file", value_name = "LOCAL:PATH")]
     files: Vec<String>,
     /// Model budget in USD [default: limits.budget]
-    #[arg(long)]
+    #[arg(long, conflicts_with = "no_budget")]
     budget: Option<f64>,
+    /// Start even when nothing tells ooz what the model's calls cost (no cost in its answers, no [prices] entry):
+    /// spend then stops nothing, only the 300-call limit and --timeout do
+    #[arg(long)]
+    no_budget: bool,
     /// Wall time, e.g. 30m [default: limits.timeout]
     #[arg(long)]
     timeout: Option<String>,
@@ -560,7 +564,10 @@ fn session_body(p: &Project, s: &SessionArgs) -> Result<Map<String, Value>> {
     let mut b = Map::new();
     b.insert("env".into(), Value::Object(env));
     b.insert("task".into(), json!(task));
-    b.insert("limits".into(), p.limits(s.budget, s.timeout.as_deref())?);
+    b.insert(
+        "limits".into(),
+        p.limits(s.budget, s.timeout.as_deref(), s.no_budget)?,
+    );
     Ok(b)
 }
 
@@ -1076,6 +1083,7 @@ async fn command(p: &Project, c: &Client, out: &Out, cmd: Cmd) -> Result<()> {
             no_label,
         } => {
             let (id, from_label) = c.resolve_node(&node).await?;
+            check_budget(p, c, &id, None, &s).await?;
             // Like a commit on a branch: running from a label moves that label to the new node.
             let advance = match (label, no_label) {
                 (Some(l), _) => Some(l),
@@ -1108,6 +1116,11 @@ async fn command(p: &Project, c: &Client, out: &Out, cmd: Cmd) -> Result<()> {
             s,
         } => {
             let id = c.resolve(&node).await?;
+            let route = model
+                .as_deref()
+                .map(|m| p.model_route(Some(m)))
+                .transpose()?;
+            check_budget(p, c, &id, route.as_ref(), &s).await?;
             let mut b = session_body(p, &s)?;
             if !s.files.is_empty() {
                 b.insert("files".into(), c.files(local_files(&s.files)?).await?);
@@ -1115,12 +1128,8 @@ async fn command(p: &Project, c: &Client, out: &Out, cmd: Cmd) -> Result<()> {
             b.insert("n".into(), json!(n));
             b.insert("why".into(), json!(why));
             let mut o = Map::new();
-            if let Some(m) = model {
-                let route = p.model_route(Some(&m))?;
-                if let Some(w) = project::unpriced_warning(p, &route) {
-                    eprintln!("{w}");
-                }
-                o.insert("model".into(), route);
+            if let Some(r) = route {
+                o.insert("model".into(), r);
             }
             if let Some(h) = harness {
                 o.insert(
@@ -1425,6 +1434,33 @@ async fn command(p: &Project, c: &Client, out: &Out, cmd: Cmd) -> Result<()> {
         | Cmd::Help { .. } => {
             unreachable!()
         }
+    }
+    Ok(())
+}
+
+/// Refuse to start sessions whose budget could not work (no cost in the model's answers, no [prices] entry),
+/// unless the user said `--no-budget`. `route` is the model a fork swaps in; else the node's own.
+async fn check_budget(
+    p: &Project,
+    c: &Client,
+    node: &str,
+    route: Option<&Value>,
+    s: &SessionArgs,
+) -> Result<()> {
+    if s.no_budget {
+        return Ok(());
+    }
+    let own;
+    let route = match route {
+        Some(r) => r,
+        None => {
+            own = c.get(&format!("/v1/show/{}", enc(node))).await?;
+            &own["record"]["rec"]["model"]
+        }
+    };
+    if let Some(spec) = project::unpriced(p, route) {
+        let budget = s.budget.unwrap_or(p.cfg.limits.budget);
+        bail!("{}", project::no_budget_error(&spec, budget));
     }
     Ok(())
 }

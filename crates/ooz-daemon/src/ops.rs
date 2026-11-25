@@ -608,7 +608,7 @@ async fn monitor(
                 Some(l) => (
                     l.started.elapsed().as_secs() > l.limits.timeout_s,
                     l.stop_requested,
-                    l.spent_usd >= l.limits.budget || l.calls >= l.limits.calls,
+                    l.limits.spent(l.spent_usd, l.calls),
                 ),
                 None => return,
             }

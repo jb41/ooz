@@ -26,6 +26,9 @@ Options:
       --budget <BUDGET>
           Model budget in USD [default: limits.budget]
 
+      --no-budget
+          Start even when nothing tells ooz what the model's calls cost (no cost in its answers, no [prices] entry): spend then stops nothing, only the 300-call limit and --timeout do
+
       --timeout <TIMEOUT>
           Wall time, e.g. 30m [default: limits.timeout]
 

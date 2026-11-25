@@ -153,8 +153,14 @@ Where the cost of a call comes from:
    xAI `usage.cost_in_usd_ticks`.
 2. Otherwise `[prices]` in `ooz.toml`: tokens × price, by `provider/model` exactly as in `--model`, in USD per 1M
    tokens. `cached_input` is the price of input tokens the provider served from its cache (default: `input`).
-3. Otherwise nothing: the call counts as $0, so only the call limit and `--timeout` stop a session. `ooz create` and
-   `ooz fork --model` warn about such a model. Local servers (`localhost`, `127.0.0.1`) count as free.
+3. Otherwise nothing, and the budget could not stop a session. `ooz run` and `ooz fork` then refuse to start it,
+   say which price to add, and point at `--no-budget`: a session started with it has no budget (`ooz ps` shows
+   `none`), and only the 300-call limit and `--timeout` stop it. `ooz create` warns when it makes such a node.
+   Local servers (`localhost`, `127.0.0.1`) count as free.
+
+```sh
+ooz run a --no-budget                  # a model with no cost in its answers and no [prices] entry, knowingly
+```
 
 ```toml
 [prices]

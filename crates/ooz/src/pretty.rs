@@ -307,11 +307,14 @@ fn session_status(x: &Value) -> String {
 /// `$0.0088 / $0.30`, `15 / 300`, `2m13s / 15m`: what a session used against its limits.
 fn usage(x: &Value) -> (String, String, String) {
     let spent = x["spent_usd"].as_f64().unwrap_or(0.0);
-    let budget = x
-        .pointer("/limits/budget")
-        .and_then(Value::as_f64)
-        .map(|b| format!("${b:.2}"))
-        .unwrap_or_else(|| "-".into());
+    let budget = if x.pointer("/limits/no_budget") == Some(&Value::Bool(true)) {
+        "none".to_string()
+    } else {
+        x.pointer("/limits/budget")
+            .and_then(Value::as_f64)
+            .map(|b| format!("${b:.2}"))
+            .unwrap_or_else(|| "-".into())
+    };
     let calls = x["calls"].as_u64().unwrap_or(0);
     let calls_limit = x
         .pointer("/limits/calls")

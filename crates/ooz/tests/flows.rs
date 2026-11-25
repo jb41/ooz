@@ -186,7 +186,15 @@ fn stop_reasons_and_proxy(p: &Project, up: &Upstream, n0: &str) {
     ]);
     let s_timeout = start(&["fork", n0, "--timeout", "2s", "--task", "sleep 30"]);
     let s_stop = start(&["fork", n0, "--task", "sleep 30"]);
-    let s_nokey = start(&["fork", n0, "--model", "nokey/m", "--task", "sh call.sh"]);
+    let s_nokey = start(&[
+        "fork",
+        n0,
+        "--model",
+        "nokey/m",
+        "--no-budget",
+        "--task",
+        "sh call.sh",
+    ]);
     let s_fail = start(&["fork", n0, "--harness", "broken"]);
     std::thread::sleep(Duration::from_millis(1500));
     p.ok(&["stop", &s_stop]);
@@ -475,26 +483,45 @@ fn concurrency(p: &Project, n0: &str) {
 /// A provider without a cost field: [prices] fill it in and the budget holds; a model without a price gets a warning;
 /// a price added to ooz.toml and a key added to .env work without restarting `ooz up`.
 fn prices_and_reload(p: &Project, n0: &str) {
-    let fork = |model: &str, task: &str| {
-        let o = p.run(&["fork", n0, "--model", model, "--task", task, "-d", "-q"]);
+    let fork_with = |model: &str, task: &str, extra: &[&str]| {
+        let mut args = vec!["fork", n0, "--model", model, "--task", task, "-d", "-q"];
+        args.extend(extra);
+        let o = p.run(&args);
         assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
         let id = String::from_utf8_lossy(&o.stdout).trim().to_string();
         (id, String::from_utf8_lossy(&o.stderr).into_owned())
     };
+    let fork = |model: &str, task: &str| fork_with(model, task, &[]);
     // 5 tokens in at $20000/M and 2 out at $40000/M: $0.18 a call, so the $0.50 budget stops the third.
     let (priced, warn1) = fork(
         "up/nocost",
         "for i in 1 2 3 4 5 6; do sh call.sh; sleep 0.2; done; sleep 30",
     );
-    let (unpriced, warn2) = fork("far/nocost-unpriced", "sh call.sh");
-    assert!(!warn1.contains("not enforced"), "{warn1}");
+    assert!(!warn1.contains("no budget"), "{warn1}");
+    // No cost in the answers and no price: refused, saying how to go on.
+    let o = p.run(&[
+        "fork",
+        n0,
+        "--model",
+        "far/nocost-unpriced",
+        "--task",
+        "sh call.sh",
+        "-d",
+        "-q",
+    ]);
+    let err = String::from_utf8_lossy(&o.stderr);
     assert!(
-        warn2.contains("budget of its sessions is not enforced")
-            && warn2.contains("→ ooz help providers"),
-        "{warn2}"
+        !o.status.success()
+            && err.contains("no budget")
+            && err.contains("[prices]")
+            && err.contains("\"far/nocost-unpriced\"")
+            && err.contains("--no-budget")
+            && err.contains("→ ooz help providers"),
+        "{err}"
     );
+    let (unpriced, _) = fork_with("far/nocost-unpriced", "sh call.sh", &["--no-budget"]);
     // Added while `ooz up` runs: a price, and the key of a provider whose first call fails.
-    let (nokey, _) = fork("late/m", "sh call.sh");
+    let (nokey, _) = fork_with("late/m", "sh call.sh", &["--no-budget"]);
     let res = p.json(&["wait", &nokey]);
     assert_eq!(
         (res[0]["reason"].as_str(), res[0]["calls"].as_u64()),
@@ -528,12 +555,9 @@ fn prices_and_reload(p: &Project, n0: &str) {
         "true",
     ]);
     assert_eq!(node["world"]["backend"], "fake2", "{node}");
-    let (late_price, warn3) = fork("far/nocost-late", "sh call.sh");
-    assert!(
-        !warn3.contains("not enforced"),
-        "the CLI reads the new price: {warn3}"
-    );
-    let (late_key, _) = fork("late/m", "sh call.sh");
+    // The CLI reads the new price: no refusal.
+    let (late_price, _) = fork("far/nocost-late", "sh call.sh");
+    let (late_key, _) = fork_with("late/m", "sh call.sh", &["--no-budget"]);
     let res = p.json(&["wait", &priced, &unpriced, &late_price, &late_key]);
     let r = |i: usize| &res[i];
     assert_eq!(
@@ -553,6 +577,11 @@ fn prices_and_reload(p: &Project, n0: &str) {
         "{}",
         r(1)
     );
+    let shown = p.ok(&["show", &unpriced]);
+    assert!(
+        shown.contains("spent $0.0000 / none"),
+        "--no-budget shows no budget: {shown}"
+    );
     assert!(
         (r(2)["usd"].as_f64().unwrap_or(0.0) - 0.18).abs() < 1e-6,
         "price added without a restart: {}",
@@ -568,7 +597,7 @@ fn prices_and_reload(p: &Project, n0: &str) {
     let entries = p.ok(&["log", "--kind", "entry", "--by", &by, "--json"]);
     assert!(entries.contains("\"cost_from\": \"prices\""), "{entries}");
     println!(
-        "ok   prices: budget enforced from [prices] ($0.54 after 3 calls); unpriced model warned; a new price, key and backend work without a restart"
+        "ok   prices: budget enforced from [prices] ($0.54 after 3 calls); an unpriced model is refused, runs with --no-budget; a new price, key and backend work without a restart"
     );
 }
 

@@ -369,21 +369,46 @@ pub fn cost_source(url: &str) -> &'static str {
     }
 }
 
-/// The warning `create` and `fork --model` print when nothing tells the proxy what a model's calls cost.
-pub fn unpriced_warning(p: &Project, route: &serde_json::Value) -> Option<String> {
+/// `provider/model` of a route when nothing tells the proxy what its calls cost (no cost in the answers, no
+/// `[prices]` entry, not a local server): its sessions would have no working budget.
+pub fn unpriced(p: &Project, route: &serde_json::Value) -> Option<String> {
     let (provider, name, url) = (
         route["provider"].as_str().unwrap_or(""),
         route["name"].as_str().unwrap_or(""),
         route["url"].as_str().unwrap_or(""),
     );
     let spec = format!("{provider}/{name}");
-    if cost_source(url) != "none" || p.cfg.prices.contains_key(&spec) {
-        return None;
-    }
+    (cost_source(url) == "none" && !p.cfg.prices.contains_key(&spec)).then_some(spec)
+}
+
+/// What to do about a model without a cost: add its price, or run with --no-budget.
+fn price_hint(spec: &str) -> String {
+    format!(
+        "Add its price to {FILE} (USD per 1M tokens, from the provider's price page):\n\
+         \n  [prices]\n  \"{spec}\" = {{ input = 0.15, output = 0.60 }}\n\n\
+         or start sessions with --no-budget if an unenforced budget is fine: then only the 300-call limit and \
+         --timeout stop them.\n→ ooz help providers"
+    )
+}
+
+/// The refusal `run` and `fork` give when the budget could not work.
+pub fn no_budget_error(spec: &str, budget: f64) -> String {
+    let provider = spec.split('/').next().unwrap_or(spec);
+    format!(
+        "no budget: {provider} does not report what a call costs and {FILE} has no price for {spec}, so the \
+         ${budget:.2} budget could not stop the session.\n{}",
+        price_hint(spec)
+    )
+}
+
+/// The warning `create` prints: the node is made, but its sessions will need a price or --no-budget.
+pub fn unpriced_warning(p: &Project, route: &serde_json::Value) -> Option<String> {
+    let spec = unpriced(p, route)?;
+    let provider = spec.split('/').next().unwrap_or(&spec).to_string();
     Some(format!(
-        "warning: {provider} does not report what a call costs and {FILE} has no price for {spec}, so the budget \
-         of its sessions is not enforced (only the 300-call limit and the timeout stop them); add \
-         [prices] \"{spec}\" = {{ input = …, output = … }} (USD per 1M tokens)\n→ ooz help providers"
+        "warning: {provider} does not report what a call costs and {FILE} has no price for {spec}: sessions \
+         from this node will refuse to start without one.\n{}",
+        price_hint(&spec)
     ))
 }
 
@@ -757,11 +782,18 @@ impl Project {
     }
 
     /// Session limits: flags over `[limits]`.
-    pub fn limits(&self, budget: Option<f64>, timeout: Option<&str>) -> Result<serde_json::Value> {
+    pub fn limits(
+        &self,
+        budget: Option<f64>,
+        timeout: Option<&str>,
+        no_budget: bool,
+    ) -> Result<serde_json::Value> {
         let timeout_s = parse_duration(timeout.unwrap_or(&self.cfg.limits.timeout))?;
-        Ok(
-            serde_json::json!({"budget": budget.unwrap_or(self.cfg.limits.budget), "timeout_s": timeout_s}),
-        )
+        let mut l = serde_json::json!({"budget": budget.unwrap_or(self.cfg.limits.budget), "timeout_s": timeout_s});
+        if no_budget {
+            l["no_budget"] = serde_json::json!(true);
+        }
+        Ok(l)
     }
 }
 

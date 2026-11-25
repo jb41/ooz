@@ -15,6 +15,7 @@ Options:
   -e, --env <K=V>          Extra environment for the harness (repeatable)
       --file <LOCAL:PATH>  Copy a local file into the machine before the harness starts (repeatable); it stays on the new node's disk. E.g. give a fork its parent's judge report: --file report.md:/work/REPORT.md
       --budget <BUDGET>    Model budget in USD [default: limits.budget]
+      --no-budget          Start even when nothing tells ooz what the model's calls cost (no cost in its answers, no [prices] entry): spend then stops nothing, only the 300-call limit and --timeout do
       --timeout <TIMEOUT>  Wall time, e.g. 30m [default: limits.timeout]
   -d, --detach             Print the session IDs and return at once; the sessions keep running (`ooz wait` to watch them)
   -h, --help               Print help

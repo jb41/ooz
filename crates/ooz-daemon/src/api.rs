@@ -558,7 +558,7 @@ async fn token_info(
         "spent_usd": l.spent_usd,
         "calls": l.calls,
         "limit_calls": l.limits.calls,
-        "active": l.spent_usd < l.limits.budget && l.calls < l.limits.calls && !l.stop_requested,
+        "active": !l.limits.spent(l.spent_usd, l.calls) && !l.stop_requested,
     })))
 }
 
