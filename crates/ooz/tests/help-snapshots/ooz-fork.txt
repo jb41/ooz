@@ -1,6 +1,6 @@
 Run several sessions from one node, optionally with another model or harness; prints the new nodes when they end.
 
-The sessions run in the daemon; `ooz fork` only watches them, like `ooz wait`. Their IDs print on stderr as soon as they start, with the `ooz wait` command that watches them again. Ctrl-C stops the watching, not the sessions (`ooz stop` stops them). With -d it prints the session IDs and returns at once. Fork never moves a label: every session is a new branch.
+The sessions run in the daemon; `ooz fork` only watches them, like `ooz wait`. Their IDs print on stderr as soon as they start, with the `ooz wait` command that watches them again. Ctrl-C stops the watching, not the sessions (`ooz stop` stops them). With -d it prints the session IDs and returns at once; with --wait-timeout or --any it returns like `ooz wait --timeout` / `--any` (exit code 124 when the time ran out). Fork never moves a label: every session is a new branch.
 
 Usage: ooz fork [OPTIONS] <NODE>
 
@@ -22,6 +22,9 @@ Options:
 
       --why <WHY>
           Why, stored on the fork node
+
+      --any
+          Return as soon as one session ends; the others are listed as still running
 
       --task <TASK>
           Instructions for this session ($OOZ_TASK in the machine)
@@ -46,6 +49,9 @@ Options:
 
   -d, --detach
           Print the session IDs and return at once; the sessions keep running (`ooz wait` to watch them)
+
+      --wait-timeout <DURATION>
+          Watch at most this long (90s, 10m), then return with what ended and what still runs; exit code 124, the sessions keep running. Like `docker compose up --wait-timeout`; not the session's own limit (--timeout)
 
   -h, --help
           Print help (see a summary with '-h')

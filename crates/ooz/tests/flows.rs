@@ -492,10 +492,90 @@ fn watching(p: &Project, n0: &str) {
         "running",
         "the session outlives the watcher"
     );
-    p.ok(&["stop", long]);
-    p.ok(&["wait", "-q", long]);
     println!(
         "ok   run/fork --json and -q: session IDs and the ooz wait command on stderr at the start; Ctrl-C leaves the session running"
+    );
+
+    // --timeout and --any return early with {ended, running, next}; 124 when the time ran out.
+    let quick = p.ok(&["fork", n0, "--task", "true", "-d", "-q"]);
+    let quick = quick.trim();
+    p.ok(&["wait", "-q", quick]);
+    let o = p.run(&["wait", quick, long, "--timeout", "2s", "--json"]);
+    let v: Value = serde_json::from_slice(&o.stdout).unwrap_or_default();
+    assert_eq!(o.status.code(), Some(124), "{v}");
+    assert_eq!(
+        (
+            v["ended"][0]["session"].as_str(),
+            v["running"][0]["session"].as_str(),
+            v["next"].as_str()
+        ),
+        (
+            Some(quick),
+            Some(long),
+            Some(format!("ooz wait {long} --timeout 2s").as_str())
+        ),
+        "{v}"
+    );
+    let o = p.run(&["wait", quick, long, "--any", "--json"]);
+    let v: Value = serde_json::from_slice(&o.stdout).unwrap_or_default();
+    assert!(
+        o.status.success()
+            && v["ended"][0]["session"] == quick
+            && v["next"] == format!("ooz wait {long} --any"),
+        "{v}"
+    );
+    let o = p.run(&["wait", long, "--timeout", "1", "-q"]);
+    assert!(
+        o.status.code() == Some(124)
+            && o.stdout.is_empty()
+            && String::from_utf8_lossy(&o.stderr)
+                .contains(&format!("next: ooz wait {long} --timeout 1")),
+        "{o:?}"
+    );
+    let o = p.run(&["wait", long, "--timeout", "1s"]);
+    let text = String::from_utf8_lossy(&o.stdout);
+    assert!(
+        o.status.code() == Some(124)
+            && text.contains(&format!("running  session {long}"))
+            && text.contains(&format!(
+                "time is up (1s); the sessions keep running. Watch the rest: ooz wait {long} --timeout 1s"
+            )),
+        "{text}"
+    );
+    let o = p.run(&[
+        "run",
+        n0,
+        "--task",
+        "sleep 30",
+        "--wait-timeout",
+        "1s",
+        "--json",
+    ]);
+    let v: Value = serde_json::from_slice(&o.stdout).unwrap_or_default();
+    let ran = v["running"][0]["session"]
+        .as_str()
+        .unwrap_or("")
+        .to_string();
+    assert!(
+        o.status.code() == Some(124)
+            && !ran.is_empty()
+            && String::from_utf8_lossy(&o.stderr).contains(&format!("sessions {ran}")),
+        "{v}"
+    );
+    let o = p.run(&["fork", n0, "-n", "2", "--task", "true", "--any", "--json"]);
+    let v: Value = serde_json::from_slice(&o.stdout).unwrap_or_default();
+    assert!(
+        o.status.success() && !v["ended"].as_array().is_none_or(Vec::is_empty),
+        "{v}"
+    );
+    let o = p.run(&["run", n0, "-d", "--wait-timeout", "1s"]);
+    assert_eq!(o.status.code(), Some(2), "-d and --wait-timeout conflict");
+    for s in [long, ran.as_str()] {
+        p.ok(&["stop", s]);
+    }
+    p.ok(&["wait", "-q", long, &ran]);
+    println!(
+        "ok   wait --timeout / --any, run --wait-timeout, fork --any: what ended, what runs, the next command; exit 124 on time"
     );
 }
 

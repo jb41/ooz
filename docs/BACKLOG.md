@@ -37,36 +37,6 @@ need only the address. If Embed cannot size sandboxes or copy them, then Incus, 
 keeps memory. A KVM server costs money: renting one waits for Michał's OK. When a service passes, add it to
 `ooz help backends`, docs/SPECS.md, docs/WALKTHROUGH.md and docs/SUPPORT.md (what the server needs and what passed).
 
-## `--timeout` and `--any` on `ooz wait`, `ooz run` and `ooz fork` (agreed 2026-11-24, Michał)
-
-Copied from herdr-core: `hc wait` and `hc run` check in when their time limit runs out (180 s by default): they
-print what is still running and its address, exit with 124, and the program keeps running. The flag's name as in
-`kubectl wait --timeout`; 124 is what GNU `timeout` exits with when the time runs out.
-
-Today `ooz wait`, and `ooz run` / `ooz fork` without `-d`, ask the daemon every 2 s, print progress on stderr and
-print the results only when every session has ended, with no time limit. An agent's shell tool cuts a command after a
-few minutes (Claude Code: 2 by default, 10 at most), while a session takes minutes and a race fork tens of minutes.
-The agent then gets nothing on stdout, even for sessions that already ended, cannot tell a cut from a failure, polls
-with `sleep` (a model turn each time), or forks again and pays twice.
-
-The change:
-- `--timeout S` on `wait`, `run` and `fork`. When S runs out: the results of the sessions that ended (as today), the
-  sessions still running with calls and cost so far, and the command that continues, `ooz wait <ids> --timeout S`;
-  exit code 124. The sessions keep running (the daemon runs them; `run` and `fork` only watch, like `wait`), and
-  labels still move when a session ends (the daemon moves them). Calling the same `wait` again is safe: sessions that
-  ended return at once.
-- `run` / `fork` with `--timeout` are `-d` plus `wait --timeout` in one command: short work needs no second step.
-  The session IDs (and the fork node) are on stderr at the start in every mode (done 2026-11-25).
-- `--json`: `{"ended": [...], "running": [{"session", "status", "calls", "usd"}], "next": "ooz wait … --timeout S"}`.
-  `-q`: to decide (the ended nodes on stdout, the running session IDs on stderr?).
-- `--any`: return as soon as one session ends, the others listed as running (like `hc wait --children any`), so an
-  agent can judge each node while the rest still work. Works together with `--timeout`.
-- Without `--timeout` nothing changes, for a person at a terminal. `ooz --skill` tells agents to always pass
-  `--timeout` below their shell tool's limit.
-- Exit codes: 0 every session ended (whatever each one's own result), 124 the time ran out, others are errors (see
-  "Errors as JSON" below). Error kinds stay off 124 and off 126 and above (126/127: the shell could not run or find
-  the command, 128+N: killed by signal N).
-
 ## `ooz --skill` and `ooz-bridge --skill`: manuals for agents, printed by the binaries (agreed 2026-11-24, Michał)
 
 Copied from herdr-core: `hc --skill` and `herdr-app --skill` print, in one read, what an agent needs to use the tool,
@@ -80,7 +50,8 @@ it". The text lives in the binary, so it never goes stale and works offline (the
   lineage, show, history, diff to read results), long work starts with `-d -q` and comes back through `ooz wait`
   instead of sleeping and polling, what costs money (sessions, `judge`, `provider test`) and what is free, read the
   verdict and the node before claiming success, never `ooz down` or `ooz stop` what it did not start, details in
-  `ooz help <topic>`.
+  `ooz help <topic>`. Always pass `ooz wait --timeout` (or `run` / `fork --wait-timeout`, built 2026-11-25) below the
+  shell tool's limit, and continue with the `next` command it prints on exit code 124.
 - Output for programs: pass `--json` whenever you parse what ooz prints. herdr-core switches to JSON by itself when
   its output goes to a pipe; ooz keeps an explicit `--json` so scripts like `ooz ls | grep` keep working (Michał,
   2026-11-24).

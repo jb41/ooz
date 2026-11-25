@@ -156,6 +156,11 @@ ooz wait $S
 - Without `-d`, `ooz run` and `ooz fork` print the session IDs on stderr as soon as the sessions start, with the
   `ooz wait …` command that watches them again, also with `--json` and `-q` (stdout keeps only the result). Ctrl-C
   stops the watching, prints what still runs and that command; the sessions keep running.
+- `ooz wait $S --timeout 90s` returns when the time runs out: the nodes of the sessions that ended, the ones still
+  running with calls and cost so far, and the `ooz wait … --timeout 90s` command for the rest; the exit code is then
+  124. `ooz wait $S --any` returns as soon as one session ends. `ooz run … --wait-timeout 90s` and
+  `ooz fork … --wait-timeout 90s` (and `ooz fork … --any`) watch the same way; `--timeout` on `run` and `fork` stays the
+  session's own time limit. For an agent whose shell tool cuts commands after a few minutes.
 - T3: three `ooz-s-…` containers, each restored from N1's snapshot.
 - T1: the Qwen fork first writes a `fork` node (same snapshot, model swapped, nothing ran); `proxy |` lines of three
   sessions interleave; Qwen goes to another OpenRouter provider.

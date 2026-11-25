@@ -2,7 +2,7 @@ Run the harness from a node; prints the new node when it ends.
 
 Run from a label and the label moves to the new node when the session ends, like a commit moves a git branch. Run from a node ID and no label moves.
 
-The session runs in the daemon; `ooz run` only watches it, like `ooz wait`. Its ID prints on stderr as soon as it starts, with the `ooz wait` command that watches it again. Ctrl-C stops the watching, not the session (`ooz stop` stops it). With -d it prints the session ID and returns at once.
+The session runs in the daemon; `ooz run` only watches it, like `ooz wait`. Its ID prints on stderr as soon as it starts, with the `ooz wait` command that watches it again. Ctrl-C stops the watching, not the session (`ooz stop` stops it). With -d it prints the session ID and returns at once; with --wait-timeout it watches at most that long and then returns like `ooz wait --timeout` (exit code 124 while the session still runs).
 
 Usage: ooz run [OPTIONS] <NODE>
 
@@ -34,6 +34,9 @@ Options:
 
   -d, --detach
           Print the session IDs and return at once; the sessions keep running (`ooz wait` to watch them)
+
+      --wait-timeout <DURATION>
+          Watch at most this long (90s, 10m), then return with what ended and what still runs; exit code 124, the sessions keep running. Like `docker compose up --wait-timeout`; not the session's own limit (--timeout)
 
       --label <LABEL>
           Put this label on the new node instead of moving the one you ran from

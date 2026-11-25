@@ -2,6 +2,8 @@ Watch sessions until they end and print the node each one wrote.
 
 `ooz wait` starts nothing and changes nothing. Sessions run in the daemon on their own from the moment `ooz run` or `ooz fork` starts them; `wait` only shows their progress (calls, cost) and returns when every one has its stop record, printing the node it ended on. For a session that has already ended it returns at once, like `docker wait` on an exited container. Ctrl-C stops the watching, not the sessions (`ooz stop` stops a session).
 
+--timeout returns when the time runs out, with the sessions that ended, the ones still running (calls and cost so far) and the `ooz wait` command that watches the rest; the exit code is then 124 (GNU timeout's). --any returns as soon as one session ends. With either, --json prints {ended, running, next}. Calling it again is safe: sessions that ended return at once. An agent whose shell cuts commands after a few minutes passes a --timeout below that limit.
+
 A session ID also works wherever a node is expected (judge, fork, run, lineage, history, label): it stands for the node that session wrote.
 
 Usage: ooz wait [OPTIONS] <SESSIONS>...
@@ -11,6 +13,12 @@ Arguments:
           Session IDs (from `ooz run -d -q` / `ooz fork -d -q`)
 
 Options:
+      --timeout <DURATION>
+          Return after this long (90s, 10m) with what ended and what still runs; exit code 124. The sessions keep running. Like `kubectl wait --timeout`
+
+      --any
+          Return as soon as one session ends; the others are listed as still running
+
   -h, --help
           Print help (see a summary with '-h')
 

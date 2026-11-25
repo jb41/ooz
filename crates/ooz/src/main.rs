@@ -108,7 +108,7 @@ the next `ooz up` re-attaches them, or freezes the ones whose harness ended.")]
     Create(CreateArgs),
     /// Run the harness from a node; prints the new node when it ends
     #[command(
-        long_about = "Run the harness from a node; prints the new node when it ends.\n\nRun from a label and the label moves to the new node when the session ends, like a commit moves a git branch. Run from a node ID and no label moves.\n\nThe session runs in the daemon; `ooz run` only watches it, like `ooz wait`. Its ID prints on stderr as soon as it starts, with the `ooz wait` command that watches it again. Ctrl-C stops the watching, not the session (`ooz stop` stops it). With -d it prints the session ID and returns at once."
+        long_about = "Run the harness from a node; prints the new node when it ends.\n\nRun from a label and the label moves to the new node when the session ends, like a commit moves a git branch. Run from a node ID and no label moves.\n\nThe session runs in the daemon; `ooz run` only watches it, like `ooz wait`. Its ID prints on stderr as soon as it starts, with the `ooz wait` command that watches it again. Ctrl-C stops the watching, not the session (`ooz stop` stops it). With -d it prints the session ID and returns at once; with --wait-timeout it watches at most that long and then returns like `ooz wait --timeout` (exit code 124 while the session still runs)."
     )]
     Run {
         /// Node ID, label, or the ID of an ended session (its node)
@@ -124,7 +124,7 @@ the next `ooz up` re-attaches them, or freezes the ones whose harness ended.")]
     },
     /// Run several sessions from one node, optionally with another model or harness
     #[command(
-        long_about = "Run several sessions from one node, optionally with another model or harness; prints the new nodes when they end.\n\nThe sessions run in the daemon; `ooz fork` only watches them, like `ooz wait`. Their IDs print on stderr as soon as they start, with the `ooz wait` command that watches them again. Ctrl-C stops the watching, not the sessions (`ooz stop` stops them). With -d it prints the session IDs and returns at once. Fork never moves a label: every session is a new branch."
+        long_about = "Run several sessions from one node, optionally with another model or harness; prints the new nodes when they end.\n\nThe sessions run in the daemon; `ooz fork` only watches them, like `ooz wait`. Their IDs print on stderr as soon as they start, with the `ooz wait` command that watches them again. Ctrl-C stops the watching, not the sessions (`ooz stop` stops them). With -d it prints the session IDs and returns at once; with --wait-timeout or --any it returns like `ooz wait --timeout` / `--any` (exit code 124 when the time ran out). Fork never moves a label: every session is a new branch."
     )]
     Fork {
         /// Node ID, label, or the ID of an ended session (its node)
@@ -141,6 +141,9 @@ the next `ooz up` re-attaches them, or freezes the ones whose harness ended.")]
         /// Why, stored on the fork node
         #[arg(long)]
         why: Option<String>,
+        /// Return as soon as one session ends; the others are listed as still running
+        #[arg(long, conflicts_with = "detach")]
+        any: bool,
         #[command(flatten)]
         s: SessionArgs,
     },
@@ -156,6 +159,10 @@ the next `ooz up` re-attaches them, or freezes the ones whose harness ended.")]
 `ooz fork` starts them; `wait` only shows their progress (calls, cost) and returns when every one has its stop \
 record, printing the node it ended on. For a session that has already ended it returns at once, like `docker wait` \
 on an exited container. Ctrl-C stops the watching, not the sessions (`ooz stop` stops a session).\n\n\
+--timeout returns when the time runs out, with the sessions that ended, the ones still running (calls and cost so \
+far) and the `ooz wait` command that watches the rest; the exit code is then 124 (GNU timeout's). --any returns as \
+soon as one session ends. With either, --json prints {ended, running, next}. Calling it again is safe: sessions that \
+ended return at once. An agent whose shell cuts commands after a few minutes passes a --timeout below that limit.\n\n\
 A session ID also works wherever a node is expected (judge, fork, run, lineage, history, label): it stands for the \
 node that session wrote."
     )]
@@ -163,6 +170,13 @@ node that session wrote."
         /// Session IDs (from `ooz run -d -q` / `ooz fork -d -q`)
         #[arg(required = true)]
         sessions: Vec<String>,
+        /// Return after this long (90s, 10m) with what ended and what still runs; exit code 124. The sessions keep
+        /// running. Like `kubectl wait --timeout`
+        #[arg(long, value_name = "DURATION")]
+        timeout: Option<String>,
+        /// Return as soon as one session ends; the others are listed as still running
+        #[arg(long)]
+        any: bool,
     },
     /// Score nodes with a test command run in fresh copies of their machines
     #[command(
@@ -405,6 +419,10 @@ struct SessionArgs {
     /// Print the session IDs and return at once; the sessions keep running (`ooz wait` to watch them)
     #[arg(short, long)]
     detach: bool,
+    /// Watch at most this long (90s, 10m), then return with what ended and what still runs; exit code 124, the
+    /// sessions keep running. Like `docker compose up --wait-timeout`; not the session's own limit (--timeout)
+    #[arg(long, value_name = "DURATION", conflicts_with = "detach")]
+    wait_timeout: Option<String>,
 }
 
 pub struct Client {
@@ -595,8 +613,30 @@ fn local_files(specs: &[String]) -> Result<Vec<FileSpec>> {
 /// Poll sessions until each has a stop record; progress on stderr. Ctrl-C stops the watching, not the sessions: it
 /// prints what still runs and the `ooz wait` command that watches it again, and exits 130 (128 + SIGINT).
 async fn wait_sessions(c: &Client, ids: &[String], quiet: bool) -> Result<Vec<Value>> {
+    Ok(watch(c, ids, quiet, None, false).await?.ended)
+}
+
+/// What a watch ended with: the results of the sessions that ended, and the ones still running (when it returned
+/// early: `--timeout` ran out, or `--any` and one ended).
+struct Watched {
+    ended: Vec<Value>,
+    running: Vec<Value>,
+    timed_out: bool,
+}
+
+/// `wait_sessions` with an optional time limit and `--any`. The sessions run in the daemon either way.
+async fn watch(
+    c: &Client,
+    ids: &[String],
+    quiet: bool,
+    limit: Option<Duration>,
+    any: bool,
+) -> Result<Watched> {
+    let deadline = limit.map(|d| std::time::Instant::now() + d);
     let mut done: Vec<Option<Value>> = vec![None; ids.len()];
+    let mut latest: Vec<Value> = vec![Value::Null; ids.len()];
     let mut last = String::new();
+    let mut timed_out = false;
     // One listener for the whole wait, so a Ctrl-C pressed while a request is in flight is not lost.
     let mut sigint = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())?;
     loop {
@@ -616,9 +656,15 @@ async fn wait_sessions(c: &Client, ids: &[String], quiet: bool) -> Result<Vec<Va
                     s["calls"].as_u64().unwrap_or(0),
                     s["spent_usd"].as_f64().unwrap_or(0.0)
                 ));
+                latest[i] = s;
             }
         }
-        if done.iter().all(Option::is_some) {
+        if done.iter().all(Option::is_some) || (any && done.iter().any(Option::is_some)) {
+            break;
+        }
+        let left = deadline.map(|d| d.saturating_duration_since(std::time::Instant::now()));
+        if left.is_some_and(|l| l.is_zero()) {
+            timed_out = true;
             break;
         }
         let line = status.join("   ");
@@ -626,8 +672,9 @@ async fn wait_sessions(c: &Client, ids: &[String], quiet: bool) -> Result<Vec<Va
             eprintln!("{line}");
             last = line.clone();
         }
+        let nap = left.map_or(Duration::from_secs(2), |l| l.min(Duration::from_secs(2)));
         tokio::select! {
-            _ = tokio::time::sleep(Duration::from_secs(2)) => {}
+            _ = tokio::time::sleep(nap) => {}
             _ = sigint.recv() => {
                 let left: Vec<&str> = ids
                     .iter()
@@ -642,7 +689,16 @@ async fn wait_sessions(c: &Client, ids: &[String], quiet: bool) -> Result<Vec<Va
             }
         }
     }
-    Ok(done
+    let running = ids
+        .iter()
+        .zip(&done)
+        .zip(&latest)
+        .filter(|((_, d), _)| d.is_none())
+        .map(|((id, _), s)| {
+            json!({"session": id, "status": s["status"], "calls": s["calls"], "usd": s["spent_usd"]})
+        })
+        .collect();
+    let ended = done
         .into_iter()
         .flatten()
         .map(|s| {
@@ -654,7 +710,85 @@ async fn wait_sessions(c: &Client, ids: &[String], quiet: bool) -> Result<Vec<Va
                 "served_by": s["served_by"], "outside_pin": s["outside_pin"],
             })
         })
-        .collect())
+        .collect();
+    Ok(Watched {
+        ended,
+        running,
+        timed_out,
+    })
+}
+
+/// Watch `ids` and print the result. Without a limit and `--any` the output is the plain list of results, as it
+/// always was. With them it is `{ended, running, next}`: `next` is the `ooz wait` command that watches the rest.
+/// Exits 124 (GNU `timeout`'s code) when the time ran out with sessions still running.
+async fn watch_and_show(
+    c: &Client,
+    out: &Out,
+    ids: &[String],
+    limit: Option<&str>,
+    any: bool,
+) -> Result<()> {
+    let dur = limit
+        .map(project::parse_duration)
+        .transpose()?
+        .map(Duration::from_secs);
+    let w = watch(c, ids, out.quiet, dur, any).await?;
+    if limit.is_none() && !any {
+        let v = Value::Array(w.ended);
+        out.show(&v, |v| ids_of(v, "/node"), pretty::results);
+        return Ok(());
+    }
+    let left: Vec<&str> = w
+        .running
+        .iter()
+        .filter_map(|r| r["session"].as_str())
+        .collect();
+    let next = (!left.is_empty()).then(|| {
+        let mut cmd = format!("ooz wait {}", left.join(" "));
+        if let Some(l) = limit {
+            cmd.push_str(&format!(" --timeout {l}"));
+        }
+        if any {
+            cmd.push_str(" --any");
+        }
+        cmd
+    });
+    let v = json!({"ended": w.ended, "running": w.running, "next": next});
+    if out.json {
+        println!("{}", serde_json::to_string_pretty(&v)?);
+    } else if out.quiet {
+        for id in ids_of(&v["ended"], "/node") {
+            println!("{id}");
+        }
+        if let Some(n) = &next {
+            eprintln!("still running: {}", left.join(" "));
+            eprintln!("next: {n}");
+        }
+    } else {
+        pretty::results(&v["ended"]);
+        for r in &w.running {
+            println!(
+                "running  session {} · {} calls · ${:.4}",
+                r["session"].as_str().unwrap_or(""),
+                r["calls"].as_u64().unwrap_or(0),
+                r["usd"].as_f64().unwrap_or(0.0)
+            );
+        }
+        if let Some(n) = &next {
+            let why = if w.timed_out {
+                format!("time is up ({})", limit.unwrap_or(""))
+            } else {
+                "one session ended (--any)".to_string()
+            };
+            println!("{why}; the sessions keep running. Watch the rest: {n}");
+        }
+    }
+    if w.timed_out {
+        use std::io::Write;
+        std::io::stdout().flush()?;
+        std::process::exit(124);
+    }
+    Ok(())
 }
 
 struct Out {
@@ -1125,7 +1259,7 @@ async fn command(p: &Project, c: &Client, out: &Out, cmd: Cmd) -> Result<()> {
             let started = c
                 .post(&format!("/v1/nodes/{id}/fork"), Value::Object(b))
                 .await?;
-            finish(c, out, started, s.detach).await?;
+            finish(c, out, started, &s, false).await?;
         }
         Cmd::Fork {
             node,
@@ -1133,6 +1267,7 @@ async fn command(p: &Project, c: &Client, out: &Out, cmd: Cmd) -> Result<()> {
             model,
             harness,
             why,
+            any,
             s,
         } => {
             let id = c.resolve(&node).await?;
@@ -1163,7 +1298,7 @@ async fn command(p: &Project, c: &Client, out: &Out, cmd: Cmd) -> Result<()> {
             let started = c
                 .post(&format!("/v1/nodes/{id}/fork"), Value::Object(b))
                 .await?;
-            finish(c, out, started, s.detach).await?;
+            finish(c, out, started, &s, any).await?;
         }
         Cmd::Stop { sessions } => {
             let sessions = split_ids(sessions);
@@ -1185,10 +1320,13 @@ async fn command(p: &Project, c: &Client, out: &Out, cmd: Cmd) -> Result<()> {
                 },
             );
         }
-        Cmd::Wait { sessions } => {
+        Cmd::Wait {
+            sessions,
+            timeout,
+            any,
+        } => {
             let sessions = split_ids(sessions);
-            let v = Value::Array(wait_sessions(c, &sessions, out.quiet).await?);
-            out.show(&v, |v| ids_of(v, "/node"), pretty::results);
+            watch_and_show(c, out, &sessions, timeout.as_deref(), any).await?;
         }
         Cmd::Judge { nodes, with, jobs } => {
             let nodes = split_ids(nodes);
@@ -1485,7 +1623,8 @@ async fn check_budget(
     Ok(())
 }
 
-async fn finish(c: &Client, out: &Out, started: Value, detach: bool) -> Result<()> {
+async fn finish(c: &Client, out: &Out, started: Value, s: &SessionArgs, any: bool) -> Result<()> {
+    let detach = s.detach;
     let ids: Vec<String> = started["sessions"]
         .as_array()
         .map(|a| {
@@ -1517,9 +1656,7 @@ async fn finish(c: &Client, out: &Out, started: Value, detach: bool) -> Result<(
         );
         return Ok(());
     }
-    let v = Value::Array(wait_sessions(c, &ids, out.quiet).await?);
-    out.show(&v, |v| ids_of(v, "/node"), pretty::results);
-    Ok(())
+    watch_and_show(c, out, &ids, s.wait_timeout.as_deref(), any).await
 }
 
 async fn follow_log(
