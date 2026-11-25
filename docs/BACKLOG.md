@@ -138,6 +138,14 @@ herdr-core's `hc schema` (OpenRPC with JSON Schema: every request, its parameter
 generate from it both the MCP tools' input schemas and `docs/API.md`, instead of two descriptions kept by hand. It
 also lets others write their own clients (e.g. a race script talking to the daemon instead of parsing CLI output).
 
+## Harness versions (later; Michał 2026-11-25)
+
+Built-in presets pin their harness: mini-swe-agent 2.4.6, Hermes 0.23.4 (commit `8fc037444`). To decide: how we bump
+those pins (who checks a new release, what is tested before the pin moves, the CHANGELOG line), and where a user picks
+another version without copying the whole preset: e.g. `[harnesses.hermes] version = "0.24.0"` over the built-in one,
+or a tag on the name like a Docker image (`--harness hermes@0.24.0`). A node already records the harness it was
+created with, so old nodes keep their version.
+
 ## Scale (when E2B's price or limits start to hurt)
 
 ### Self-hosted backends: sandboxes from one big server of our own (agreed 2026-11-25, Michał)
