@@ -261,7 +261,7 @@ after cron's minute check; copies woken later, each a little before a job:
 | c1 | 3.4 min | 30 s | ran 26 s late | all ran on waking; the every-minute job once per missed minute |
 | c2 | 22.4 min | 90 s | on time | every fixed-time job ran on waking; the every-minute job once |
 | c3 | 4.1 h | 90 s | on time | none ran (a forward jump over 3 hours resets cron's clock); the every-minute job once |
-| c4 | overnight, about 21 h | 90 s | pending (2026-11-25 06:00 UTC) | pending |
+| c4 | 21.1 h, overnight | 90 s | on time (07:00 Warsaw) | none ran, as in c3; the every-minute job once |
 
 - Cron waits for the next minute on the monotonic clock, so after waking it first finishes the wait it began before
   the freeze (up to 60 s), then looks at the time. So the daemon wakes a machine at least 60 s before a job; we use
@@ -270,9 +270,9 @@ after cron's minute check; copies woken later, each a little before a job:
   daemon was down, or it did not know the job). Then cron runs the missed fixed-time jobs on waking after a sleep under
   3 hours (Debian's cron treats such a jump like a daylight-saving change) and skips them after a longer one (it treats
   that as a clock reset). Hermes's own scheduler runs one catch-up per job either way (`cron.catch_up_missed`).
-- A loopback TCP connection opened before the freeze kept working after every wake, 4 hours included (the same port, no
-  error), so the harness's connection to `ooz-bridge relay` over localhost survives a sleep.
-- A memory snapshot restored after 4 hours as fast as after 3 minutes (1.1 s) with the clock right (0.02 s).
+- A loopback TCP connection opened before the freeze kept working after every wake, 21 hours included (the same port,
+  no error), so the harness's connection to `ooz-bridge relay` over localhost survives a sleep.
+- A memory snapshot restored after 21 hours as fast as after 3 minutes (1.1–1.5 s) with the clock right (0.02 s).
 
 **Hermes as a daemon harness** (`hermes_ram.py`): Hermes v0.23.4 from its official installer, `hermes gateway run` as
 the session command, under a copy of the ooz binary on its own ports; DeepSeek V4.1 Flash through the ooz proxy and
@@ -304,4 +304,4 @@ frequent sleeps cost nothing as far as the docs say, and a daemon harness on Hob
 
 Not tested: inbound HTTP to a server in the machine (E2B's edge answered 403 already before any freeze; not needed:
 rings go to the daemon and Hermes's channel works inside the machine); RAM freeze driven by the daemon and the plugin
-(the scripts call the SDK); machines with several GB in memory; sleeps over a night.
+(the scripts call the SDK); machines with several GB in memory; sleeps of several days.
