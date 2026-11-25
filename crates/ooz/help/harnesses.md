@@ -15,6 +15,28 @@ The default (`defaults.harness`). mini-swe-agent 2.4.6, installed into `/opt/min
 
 A `[harnesses.mini-swe-agent]` table in `ooz.toml` replaces the built-in one.
 
+## Built in: `hermes`
+
+Hermes Agent (Nous Research) 0.23.4, a daemon harness: `hermes gateway run` keeps running and decides by itself when
+to call the model, so a session lasts until `ooz stop`, the time limit or the budget (milestone 2 adds sleeping with
+the machine's memory and waking: docs/M2.md). Installed with Hermes's official installer, pinned to the release's
+commit, into `/root/.hermes`; `git` and `curl` are installed first when the image lacks them (Debian-based images).
+
+- the model: Hermes's custom OpenAI endpoint at `OPENAI_BASE_URL` (the relay) with `OPENAI_API_KEY`, the model name
+  `$OOZ_MODEL_NAME`;
+- the channel: Hermes's API server, an OpenAI-compatible endpoint on `127.0.0.1:8642` inside the machine, with a key
+  made once per machine in `/root/.hermes/.env` (`API_SERVER_KEY`); talk to it from inside the machine;
+- the clock: `HERMES_TIMEZONE=UTC`; set yours with `ooz run -e HERMES_TIMEZONE=Europe/Warsaw`;
+- its scheduled jobs: `~/.hermes/cron/jobs.json` (`hermes cron list`).
+
+It needs about 2 GiB of machine memory: on E2B `[backends.e2b] memory_mb = 2048`. A `[harnesses.hermes]` table in
+`ooz.toml` replaces the built-in one.
+
+```sh
+ooz create --harness hermes --label hermes-1
+ooz run hermes-1 -d --timeout 2h -e HERMES_TIMEZONE=Europe/Warsaw
+```
+
 ## Your own: `[harnesses.NAME]`
 
 ```toml

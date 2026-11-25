@@ -227,6 +227,27 @@ ooz create --backend daytona --label csv-d
 ooz run csv-d
 ```
 
+## Try: Hermes, an agent that keeps running
+
+```sh
+ooz create --harness hermes --label hermes-1                # Hermes 0.23.4 from its official installer, ~2-6 min
+ooz run hermes-1 -d --timeout 30m                           # `hermes gateway run`: it runs until stop or timeout
+ooz ps                                                      # the session; MACHINE is the container
+```
+
+Hermes talks to you through its API server inside the machine (an OpenAI-compatible endpoint on `127.0.0.1:8642`,
+its key in `/root/.hermes/.env`); its model calls go through the relay to the proxy, so they show up in `ooz ps` and
+`ooz history`:
+
+```sh
+docker exec <container> sh -c 'K=$(grep ^API_SERVER_KEY= /root/.hermes/.env | cut -d= -f2);
+  curl -s localhost:8642/v1/chat/completions -H "Authorization: Bearer $K" -H "Content-Type: application/json" \
+  -d "{\"model\": \"hermes-agent\", \"messages\": [{\"role\": \"user\", \"content\": \"Say ready\"}]}"'
+```
+
+On E2B give the machine 2 GiB: `[backends.e2b] memory_mb = 2048`. Sleeping with its memory and waking on an alarm or
+a message is milestone 2 (docs/M2.md).
+
 ## Try: the proxy is down
 
 Stop T1, start only the daemon (`ooz up daemon`), then `ooz run csv-1`: the daemon refuses at once with

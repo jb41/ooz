@@ -13,6 +13,8 @@ release, the commit and when it was built. How releases are made: docs/DECISIONS
   session's token (read from `/run/ooz/session.json`, which now also holds `proxy_url`), reconnects when a freeze has
   dropped the connection and sends a call again when its connection failed before any answer. Machines whose bridge
   has no relay (nodes made before this) talk to the proxy directly, as before.
+- Built-in harness `hermes`: Hermes Agent 0.23.4 (pinned to the release's commit) as a daemon harness, its model
+  through the relay, its API server on `127.0.0.1:8642` in the machine as the channel (`ooz help harnesses`).
 
 ### Fixed
 

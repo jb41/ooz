@@ -429,6 +429,33 @@ fn minimal_plugin_passes_conformance() {
     );
 }
 
+/// Every built-in harness preset parses, pins a version, is described in `ooz help harnesses`, and its shell scripts
+/// use `$OOZ_…` (left to the shell), not `${OOZ_…}` (filled at session start).
+#[test]
+fn builtin_harness_presets_load() {
+    for pr in crate::project::PRESETS {
+        let (name, files) = (pr.name, pr.files);
+        let h: crate::project::HarnessCfg =
+            toml::from_str(pr.harness).unwrap_or_else(|e| panic!("preset {name}: {e}"));
+        assert!(h.command.is_some(), "preset {name} has no command");
+        assert!(!h.version.is_empty(), "preset {name} pins no version");
+        // Config files may want the filling (mini's YAML takes ${OOZ_MODEL_NAME}); a shell script must not get it.
+        for (path, body) in files.iter().filter(|(p, _)| p.ends_with(".sh")) {
+            assert!(
+                !body.contains("${OOZ_"),
+                "{name}: {path} would be filled at session start"
+            );
+        }
+        assert!(
+            help::topic("harnesses")
+                .unwrap()
+                .text()
+                .contains(&format!("## Built in: `{name}`")),
+            "ooz help harnesses describes {name}"
+        );
+    }
+}
+
 /// The error table in `ooz help errors` and in docs/SPECS.md is the list in the code, row for row.
 #[test]
 fn error_kinds_are_documented() {

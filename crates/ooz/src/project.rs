@@ -12,8 +12,45 @@ pub const DEFAULT_IMAGE: &str = "python:3.12-slim-bookworm";
 pub const DEFAULT_WORKDIR: &str = "/work";
 pub const DEFAULT_HARNESS: &str = "mini-swe-agent";
 
-const PRESET_MINI: &str = include_str!("presets/mini-swe-agent.toml");
-const PRESET_MINI_YAML: &str = include_str!("presets/mini-ooz.yaml");
+/// A built-in harness preset. A `[harnesses.NAME]` table of the same name in ooz.toml replaces it.
+pub struct Preset {
+    pub name: &'static str,
+    /// The harness table, as in ooz.toml.
+    pub harness: &'static str,
+    /// Files copied at every session: (path in the machine, content).
+    pub files: &'static [(&'static str, &'static str)],
+}
+
+pub const PRESETS: &[Preset] = &[
+    Preset {
+        name: "mini-swe-agent",
+        harness: include_str!("presets/mini-swe-agent.toml"),
+        files: &[(
+            "/opt/ooz/mini-ooz.yaml",
+            include_str!("presets/mini-ooz.yaml"),
+        )],
+    },
+    Preset {
+        name: "hermes",
+        harness: include_str!("presets/hermes.toml"),
+        files: &[(
+            "/opt/ooz/hermes-start.sh",
+            include_str!("presets/hermes-start.sh"),
+        )],
+    },
+];
+
+fn preset(name: &str) -> Option<&'static Preset> {
+    PRESETS.iter().find(|p| p.name == name)
+}
+
+fn preset_names() -> String {
+    PRESETS
+        .iter()
+        .map(|p| p.name)
+        .collect::<Vec<_>>()
+        .join(", ")
+}
 
 fn d_budget() -> f64 {
     0.50
@@ -684,20 +721,25 @@ impl Project {
         });
         let (h, files, label) = match name.as_deref() {
             None => (HarnessCfg::default(), Vec::new(), "flags".to_string()),
-            Some(DEFAULT_HARNESS) if !self.cfg.harnesses.contains_key(DEFAULT_HARNESS) => {
-                let h: HarnessCfg = toml::from_str(PRESET_MINI).expect("built-in preset parses");
-                let files = vec![FileSpec {
-                    path: "/opt/ooz/mini-ooz.yaml".into(),
-                    bytes: PRESET_MINI_YAML.as_bytes().to_vec(),
-                    mode: None,
-                }];
+            Some(n) if !self.cfg.harnesses.contains_key(n) && preset(n).is_some() => {
+                let pr = preset(n).expect("checked");
+                let h: HarnessCfg = toml::from_str(pr.harness).expect("built-in preset parses");
+                let files = pr
+                    .files
+                    .iter()
+                    .map(|(path, text)| FileSpec {
+                        path: (*path).into(),
+                        bytes: text.as_bytes().to_vec(),
+                        mode: None,
+                    })
+                    .collect();
                 (
                     HarnessCfg {
                         files: BTreeMap::new(),
                         ..h
                     },
                     files,
-                    DEFAULT_HARNESS.to_string(),
+                    pr.name.to_string(),
                 )
             }
             Some(n) if is_path(n) => {
@@ -713,7 +755,7 @@ impl Project {
             }
             Some(n) => {
                 let h = self.cfg.harnesses.get(n).cloned().ok_or_else(|| {
-                    failure!(NotFound, "no harness {n:?}: built in is {DEFAULT_HARNESS}; add [harnesses.{n}] to {FILE} or pass a .toml file\n→ ooz help harnesses")
+                    failure!(NotFound, "no harness {n:?}: built in are {}; add [harnesses.{n}] to {FILE} or pass a .toml file\n→ ooz help harnesses", preset_names())
                 })?;
                 let files = h
                     .files

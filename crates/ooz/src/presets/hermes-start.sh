@@ -1,0 +1,16 @@
+#!/bin/sh
+# Built-in harness `hermes`: only the ooz wiring around Hermes as it ships (DECISIONS.md, "Built-in harness presets
+# stay as their authors ship them").
+#  - the model: a custom OpenAI endpoint at OPENAI_BASE_URL (the relay), with OPENAI_API_KEY; the relay puts the
+#    current session's token on every call, so the process keeps working after a wake from memory;
+#  - the channel: Hermes's API server on 127.0.0.1:8642, with a key made once per machine (16+ characters) in
+#    /root/.hermes/.env; ooz delivers messages through it;
+#  - the clock: HERMES_TIMEZONE from the harness env (UTC unless `ooz run -e HERMES_TIMEZONE=…`).
+export PATH=/root/.local/bin:$PATH HOME=/root
+hermes config set model.provider custom >/dev/null
+hermes config set model.base_url "$OPENAI_BASE_URL" >/dev/null
+hermes config set model.default "$OOZ_MODEL_NAME" >/dev/null
+grep -q '^API_SERVER_KEY=' /root/.hermes/.env 2>/dev/null ||
+  echo "API_SERVER_KEY=$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n')" >> /root/.hermes/.env
+cd /root
+exec hermes gateway run
