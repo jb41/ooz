@@ -169,7 +169,12 @@ pub fn record_line(r: &Value) {
         ),
         _ => r.to_string(),
     };
-    println!("{} {:<7} {}", time(id), kind, what);
+    println!(
+        "{} {} {}",
+        time(id),
+        crate::color::kind(&format!("{kind:<7}")),
+        what
+    );
 }
 
 pub fn records(v: &Value) {
@@ -233,7 +238,11 @@ pub fn results(v: &Value) {
                 s(r, "/node")
             },
             s(r, "/session"),
-            s(r, "/reason"),
+            match (s(r, "/reason"), r["exit_code"].as_i64()) {
+                ("exit", Some(0)) => crate::color::green("exit"),
+                ("exit", _) => crate::color::red("exit"),
+                (reason, _) => crate::color::status(reason),
+            },
             r["exit_code"],
             r["calls"],
             r["usd"],
@@ -394,24 +403,31 @@ pub fn sessions(v: &Value) {
                 .unwrap_or(0)
         })
         .collect();
-    let line = |cells: Vec<String>| {
+    // Widths come from the plain text; the status column is colored after padding, so colors do not shift columns.
+    let line = |cells: Vec<String>, header: bool| {
         let last = cells.len() - 1;
         let out: Vec<String> = cells
             .into_iter()
             .enumerate()
             .map(|(i, c)| {
-                if i == last {
-                    c
+                let padded = if i == last {
+                    c.clone()
                 } else {
                     format!("{c:<0$}", w[i])
+                };
+                if i == 1 && !header {
+                    let pad = padded.len() - c.len();
+                    format!("{}{}", crate::color::status(&c), " ".repeat(pad))
+                } else {
+                    padded
                 }
             })
             .collect();
         println!("{}", out.join("  "));
     };
-    line(head.into_iter().map(String::from).collect());
+    line(head.into_iter().map(String::from).collect(), true);
     for r in rows {
-        line(r);
+        line(r, false);
     }
 }
 
@@ -420,7 +436,7 @@ fn show_session(v: &Value) {
     let id = s(v, "/start/id");
     let mut head = format!(
         "session {id}  {}  from {}",
-        session_status(v),
+        crate::color::status(&session_status(v)),
         s(v, "/start/from")
     );
     if v["stop"].is_null() {
@@ -473,7 +489,14 @@ pub fn diff_stat(v: &Value) {
     let changes = v["changes"].as_array().cloned().unwrap_or_default();
     let mut n = std::collections::BTreeMap::new();
     for c in &changes {
-        println!("{}  {}", s(c, "/status"), s(c, "/path"));
+        let st = s(c, "/status");
+        let st = match st {
+            "A" => crate::color::green(st),
+            "D" => crate::color::red(st),
+            "M" => crate::color::yellow(st),
+            _ => st.to_string(),
+        };
+        println!("{st}  {}", s(c, "/path"));
         *n.entry(s(c, "/status").to_string()).or_insert(0) += 1;
     }
     if changes.is_empty() {

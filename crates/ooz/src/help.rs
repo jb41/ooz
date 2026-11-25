@@ -82,11 +82,23 @@ pub fn topic_list() -> String {
 /// `ooz help`, `ooz help <command>`, `ooz help <topic>`.
 pub fn show(mut cmd: clap::Command, what: Option<&str>) -> Result<()> {
     let Some(what) = what else {
-        println!("{}", cmd.render_long_help());
+        let h = cmd.render_long_help();
+        if crate::color::on() {
+            println!("{}", h.ansi());
+        } else {
+            println!("{h}");
+        }
         return Ok(());
     };
     if let Some(t) = topic(what) {
-        print!("{}", t.text());
+        // Markdown headings in bold on a terminal.
+        for line in t.text().lines() {
+            if line.starts_with('#') {
+                println!("{}", crate::color::bold(line));
+            } else {
+                println!("{line}");
+            }
+        }
         return Ok(());
     }
     if cmd.find_subcommand(what).is_some() {

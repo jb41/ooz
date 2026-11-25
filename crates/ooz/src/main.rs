@@ -2,6 +2,7 @@
 
 #[macro_use]
 mod error;
+mod color;
 #[cfg(test)]
 mod docs_tests;
 mod help;
@@ -58,6 +59,9 @@ struct Cli {
     /// Print only IDs
     #[arg(short, long, global = true, help_heading = "Global options")]
     quiet: bool,
+    /// Color on a terminal: auto (not with NO_COLOR or TERM=dumb), always or never; --json and -q never are
+    #[arg(long, global = true, value_enum, default_value_t = color::When::Auto, value_name = "WHEN", help_heading = "Global options")]
+    color: color::When,
     #[command(subcommand)]
     cmd: Option<Cmd>,
 }
@@ -329,7 +333,17 @@ no changes. Text files show as a unified diff (up to 100 files of 256 KB each; n
 
 /// The CLI definition with the help topics listed after the typical flow.
 pub fn cli_command() -> clap::Command {
-    Cli::command().after_help(format!("{FLOW}\n\n{}", help::topic_list().trim_end()))
+    // Clap prints help and usage errors before the parsed flags exist, so it reads --color from the arguments.
+    let args: Vec<String> = std::env::args().collect();
+    let choice = if color::from_args(&args) {
+        clap::ColorChoice::Always
+    } else {
+        clap::ColorChoice::Never
+    };
+    Cli::command()
+        .after_help(format!("{FLOW}\n\n{}", help::topic_list().trim_end()))
+        .styles(clap::builder::Styles::styled())
+        .color(choice)
 }
 
 #[derive(Subcommand)]
@@ -882,6 +896,7 @@ async fn run() -> Result<()> {
     if let Some(d) = &cli.dir {
         std::env::set_current_dir(d).with_context(|| format!("-C {}", d.display()))?;
     }
+    color::set(color::decide(cli.color, cli.json || cli.quiet));
     let dir = std::env::current_dir()?;
     let out = Out {
         json: cli.json,
@@ -1550,7 +1565,7 @@ async fn command(p: &Project, c: &Client, out: &Out, cmd: Cmd) -> Result<()> {
                     if stat {
                         pretty::diff_stat(v);
                     } else {
-                        print!("{}", v["diff"].as_str().unwrap_or(""));
+                        print!("{}", color::diff(v["diff"].as_str().unwrap_or("")));
                     }
                 },
             );

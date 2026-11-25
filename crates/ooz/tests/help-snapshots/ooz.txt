@@ -40,9 +40,10 @@ Options:
   -V, --version  Print version
 
 Global options:
-  -C <DIR>     Run as if started in DIR
-      --json   Print JSON instead of text
-  -q, --quiet  Print only IDs
+  -C <DIR>            Run as if started in DIR
+      --json          Print JSON instead of text
+  -q, --quiet         Print only IDs
+      --color <WHEN>  Color on a terminal: auto (not with NO_COLOR or TERM=dumb), always or never; --json and -q never are [default: auto] [possible values: auto, always, never]
 
 Typical flow (inside a directory with ooz.toml):
   ooz up -d                              start the daemon and the proxy in the background

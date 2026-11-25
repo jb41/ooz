@@ -418,10 +418,23 @@ fn fork_judge_label(p: &Project) {
         Some(0)
     );
     assert_eq!(code(&["diff", "-q", tips[0], tips[0]]), Some(0));
+    // Colors: never into a pipe or with --json; --color always forces them, like git.
+    assert!(!full.contains('\x1b'), "no colors into a pipe");
+    let colored = p.ok(&["diff", "base", tips[0], "--color", "always"]);
+    assert!(colored.contains("\x1b[32m+child\x1b[0m"), "{colored}");
+    let st = p.ok(&["diff", "base", tips[0], "--stat", "--color", "always"]);
+    assert!(st.contains("\x1b[32mA\x1b[0m  /work/child.txt"), "{st}");
+    let o = p.run(&["diff", "base", tips[0], "--color", "always", "--json"]);
+    assert!(
+        !String::from_utf8_lossy(&o.stdout).contains('\x1b'),
+        "--json is never colored"
+    );
+    let ps = p.ok(&["ps", "-a", "--color", "always"]);
+    assert!(ps.contains("\x1b[32mexit 0\x1b[0m"), "{ps}");
     let lineage = p.ok(&["lineage", "best", "-q"]);
     assert!(lineage.lines().count() >= 3, "{lineage}");
     println!(
-        "ok   fork -n 2, judge (one at a time, -j 2 at once), label, lineage, diff (--stat, -q, PATH)"
+        "ok   fork -n 2, judge (one at a time, -j 2 at once), label, lineage, diff (--stat, -q, PATH), --color"
     );
 }
 

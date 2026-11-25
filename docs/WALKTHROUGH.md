@@ -197,6 +197,10 @@ ooz log --kind note
 ooz viz --open                         # the explorer page built from this store
 ```
 
+On a terminal `ooz diff` is red and green like `git diff`, and session statuses in `ps`, `show` and `wait` and record
+kinds in `log` have colors; into a pipe, with `--json` or `-q` nothing is colored. `NO_COLOR=1` turns colors off,
+`--color always` forces them (e.g. `ooz diff $N1 main --color always | less -R`).
+
 ## Try: restart the daemon while a session runs
 
 ```sh

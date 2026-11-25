@@ -83,14 +83,6 @@ the session ends as `error` without a node. Seen on instabox, whose snapshot sta
 pause; if it still fails, keep the machine running, record its id in the stop record, and let `ooz stop <session>`
 (or the next daemon start) try the freeze again; destroy only after a node exists.
 
-## Colors and bold in the CLI (agreed 2026-11-24, Michał, later)
-
-On by default where it is safe: `ooz diff` (red/green lines like `git diff`), status words in `ps` / `show` / `wait`
-(running, exit 0, limit, killed, error), record kinds in `log`, headings in `--help` and `ooz help <topic>`. Never
-break other terminals or pipes: color only on a TTY, off with `NO_COLOR` (no-color.org), `--color auto|always|never`
-like `git` and `cargo`, `TERM=dumb` means none, `--json` and `-q` never colored. Later, because colors are easy to
-get wrong across terminals.
-
 ## `ooz diff`: an ignore list (proposed 2026-11-24, Michał)
 
 Today `ooz diff` leaves out a fixed list (pseudo filesystems, ooz's session files, /etc/hostname, /etc/hosts,

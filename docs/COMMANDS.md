@@ -83,9 +83,10 @@ Options:
   -V, --version  Print version
 
 Global options:
-  -C <DIR>     Run as if started in DIR
-      --json   Print JSON instead of text
-  -q, --quiet  Print only IDs
+  -C <DIR>            Run as if started in DIR
+      --json          Print JSON instead of text
+  -q, --quiet         Print only IDs
+      --color <WHEN>  Color on a terminal: auto (not with NO_COLOR or TERM=dumb), always or never; --json and -q never are [default: auto] [possible values: auto, always, never]
 
 Typical flow (inside a directory with ooz.toml):
   ooz up -d                              start the daemon and the proxy in the background
@@ -123,9 +124,10 @@ Options:
   -h, --help               Print help
 
 Global options:
-  -C <DIR>     Run as if started in DIR
-      --json   Print JSON instead of text
-  -q, --quiet  Print only IDs
+  -C <DIR>            Run as if started in DIR
+      --json          Print JSON instead of text
+  -q, --quiet         Print only IDs
+      --color <WHEN>  Color on a terminal: auto (not with NO_COLOR or TERM=dumb), always or never; --json and -q never are [default: auto] [possible values: auto, always, never]
 ```
 
 ## ooz up
@@ -144,9 +146,10 @@ Options:
   -h, --help    Print help
 
 Global options:
-  -C <DIR>     Run as if started in DIR
-      --json   Print JSON instead of text
-  -q, --quiet  Print only IDs
+  -C <DIR>            Run as if started in DIR
+      --json          Print JSON instead of text
+  -q, --quiet         Print only IDs
+      --color <WHEN>  Color on a terminal: auto (not with NO_COLOR or TERM=dumb), always or never; --json and -q never are [default: auto] [possible values: auto, always, never]
 ```
 
 ## ooz down
@@ -177,6 +180,12 @@ Global options:
 
   -q, --quiet
           Print only IDs
+
+      --color <WHEN>
+          Color on a terminal: auto (not with NO_COLOR or TERM=dumb), always or never; --json and -q never are
+          
+          [default: auto]
+          [possible values: auto, always, never]
 ```
 
 ## ooz logs
@@ -195,9 +204,10 @@ Options:
   -h, --help    Print help
 
 Global options:
-  -C <DIR>     Run as if started in DIR
-      --json   Print JSON instead of text
-  -q, --quiet  Print only IDs
+  -C <DIR>            Run as if started in DIR
+      --json          Print JSON instead of text
+  -q, --quiet         Print only IDs
+      --color <WHEN>  Color on a terminal: auto (not with NO_COLOR or TERM=dumb), always or never; --json and -q never are [default: auto] [possible values: auto, always, never]
 ```
 
 ## ooz status
@@ -211,9 +221,10 @@ Options:
   -h, --help  Print help
 
 Global options:
-  -C <DIR>     Run as if started in DIR
-      --json   Print JSON instead of text
-  -q, --quiet  Print only IDs
+  -C <DIR>            Run as if started in DIR
+      --json          Print JSON instead of text
+  -q, --quiet         Print only IDs
+      --color <WHEN>  Color on a terminal: auto (not with NO_COLOR or TERM=dumb), always or never; --json and -q never are [default: auto] [possible values: auto, always, never]
 ```
 
 ## ooz create
@@ -245,9 +256,10 @@ Model:
       --model <MODEL>  provider/name, e.g. openrouter/deepseek/deepseek-v4.1-flash-1017 [default: defaults.model]
 
 Global options:
-  -C <DIR>     Run as if started in DIR
-      --json   Print JSON instead of text
-  -q, --quiet  Print only IDs
+  -C <DIR>            Run as if started in DIR
+      --json          Print JSON instead of text
+  -q, --quiet         Print only IDs
+      --color <WHEN>  Color on a terminal: auto (not with NO_COLOR or TERM=dumb), always or never; --json and -q never are [default: auto] [possible values: auto, always, never]
 ```
 
 ## ooz run
@@ -311,6 +323,12 @@ Global options:
 
   -q, --quiet
           Print only IDs
+
+      --color <WHEN>
+          Color on a terminal: auto (not with NO_COLOR or TERM=dumb), always or never; --json and -q never are
+          
+          [default: auto]
+          [possible values: auto, always, never]
 ```
 
 ## ooz fork
@@ -383,6 +401,12 @@ Global options:
 
   -q, --quiet
           Print only IDs
+
+      --color <WHEN>
+          Color on a terminal: auto (not with NO_COLOR or TERM=dumb), always or never; --json and -q never are
+          
+          [default: auto]
+          [possible values: auto, always, never]
 ```
 
 ## ooz stop
@@ -399,9 +423,10 @@ Options:
   -h, --help  Print help
 
 Global options:
-  -C <DIR>     Run as if started in DIR
-      --json   Print JSON instead of text
-  -q, --quiet  Print only IDs
+  -C <DIR>            Run as if started in DIR
+      --json          Print JSON instead of text
+  -q, --quiet         Print only IDs
+      --color <WHEN>  Color on a terminal: auto (not with NO_COLOR or TERM=dumb), always or never; --json and -q never are [default: auto] [possible values: auto, always, never]
 ```
 
 ## ooz wait
@@ -440,6 +465,12 @@ Global options:
 
   -q, --quiet
           Print only IDs
+
+      --color <WHEN>
+          Color on a terminal: auto (not with NO_COLOR or TERM=dumb), always or never; --json and -q never are
+          
+          [default: auto]
+          [possible values: auto, always, never]
 ```
 
 ## ooz judge
@@ -476,6 +507,12 @@ Global options:
 
   -q, --quiet
           Print only IDs
+
+      --color <WHEN>
+          Color on a terminal: auto (not with NO_COLOR or TERM=dumb), always or never; --json and -q never are
+          
+          [default: auto]
+          [possible values: auto, always, never]
 ```
 
 ## ooz label
@@ -494,9 +531,10 @@ Options:
   -h, --help    Print help
 
 Global options:
-  -C <DIR>     Run as if started in DIR
-      --json   Print JSON instead of text
-  -q, --quiet  Print only IDs
+  -C <DIR>            Run as if started in DIR
+      --json          Print JSON instead of text
+  -q, --quiet         Print only IDs
+      --color <WHEN>  Color on a terminal: auto (not with NO_COLOR or TERM=dumb), always or never; --json and -q never are [default: auto] [possible values: auto, always, never]
 ```
 
 ## ooz note
@@ -515,9 +553,10 @@ Options:
   -h, --help         Print help
 
 Global options:
-  -C <DIR>     Run as if started in DIR
-      --json   Print JSON instead of text
-  -q, --quiet  Print only IDs
+  -C <DIR>            Run as if started in DIR
+      --json          Print JSON instead of text
+  -q, --quiet         Print only IDs
+      --color <WHEN>  Color on a terminal: auto (not with NO_COLOR or TERM=dumb), always or never; --json and -q never are [default: auto] [possible values: auto, always, never]
 ```
 
 ## ooz ls
@@ -533,9 +572,10 @@ Options:
   -h, --help           Print help
 
 Global options:
-  -C <DIR>     Run as if started in DIR
-      --json   Print JSON instead of text
-  -q, --quiet  Print only IDs
+  -C <DIR>            Run as if started in DIR
+      --json          Print JSON instead of text
+  -q, --quiet         Print only IDs
+      --color <WHEN>  Color on a terminal: auto (not with NO_COLOR or TERM=dumb), always or never; --json and -q never are [default: auto] [possible values: auto, always, never]
 ```
 
 ## ooz show
@@ -552,9 +592,10 @@ Options:
   -h, --help  Print help
 
 Global options:
-  -C <DIR>     Run as if started in DIR
-      --json   Print JSON instead of text
-  -q, --quiet  Print only IDs
+  -C <DIR>            Run as if started in DIR
+      --json          Print JSON instead of text
+  -q, --quiet         Print only IDs
+      --color <WHEN>  Color on a terminal: auto (not with NO_COLOR or TERM=dumb), always or never; --json and -q never are [default: auto] [possible values: auto, always, never]
 ```
 
 ## ooz lineage
@@ -571,9 +612,10 @@ Options:
   -h, --help  Print help
 
 Global options:
-  -C <DIR>     Run as if started in DIR
-      --json   Print JSON instead of text
-  -q, --quiet  Print only IDs
+  -C <DIR>            Run as if started in DIR
+      --json          Print JSON instead of text
+  -q, --quiet         Print only IDs
+      --color <WHEN>  Color on a terminal: auto (not with NO_COLOR or TERM=dumb), always or never; --json and -q never are [default: auto] [possible values: auto, always, never]
 ```
 
 ## ooz history
@@ -592,9 +634,10 @@ Options:
   -h, --help         Print help
 
 Global options:
-  -C <DIR>     Run as if started in DIR
-      --json   Print JSON instead of text
-  -q, --quiet  Print only IDs
+  -C <DIR>            Run as if started in DIR
+      --json          Print JSON instead of text
+  -q, --quiet         Print only IDs
+      --color <WHEN>  Color on a terminal: auto (not with NO_COLOR or TERM=dumb), always or never; --json and -q never are [default: auto] [possible values: auto, always, never]
 ```
 
 ## ooz diff
@@ -634,6 +677,12 @@ Global options:
 
   -q, --quiet
           Print only IDs
+
+      --color <WHEN>
+          Color on a terminal: auto (not with NO_COLOR or TERM=dumb), always or never; --json and -q never are
+          
+          [default: auto]
+          [possible values: auto, always, never]
 ```
 
 ## ooz ps
@@ -648,9 +697,10 @@ Options:
   -h, --help  Print help
 
 Global options:
-  -C <DIR>     Run as if started in DIR
-      --json   Print JSON instead of text
-  -q, --quiet  Print only IDs
+  -C <DIR>            Run as if started in DIR
+      --json          Print JSON instead of text
+  -q, --quiet         Print only IDs
+      --color <WHEN>  Color on a terminal: auto (not with NO_COLOR or TERM=dumb), always or never; --json and -q never are [default: auto] [possible values: auto, always, never]
 ```
 
 ## ooz log
@@ -669,9 +719,10 @@ Options:
   -h, --help           Print help
 
 Global options:
-  -C <DIR>     Run as if started in DIR
-      --json   Print JSON instead of text
-  -q, --quiet  Print only IDs
+  -C <DIR>            Run as if started in DIR
+      --json          Print JSON instead of text
+  -q, --quiet         Print only IDs
+      --color <WHEN>  Color on a terminal: auto (not with NO_COLOR or TERM=dumb), always or never; --json and -q never are [default: auto] [possible values: auto, always, never]
 ```
 
 ## ooz cat
@@ -688,9 +739,10 @@ Options:
   -h, --help  Print help
 
 Global options:
-  -C <DIR>     Run as if started in DIR
-      --json   Print JSON instead of text
-  -q, --quiet  Print only IDs
+  -C <DIR>            Run as if started in DIR
+      --json          Print JSON instead of text
+  -q, --quiet         Print only IDs
+      --color <WHEN>  Color on a terminal: auto (not with NO_COLOR or TERM=dumb), always or never; --json and -q never are [default: auto] [possible values: auto, always, never]
 ```
 
 ## ooz viz
@@ -706,9 +758,10 @@ Options:
   -h, --help             Print help
 
 Global options:
-  -C <DIR>     Run as if started in DIR
-      --json   Print JSON instead of text
-  -q, --quiet  Print only IDs
+  -C <DIR>            Run as if started in DIR
+      --json          Print JSON instead of text
+  -q, --quiet         Print only IDs
+      --color <WHEN>  Color on a terminal: auto (not with NO_COLOR or TERM=dumb), always or never; --json and -q never are [default: auto] [possible values: auto, always, never]
 ```
 
 ## ooz post
@@ -727,9 +780,10 @@ Options:
   -h, --help     Print help
 
 Global options:
-  -C <DIR>     Run as if started in DIR
-      --json   Print JSON instead of text
-  -q, --quiet  Print only IDs
+  -C <DIR>            Run as if started in DIR
+      --json          Print JSON instead of text
+  -q, --quiet         Print only IDs
+      --color <WHEN>  Color on a terminal: auto (not with NO_COLOR or TERM=dumb), always or never; --json and -q never are [default: auto] [possible values: auto, always, never]
 ```
 
 ## ooz provider
@@ -747,9 +801,10 @@ Options:
   -h, --help  Print help
 
 Global options:
-  -C <DIR>     Run as if started in DIR
-      --json   Print JSON instead of text
-  -q, --quiet  Print only IDs
+  -C <DIR>            Run as if started in DIR
+      --json          Print JSON instead of text
+  -q, --quiet         Print only IDs
+      --color <WHEN>  Color on a terminal: auto (not with NO_COLOR or TERM=dumb), always or never; --json and -q never are [default: auto] [possible values: auto, always, never]
 ```
 
 ## ooz provider ls
@@ -763,9 +818,10 @@ Options:
   -h, --help  Print help
 
 Global options:
-  -C <DIR>     Run as if started in DIR
-      --json   Print JSON instead of text
-  -q, --quiet  Print only IDs
+  -C <DIR>            Run as if started in DIR
+      --json          Print JSON instead of text
+  -q, --quiet         Print only IDs
+      --color <WHEN>  Color on a terminal: auto (not with NO_COLOR or TERM=dumb), always or never; --json and -q never are [default: auto] [possible values: auto, always, never]
 ```
 
 ## ooz provider test
@@ -782,9 +838,10 @@ Options:
   -h, --help  Print help
 
 Global options:
-  -C <DIR>     Run as if started in DIR
-      --json   Print JSON instead of text
-  -q, --quiet  Print only IDs
+  -C <DIR>            Run as if started in DIR
+      --json          Print JSON instead of text
+  -q, --quiet         Print only IDs
+      --color <WHEN>  Color on a terminal: auto (not with NO_COLOR or TERM=dumb), always or never; --json and -q never are [default: auto] [possible values: auto, always, never]
 ```
 
 ## ooz backend
@@ -802,9 +859,10 @@ Options:
   -h, --help  Print help
 
 Global options:
-  -C <DIR>     Run as if started in DIR
-      --json   Print JSON instead of text
-  -q, --quiet  Print only IDs
+  -C <DIR>            Run as if started in DIR
+      --json          Print JSON instead of text
+  -q, --quiet         Print only IDs
+      --color <WHEN>  Color on a terminal: auto (not with NO_COLOR or TERM=dumb), always or never; --json and -q never are [default: auto] [possible values: auto, always, never]
 ```
 
 ## ooz backend ls
@@ -818,9 +876,10 @@ Options:
   -h, --help  Print help
 
 Global options:
-  -C <DIR>     Run as if started in DIR
-      --json   Print JSON instead of text
-  -q, --quiet  Print only IDs
+  -C <DIR>            Run as if started in DIR
+      --json          Print JSON instead of text
+  -q, --quiet         Print only IDs
+      --color <WHEN>  Color on a terminal: auto (not with NO_COLOR or TERM=dumb), always or never; --json and -q never are [default: auto] [possible values: auto, always, never]
 ```
 
 ## ooz backend test
@@ -838,9 +897,10 @@ Options:
   -h, --help           Print help
 
 Global options:
-  -C <DIR>     Run as if started in DIR
-      --json   Print JSON instead of text
-  -q, --quiet  Print only IDs
+  -C <DIR>            Run as if started in DIR
+      --json          Print JSON instead of text
+  -q, --quiet         Print only IDs
+      --color <WHEN>  Color on a terminal: auto (not with NO_COLOR or TERM=dumb), always or never; --json and -q never are [default: auto] [possible values: auto, always, never]
 ```
 
 ## ooz help
@@ -857,7 +917,8 @@ Options:
   -h, --help  Print help
 
 Global options:
-  -C <DIR>     Run as if started in DIR
-      --json   Print JSON instead of text
-  -q, --quiet  Print only IDs
+  -C <DIR>            Run as if started in DIR
+      --json          Print JSON instead of text
+  -q, --quiet         Print only IDs
+      --color <WHEN>  Color on a terminal: auto (not with NO_COLOR or TERM=dumb), always or never; --json and -q never are [default: auto] [possible values: auto, always, never]
 ```
