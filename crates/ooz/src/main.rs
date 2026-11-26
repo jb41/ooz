@@ -85,7 +85,8 @@ enum Cmd {
         /// Run in the background (logs in .ooz/logs/)
         #[arg(short, long)]
         detach: bool,
-        /// Open public addresses for remote machines (on when the default backend is not docker)
+        /// Open public addresses for remote machines (on when the default backend is not docker); with -d, return once
+        /// their names are in DNS (1-3 minutes), since no remote machine starts before that
         #[arg(long)]
         tunnel: bool,
     },

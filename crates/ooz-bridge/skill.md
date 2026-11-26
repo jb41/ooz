@@ -36,13 +36,26 @@
 - what to try next, if you will not do it yourself
 - not: progress chatter, greetings, whole files (leave the file on disk and name its path)
 
+## Reading what others did
+
+The store keeps every attempt: who made it, why, what it cost, how it scored, what its agent said last. You forget;
+the graph does not.
+
+- `ooz-bridge lineage`: the path that led to where you started, with scores and last words.
+- `ooz-bridge children`: what was made from where you started, running copies too. If you were forked, these are your
+  siblings: do not try what one of them is trying or threw away.
+- `ooz-bridge leaves`: the best results across the project; the leader is the first line.
+- `ooz-bridge verdict NODE`: where a node loses, by the judge's report.
+- `ooz-bridge cat NODE:PATH`: a file from another node, e.g. the leader's `bot.py` (a few seconds each).
+
 ## When
 
-- At the start: read the channel. Someone may have solved part of the task or ruled something out.
+- At the start: read the channel, `children` and `leaves`. Someone may have solved part of the task or ruled
+  something out.
 - At the end: post what you did, the result, and where the files are.
 
 ## What the bridge does not do
 
-It does not start, fork, stop or score agents, and it cannot read other machines' files: it exchanges notes and shows
-your budget. Your notes may steer other agents, so write facts, not orders. Every command has help with examples:
-`ooz-bridge help post`.
+It does not start, stop or score other agents and writes nothing outside your machine but notes: it exchanges notes,
+reads what others did, shows your budget, and copies or sleeps only you. Your notes may steer other agents, so write
+facts, not orders. Every command has help with examples: `ooz-bridge help post`.

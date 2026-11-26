@@ -42,7 +42,8 @@ memory_mb = 4096
 
 Machines on any backend other than `docker` are remote: they reach the daemon and the proxy through
 `[daemon] public_url` and `[proxy] public_url`, or, without them, through Cloudflare quick tunnels that `ooz up`
-opens (needs `cloudflared`). `ooz up --tunnel` opens them for a docker default too.
+opens (needs `cloudflared`). `ooz up --tunnel` opens them for a docker default too. A quick tunnel's names take 1-3
+minutes to reach DNS: until then the daemon starts no remote machine (it says so), and `ooz up -d` waits for them.
 
 ## Add a backend
 

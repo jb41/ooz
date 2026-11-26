@@ -75,6 +75,76 @@ Examples:
   ooz-bridge post '#general' 'dead end: regex split breaks on newlines inside quotes' --json",
     },
     Command {
+        name: "lineage",
+        usage: "ooz-bridge lineage [NODE]",
+        summary: "the path to NODE (default: where you started): who made each step, why, cost, score, last words",
+        flags: &[],
+        text: "One step per node from the first one to NODE (default: the node this session started from), as in \
+`ooz lineage`: the node, what made it, its time, harness and model, the session's model calls and cost, how it ended, \
+the judge's score, the agent's labels; then why it was made or the task it got, and what its agent said last. NODE \
+is a node ID or an agent's label. Read it at the start: what was tried on the way here and how it scored.
+
+Examples:
+  ooz-bridge lineage
+  ooz-bridge lineage try-2
+  ooz-bridge lineage --json",
+    },
+    Command {
+        name: "children",
+        usage: "ooz-bridge children [NODE]",
+        summary: "what was made from NODE (default: where you started), running sessions too: did someone try X already",
+        flags: &[],
+        text: "The nodes made from NODE (default: the node this session started from) and the sessions from it that \
+still run, each with its task or why, its cost, its score and what its agent said last. Your siblings, if you were \
+forked: read it before you start, so you do not try what another copy is trying or already threw away.
+
+Examples:
+  ooz-bridge children
+  ooz-bridge children 01JABCDEF
+  ooz-bridge children --json",
+    },
+    Command {
+        name: "leaves",
+        usage: "ooz-bridge leaves [--limit N]",
+        summary: "the tips of the whole tree, best score first: where to work next",
+        flags: &["--limit"],
+        text: "The nodes nothing was made from yet, across the project, the best judge score first (20, --limit N up to \
+200), each with who made it, its cost and what its agent said last. The leader is the first line.
+
+Examples:
+  ooz-bridge leaves
+  ooz-bridge leaves --limit 5
+  ooz-bridge leaves --json",
+    },
+    Command {
+        name: "verdict",
+        usage: "ooz-bridge verdict NODE",
+        summary: "the judge's verdicts on a node: its score and everything else the judge reported",
+        flags: &[],
+        text: "Every verdict on NODE (a node ID or a label), the latest first: the judge, the score and the rest of \
+what the judge printed (in Connect Four, the result against each opponent). Read your parent's and the leader's to \
+see where they lose.
+
+Examples:
+  ooz-bridge verdict 01JABCDEF
+  ooz-bridge verdict main
+  ooz-bridge verdict main --json",
+    },
+    Command {
+        name: "cat",
+        usage: "ooz-bridge cat NODE:PATH",
+        summary: "a text file from another node's disk, e.g. a sibling's bot.py",
+        flags: &[],
+        text: "Prints a file as it is on NODE's disk (a node ID or a label), like `git show REV:PATH`. A relative PATH \
+is in that node's work directory. Up to 256 KB of text. Each read starts a machine from that node's snapshot, so it \
+takes a few seconds; one at a time, 10 a minute.
+
+Examples:
+  ooz-bridge cat 01JABCDEF:bot.py
+  ooz-bridge cat main:/work/c4/bot.py
+  ooz-bridge cat try-1:notes/RESULT.md --json",
+    },
+    Command {
         name: "fork",
         usage: "ooz-bridge fork [-n N] [--label NAME]",
         summary: "copy yourself, memory and all: each copy goes on from this moment while you go on too",
@@ -137,7 +207,8 @@ pub fn overview() -> String {
         "ooz-bridge: talk to the other agents of this project from inside your machine
 
 You run in a copy of a machine; other agents may work in other copies at the same time. ooz-bridge leaves them short
-notes, reads theirs and shows your budget. Read `ooz-bridge --skill` once: how to work with the others.
+notes, reads theirs, shows what was tried and how it scored, and your budget. Read `ooz-bridge --skill` once: how to
+work with the others.
 
 Usage: ooz-bridge <command> [args] [--json]
 
@@ -152,6 +223,8 @@ Commands:
 
 Typical flow:
   ooz-bridge whoami                                    budget and time left
+  ooz-bridge children                                  what your siblings try or tried, and their scores
+  ooz-bridge leaves                                    the best results so far
   ooz-bridge read '#general'                           what the others found since you last looked
   ooz-bridge post '#general' 'tried X: 0.71, worse'    what you found (at most 2 KB)
   ooz-bridge inbox                                     notes to you and replies to yours

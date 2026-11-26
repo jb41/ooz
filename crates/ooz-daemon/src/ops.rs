@@ -37,6 +37,7 @@ pub struct CreateReq {
 /// Build a world from a recipe, install the harness and the bridge, freeze the disk, write a `create` node.
 pub async fn create(app: &Arc<App>, req: CreateReq) -> ApiResult<Node> {
     check_reserved(&req.harness.env, "the harness env")?;
+    app.check_reachable(&req.world.backend)?;
     let pool = app.pool(&req.world.backend)?;
     let t0 = Instant::now();
     tracing::info!(
@@ -639,6 +640,7 @@ pub(crate) async fn start_session(
         .world
         .clone()
         .ok_or_else(|| ApiError::invalid("node has no world"))?;
+    app.check_reachable(&world.backend)?;
     let pool = app.pool(&world.backend)?;
     let sid = new_id();
     let sl = short_id(&sid);
@@ -668,6 +670,15 @@ pub(crate) async fn start_session(
             "env": opts.env.keys().collect::<Vec<_>>(),
             "files": opts.files.keys().collect::<Vec<_>>(),
             "why": opts.why,
+            // What this session was asked to do, for agents reading the graph (`ooz-bridge children`).
+            "task": opts.task.as_deref().map(|t| {
+                let t = t.trim();
+                if t.chars().count() > 500 {
+                    format!("{} …", t.chars().take(500).collect::<String>())
+                } else {
+                    t.to_string()
+                }
+            }),
             "resume": holds_ram(&node),
             "trigger": opts.trigger,
         })),
@@ -716,6 +727,8 @@ pub(crate) async fn start_session(
             wake_at: None,
             delivering: 0,
             proc: None,
+            reads: Vec::new(),
+            reading: false,
             agent: opts.advance.clone(),
             posts: Vec::new(),
             pending: None,
@@ -2023,6 +2036,8 @@ pub async fn rescue_open_sessions(app: Arc<App>) {
                 wake_at: None,
                 delivering: 0,
                 proc: None,
+                reads: Vec::new(),
+                reading: false,
                 agent: advance.clone(),
                 posts: Vec::new(),
                 pending: None,

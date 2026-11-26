@@ -164,6 +164,7 @@ fn main() {
     doorbell(&p);
     webhooks(&p);
     forks(&p);
+    graph_reads(&p);
     concurrency(&p, &n0);
     rejected_field(&p, &up, &n0);
     prices_and_reload(&p, &n0);
@@ -1503,6 +1504,114 @@ fn forks(p: &Project) {
     );
 }
 
+/// Graph reads for agents (BACKLOG.md, Swarm): from inside its machine an agent reads its siblings (`children`), the
+/// best results (`leaves`), the path to a node (`lineage`), a verdict and a file from another node's disk (`cat`).
+fn graph_reads(p: &Project) {
+    let bridge = PathBuf::from(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../target/debug/ooz-bridge"
+    ));
+    if !bridge.is_file() {
+        println!("skip graph reads: no target/debug/ooz-bridge (cargo test builds it)");
+        return;
+    }
+    let file = format!("{}:/opt/ooz/bin/ooz-bridge", bridge.display());
+    let r0 = p.json(&[
+        "create",
+        "--image",
+        "fake-image",
+        "--command",
+        "sh -c \"$OOZ_TASK\"",
+        "--file",
+        "call.sh:/work/call.sh",
+        "--file",
+        &file,
+        "--label",
+        "reader",
+    ])["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    // Two attempts from the same node, one model call each, judged 0.4 and 0.9.
+    let attempt = |word: &str, score: &str| -> String {
+        let task = format!(
+            "echo {word} > idea.txt; echo {score} > score.txt; sh call.sh > /dev/null; exit 0"
+        );
+        let r = p.json(&[
+            "fork",
+            &r0,
+            "--task",
+            &task,
+            "--why",
+            &format!("try {word}"),
+        ]);
+        r[0]["node"].as_str().expect("a node").to_string()
+    };
+    let (a, b) = (attempt("alpha", "0.4"), attempt("beta", "0.9"));
+    p.json(&["judge", "--with", "byfile", &a, &b, "--json"]);
+    // An agent started from the same node reads all of it from inside.
+    let task = format!(
+        "B=../opt/ooz/bin/ooz-bridge; $B children > ../children.txt; $B leaves --limit 100 > ../leaves.txt; \
+         $B lineage {a} > ../lineage.txt; $B verdict {b} > ../verdict.txt; $B cat {a}:idea.txt > ../cat.txt; \
+         $B cat {a}:missing.txt 2> ../cat-missing.txt; touch ../done; while true; do sleep 0.2; done"
+    );
+    let s = p.ok(&["run", &r0, "--task", &task, "-d", "-q"]);
+    let s = s.trim().to_string();
+    let m = p.json(&["show", &s])["start"]["sandbox"]
+        .as_str()
+        .unwrap_or("")
+        .to_string();
+    let dir = p.root.join(".fake-world/machines").join(m);
+    let t0 = Instant::now();
+    while !dir.join("done").exists() && t0.elapsed() < Duration::from_secs(30) {
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    let read = |f: &str| std::fs::read_to_string(dir.join(f)).unwrap_or_default();
+    let children = read("children.txt");
+    assert!(
+        children.contains(&a)
+            && children.contains(&b)
+            && children.contains("why: try alpha")
+            && children.contains("score 0.9 (byfile)")
+            && children.contains("said: hi from fake")
+            && children.contains(&format!("{s} running")),
+        "{children}"
+    );
+    let leaves = read("leaves.txt");
+    let (ia, ib) = (leaves.find(&a), leaves.find(&b));
+    assert!(
+        ib.is_some() && ia.is_some() && ib < ia,
+        "the best score first: {leaves}"
+    );
+    let lineage = read("lineage.txt");
+    assert!(
+        lineage
+            .lines()
+            .next()
+            .is_some_and(|l| l.starts_with(&format!("{r0} create")))
+            && lineage.contains(&format!("{a} play"))
+            && lineage.contains("why: try alpha"),
+        "{lineage}"
+    );
+    let verdict = read("verdict.txt");
+    assert!(
+        verdict.starts_with("byfile: score 0.9") && verdict.contains("vs_random 1.0"),
+        "{verdict}"
+    );
+    assert_eq!(read("cat.txt"), "alpha\n");
+    assert!(
+        read("cat-missing.txt").contains("no file /work/missing.txt"),
+        "{}",
+        read("cat-missing.txt")
+    );
+    p.ok(&["stop", &s]);
+    p.json(&["wait", &s]);
+    println!(
+        "ok   graph reads: from inside, children (scores, why, last words, a running session), leaves best first, \
+         lineage, verdict, cat of a sibling's file"
+    );
+}
+
 /// The message posted as a reply to `one` (by `ooz post --re`).
 fn two_id(p: &Project, one: &str) -> String {
     p.json(&["log", "--kind", "note"])
@@ -2102,6 +2211,11 @@ deliver = 'read -r t; case "$t" in *FAIL*) echo boom >&2; exit 3;; esac; printf 
 [judges.j]
 files = ["score.sh"]
 command = 'sh "$ROOT/judge/score.sh"'
+timeout = "30s"
+
+# Scores what the agent wrote into score.txt.
+[judges.byfile]
+command = 'printf "{{\"score\": %s, \"vs_random\": 1.0}}" "$(cat score.txt 2>/dev/null || echo 0)"'
 timeout = "30s"
 
 # `127.1` is 127.0.0.1 written short: ooz treats it as a remote provider (a key is needed, cost is not free).

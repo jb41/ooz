@@ -6,6 +6,7 @@ mod api;
 mod app;
 mod conv;
 mod doorbell;
+mod graph;
 mod ops;
 mod plugin;
 mod webhooks;

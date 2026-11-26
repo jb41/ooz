@@ -81,6 +81,20 @@ lines between them. The node is what matters most.
 - Doorbell from anywhere (Michał, 2026-11-23, milestone 2): any outside process rings an agent with one HTTP call, with
   a token that can only ring. Listeners (a serverless function, a Kafka or WebSocket consumer, a VM running code) are
   the harness's job: the agent builds them itself; ooz only receives the ring. Details in API.md §6.
+- Graph reads for agents as built (Michał 2026-11-26): `ooz-bridge lineage`, `children`, `leaves`, `verdict` and
+  `cat`, read only over the whole project, names from `ooz` and AgentHub (`cat NODE:PATH` from `git show REV:PATH`).
+  Each step carries what an agent needs to decide: who made it, why or its task (the start record now keeps a 500
+  character preview of `--task`), calls and cost, the judge's score, and its last words (the session's last assistant
+  message as the proxy recorded it, 3 lines or 300 characters). `cat` restores the node's disk into a machine for that
+  read only, as `ooz diff` does: any file on any backend, about 4 s on E2B; one at a time and 10 a minute per session,
+  so a swarm does not use up the backend's machines. Keeping changed files as blobs at every freeze would make it
+  instant but every freeze slower: later, if the time shows.
+- Quick tunnels take minutes to be reachable (2026-11-26): cloudflared prints a `*.trycloudflare.com` name at once,
+  but the name reached public DNS only after 1-3 minutes, so a machine started on E2B in that time could reach neither
+  the daemon nor the proxy (`Name does not resolve`); earlier runs missed it because `ooz create` took longer than the
+  wait. `ooz up` now marks the tunnel `ready: false` until both names resolve, the daemon starts no remote machine
+  until then (an error that says why), and `ooz up -d` waits for it (78 s in the first run). The names' negative
+  answers are cached for 60 s (the zone's SOA), so asking early costs at most a minute.
 - Forks of a live agent as built (M2 step 9, Michał 2026-11-26):
   - `ooz fork NODE -n N --label NAME` makes each copy an agent, NAME-1 … NAME-N as `docker compose --scale` names
     containers (NAME alone with -n 1). The labels exist from the start (on the start node), so messages reach a copy

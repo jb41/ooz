@@ -59,6 +59,11 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/v1/bridge/sleep", post(bridge_sleep))
         .route("/v1/bridge/deliver", get(bridge_deliver))
         .route("/v1/bridge/fork", post(bridge_fork))
+        .route("/v1/bridge/lineage", get(bridge_lineage))
+        .route("/v1/bridge/children", get(bridge_children))
+        .route("/v1/bridge/leaves", get(bridge_leaves))
+        .route("/v1/bridge/verdict/{node}", get(bridge_verdict))
+        .route("/v1/bridge/cat", get(bridge_cat))
         .route("/v1/bridge/fork/{id}", get(bridge_fork_state))
         .route(
             "/v1/bridge/webhooks",
@@ -927,6 +932,62 @@ async fn hook_ring(
         .is_some_and(|v| v.contains("json"));
     let v = crate::webhooks::ring(&app, &token, &b, json_body)?;
     Ok((StatusCode::ACCEPTED, Json(v)))
+}
+
+#[derive(Deserialize)]
+struct NodeQ {
+    node: Option<String>,
+    limit: Option<usize>,
+    path: Option<String>,
+}
+
+/// Graph reads for the agent: the same questions a person asks with `ooz lineage` and `ooz ls`, read only.
+async fn bridge_lineage(
+    State(app): S,
+    h: HeaderMap,
+    Query(q): Query<NodeQ>,
+) -> ApiResult<Json<Value>> {
+    let sid = app.session_of(&h)?;
+    Ok(Json(crate::graph::lineage(&app, &sid, q.node.as_deref())?))
+}
+
+async fn bridge_children(
+    State(app): S,
+    h: HeaderMap,
+    Query(q): Query<NodeQ>,
+) -> ApiResult<Json<Value>> {
+    let sid = app.session_of(&h)?;
+    Ok(Json(crate::graph::children(&app, &sid, q.node.as_deref())?))
+}
+
+async fn bridge_leaves(
+    State(app): S,
+    h: HeaderMap,
+    Query(q): Query<NodeQ>,
+) -> ApiResult<Json<Value>> {
+    app.session_of(&h)?;
+    Ok(Json(crate::graph::leaves(
+        &app,
+        q.limit.unwrap_or(20).min(200),
+    )))
+}
+
+async fn bridge_verdict(
+    State(app): S,
+    h: HeaderMap,
+    Path(node): Path<String>,
+) -> ApiResult<Json<Value>> {
+    let sid = app.session_of(&h)?;
+    Ok(Json(crate::graph::verdicts(&app, &sid, &node)?))
+}
+
+async fn bridge_cat(State(app): S, h: HeaderMap, Query(q): Query<NodeQ>) -> ApiResult<Json<Value>> {
+    let sid = app.session_of(&h)?;
+    let (node, path) = match (q.node, q.path) {
+        (Some(n), Some(p)) => (n, p),
+        _ => return Err(ApiError::invalid("give node and path")),
+    };
+    Ok(Json(crate::graph::cat(&app, &sid, &node, &path).await?))
 }
 
 #[derive(Deserialize)]

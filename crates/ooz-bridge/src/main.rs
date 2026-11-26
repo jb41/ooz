@@ -281,6 +281,7 @@ fn run(mut args: Vec<String>) -> Result<(), Fail> {
         opt(&mut rest, "--expires");
         opt(&mut rest, "--label");
         opt(&mut rest, "-n");
+        opt(&mut rest, "--limit");
         rest.retain(|a| !a.starts_with("--"));
         rest.len()
     };
@@ -310,6 +311,7 @@ fn run(mut args: Vec<String>) -> Result<(), Fail> {
         ));
     }
     let needed = match (c.name, args.get(1).map(String::as_str)) {
+        ("verdict" | "cat", _) => 1,
         ("webhook", Some("create" | "rm")) => 2,
         ("webhook", _) => 1,
         ("post", _) => 2,
@@ -447,6 +449,95 @@ fn run(mut args: Vec<String>) -> Result<(), Fail> {
                 println!("{v}")
             } else {
                 print_msgs(&v)
+            }
+        }
+        ["lineage", ..] | ["children", ..] => {
+            let node = args.get(1).filter(|a| !a.starts_with("--"));
+            let path = format!(
+                "/v1/bridge/{}{}",
+                cmd[0],
+                node.map(|n| format!("?node={}", enc(n)))
+                    .unwrap_or_default()
+            );
+            let v = ctx.call("GET", &path, None)?;
+            if ctx.json {
+                println!("{v}");
+            } else {
+                let rows = v.as_array().cloned().unwrap_or_default();
+                if rows.is_empty() {
+                    println!("(nothing made from it yet)");
+                }
+                for r in rows {
+                    print_step(&r);
+                }
+            }
+        }
+        ["leaves", ..] => {
+            let mut rest: Vec<String> = args[1..].to_vec();
+            let limit = opt(&mut rest, "--limit").unwrap_or_else(|| "20".into());
+            let v = ctx.call(
+                "GET",
+                &format!("/v1/bridge/leaves?limit={}", enc(&limit)),
+                None,
+            )?;
+            if ctx.json {
+                println!("{v}");
+            } else {
+                for r in v.as_array().into_iter().flatten() {
+                    print_step(r);
+                }
+            }
+        }
+        ["verdict", node, ..] => {
+            let v = ctx.call("GET", &format!("/v1/bridge/verdict/{}", enc(node)), None)?;
+            if ctx.json {
+                println!("{v}");
+            } else {
+                let rows = v.as_array().cloned().unwrap_or_default();
+                if rows.is_empty() {
+                    println!("(no verdict on {node} yet)");
+                }
+                for r in rows {
+                    let extra: Vec<String> = r["result"]
+                        .as_object()
+                        .into_iter()
+                        .flatten()
+                        .filter(|(k, _)| *k != "score")
+                        .map(|(k, v)| format!("{k} {v}"))
+                        .collect();
+                    println!(
+                        "{}: score {}{}{}",
+                        r["judge"].as_str().unwrap_or("judge"),
+                        r["score"],
+                        if extra.is_empty() {
+                            String::new()
+                        } else {
+                            format!("  ({})", extra.join(", "))
+                        },
+                        r["error"]
+                            .as_str()
+                            .map(|e| format!("  error: {e}"))
+                            .unwrap_or_default()
+                    );
+                }
+            }
+        }
+        ["cat", spec, ..] => {
+            let (node, path) = spec.split_once(':').ok_or_else(|| {
+                fail(
+                    ErrorKind::Usage,
+                    format!("cat wants NODE:PATH, got {spec:?}\n→ ooz-bridge help cat"),
+                )
+            })?;
+            let v = ctx.call(
+                "GET",
+                &format!("/v1/bridge/cat?node={}&path={}", enc(node), enc(path)),
+                None,
+            )?;
+            if ctx.json {
+                println!("{v}");
+            } else {
+                print!("{}", v["text"].as_str().unwrap_or(""));
             }
         }
         ["fork", ..] => {
@@ -666,6 +757,64 @@ fn run(mut args: Vec<String>) -> Result<(), Fail> {
         }
     }
     Ok(())
+}
+
+/// One node (or running session) as `lineage`, `children` and `leaves` print it: one line of facts, then why or
+/// the task, then what its agent said last.
+fn print_step(r: &Value) {
+    let s = |k: &str| r[k].as_str().unwrap_or("");
+    let at = r["at"].as_str().and_then(|t| t.get(11..16)).unwrap_or("");
+    let mut line = match r["node"].as_str() {
+        Some(n) => format!("{n} {:<6} {at}", s("op")),
+        None => format!("{} running {at}", s("session")),
+    };
+    if !s("harness").is_empty() {
+        line.push_str(&format!("  {}, {}", s("harness"), s("model")));
+    }
+    if let Some(c) = r["calls"].as_u64() {
+        line.push_str(&format!(
+            "  {c} calls ${}",
+            r["usd"].as_f64().unwrap_or(0.0)
+        ));
+    }
+    if let Some(reason) = r["reason"].as_str() {
+        line.push_str(&format!("  {reason}"));
+    }
+    if let Some(score) = r.pointer("/verdict/score").filter(|v| !v.is_null()) {
+        line.push_str(&format!(
+            "  score {score}{}",
+            r.pointer("/verdict/judge")
+                .and_then(Value::as_str)
+                .map(|j| format!(" ({j})"))
+                .unwrap_or_default()
+        ));
+    }
+    let labels: Vec<String> = r["labels"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|l| l.as_str().map(|l| format!("@{l}")))
+        .collect();
+    if !labels.is_empty() {
+        line.push_str(&format!("  {}", labels.join(" ")));
+    }
+    println!("{line}");
+    let cut = |t: &str| -> String {
+        let one = t.split_whitespace().collect::<Vec<_>>().join(" ");
+        if one.chars().count() > 200 {
+            format!("{} …", one.chars().take(200).collect::<String>())
+        } else {
+            one
+        }
+    };
+    if let Some(w) = r["why"].as_str().filter(|w| !w.is_empty()) {
+        println!("    why: {}", cut(w));
+    } else if let Some(t) = r["task"].as_str().filter(|t| !t.is_empty()) {
+        println!("    task: {}", cut(t));
+    }
+    if let Some(w) = r["last_words"].as_str() {
+        println!("    said: {w}");
+    }
 }
 
 fn session_file() -> Option<Value> {

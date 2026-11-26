@@ -151,7 +151,7 @@ Arguments:
 
 Options:
   -d, --detach  Run in the background (logs in .ooz/logs/)
-      --tunnel  Open public addresses for remote machines (on when the default backend is not docker)
+      --tunnel  Open public addresses for remote machines (on when the default backend is not docker); with -d, return once their names are in DNS (1-3 minutes), since no remote machine starts before that
   -h, --help    Print help
 
 Global options:

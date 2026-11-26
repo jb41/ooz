@@ -211,6 +211,18 @@ async fn open_tunnel(port: &str) -> Result<(tokio::process::Child, String)> {
     Ok((child, url))
 }
 
+/// How long `ooz up` waits for a quick tunnel's names to reach DNS.
+const TUNNEL_WAIT_S: u64 = 300;
+
+fn host_of(url: &str) -> String {
+    url.trim_start_matches("https://")
+        .trim_start_matches("http://")
+        .split(['/', ':'])
+        .next()
+        .unwrap_or("")
+        .to_string()
+}
+
 fn port_of(listen: &str) -> String {
     listen.rsplit(':').next().unwrap_or("").to_string()
 }
@@ -251,11 +263,47 @@ pub async fn up(p: &Project, services: &[String], detach: bool, tunnel: bool) ->
     {
         let (c1, u1) = open_tunnel(&port_of(&p.cfg.daemon.listen)).await?;
         let (c2, u2) = open_tunnel(&port_of(&p.cfg.proxy.listen)).await?;
-        std::fs::write(
-            p.store.join("tunnel.json"),
-            serde_json::json!({"daemon": u1, "proxy": format!("{u2}/v1")}).to_string(),
-        )?;
-        tracing::info!("tunnel: machines reach the daemon at {u1} and the proxy at {u2}/v1");
+        // A quick tunnel's name reaches DNS a minute or three after cloudflared prints it; until then the daemon
+        // starts no remote machine (`ready: false`), since it could reach neither the daemon nor the proxy.
+        let file = p.store.join("tunnel.json");
+        let (w1, w2) = (u1.clone(), u2.clone());
+        let write = move |ready: bool| {
+            std::fs::write(
+                &file,
+                serde_json::json!({"daemon": w1, "proxy": format!("{w2}/v1"), "ready": ready})
+                    .to_string(),
+            )
+        };
+        write(false)?;
+        let (h1, h2) = (host_of(&u1), host_of(&u2));
+        tracing::info!(
+            "tunnel: opened {u1} and {u2}; waiting until both names are in DNS (1-3 minutes)"
+        );
+        tokio::spawn(async move {
+            let t0 = std::time::Instant::now();
+            loop {
+                let resolves = |h: String| async move {
+                    tokio::net::lookup_host((h.as_str(), 443))
+                        .await
+                        .is_ok_and(|mut a| a.next().is_some())
+                };
+                if resolves(h1.clone()).await && resolves(h2.clone()).await {
+                    tracing::info!(
+                        "tunnel: machines reach the daemon at {u1} and the proxy at {u2}/v1 (in DNS after {}s)",
+                        t0.elapsed().as_secs()
+                    );
+                    break;
+                }
+                if t0.elapsed() > Duration::from_secs(TUNNEL_WAIT_S) {
+                    tracing::warn!(
+                        "tunnel: {h1} or {h2} not in DNS after {TUNNEL_WAIT_S}s; starting remote machines anyway"
+                    );
+                    break;
+                }
+                tokio::time::sleep(Duration::from_secs(3)).await;
+            }
+            let _ = write(true);
+        });
         tunnels.push(c1);
         tunnels.push(c2);
     }
@@ -404,6 +452,7 @@ async fn spawn_detached(p: &Project, services: &[String], tunnel: bool) -> Resul
             .is_ok_and(|r| r.status().is_success());
         let want = |s: &str| services.is_empty() || services.iter().any(|x| x == s);
         if (!want("daemon") || daemon_ok) && (!want("proxy") || proxy_ok) {
+            wait_for_tunnel(p).await;
             println!(
                 "ooz is up in the background (pid {}): `ooz logs -f` to watch, `ooz down` to stop",
                 child.id()
@@ -416,6 +465,28 @@ async fn spawn_detached(p: &Project, services: &[String], tunnel: bool) -> Resul
         "ooz did not come up within 20 s; see {}",
         logs_dir(p).join("up.out").display()
     )
+}
+
+/// `ooz up -d` returns once remote machines can reach the daemon: a quick tunnel's names are in DNS (like
+/// `docker compose up --wait`).
+async fn wait_for_tunnel(p: &Project) {
+    let ready = || -> Option<bool> {
+        let t: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(p.store.join("tunnel.json")).ok()?)
+                .ok()?;
+        Some(t["ready"] != false)
+    };
+    if ready() != Some(false) {
+        return;
+    }
+    eprintln!(
+        "waiting for the tunnel's names to reach DNS, so that remote machines reach ooz (1-3 minutes) …"
+    );
+    let t0 = std::time::Instant::now();
+    while ready() == Some(false) && t0.elapsed() < Duration::from_secs(TUNNEL_WAIT_S + 10) {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
+    eprintln!("tunnel ready after {}s", t0.elapsed().as_secs());
 }
 
 fn running_pid(p: &Project) -> Option<i32> {

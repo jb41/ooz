@@ -143,6 +143,9 @@ pub struct Live {
     pub delivering: u32,
     /// The harness process the daemon watches (set when watching starts).
     pub proc: Option<String>,
+    /// `ooz-bridge cat` calls in the last minute, and whether one runs now.
+    pub reads: Vec<Instant>,
+    pub reading: bool,
     pub agent: Option<String>,
     pub posts: Vec<Instant>,
     /// Set when the session's end could not freeze the machine: the machine is kept and the end waits here until
@@ -260,6 +263,32 @@ impl App {
                 ),
             )),
         }
+    }
+
+    /// Machines on a remote backend reach the daemon and the proxy at their public addresses. A quick tunnel that
+    /// `ooz up` opened takes one to three minutes to appear in DNS; a machine started before that reaches neither, so
+    /// none is started while the tunnel opens (`ready: false` in tunnel.json).
+    pub fn check_reachable(&self, backend: &str) -> Result<(), ApiError> {
+        if backend == "docker" || self.cfg.public_url.is_some() {
+            return Ok(());
+        }
+        let tunnel: Value = std::fs::read_to_string(self.cfg.store.join("tunnel.json"))
+            .ok()
+            .and_then(|t| serde_json::from_str(&t).ok())
+            .unwrap_or(Value::Null);
+        if tunnel["ready"] == false {
+            return Err(ApiError::new(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "proxy_unreachable",
+                format!(
+                    "{backend} machines cannot reach this daemon yet: its quick tunnel ({}) is not in DNS yet, which \
+                     takes 1-3 minutes after `ooz up`; try again in a minute (`ooz up -d` waits for it), or give \
+                     [daemon] public_url and [proxy] public_url in ooz.toml\n→ ooz help up",
+                    tunnel["daemon"].as_str().unwrap_or("?")
+                ),
+            ));
+        }
+        Ok(())
     }
 
     pub fn check_project(&self, headers: &HeaderMap) -> Result<(), ApiError> {

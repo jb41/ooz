@@ -175,7 +175,7 @@ The bridge only connects outward, over HTTPS through the tunnel to the daemon AP
 | `sleep [--until TIME]` (built 2026-11-25) | sleep with the memory now; wake at TIME, at the earliest job in the machine, or when woken; returns after the wake | backends that keep memory (else `unsupported`) |
 | `freeze(why)` | save this moment | in milestone 1 only on process exit |
 | `fork [-n N] [--label NAME]` (built 2026-11-26; first sketched as `fork_self(n, prompts?, model?, why)`) | n copies of this machine with its memory, from this moment, while I go on; the command returns in each copy too and says which one it is | each copy gets the limits of my session (a pool shared with the parent: later); n at most 16; backends that keep memory |
-| `leaves`, `verdicts` | the frontier and results in the project, read-only | – |
+| `lineage [NODE]`, `children [NODE]`, `leaves`, `verdict NODE`, `cat NODE:PATH` (built 2026-11-26) | the graph, read only, over the whole project: the path to a node, what was made from it (running sessions too), the tips best score first, a node's verdicts, a text file from another node's disk; each step with who made it, why or its task, calls and cost, score, last words | `cat`: up to 256 KB of text, one at a time, 10 a minute (each starts a machine) |
 
 Session token permissions: only these tools, only its own session and its own project. No touching `main`, no judge,
 no deletion.

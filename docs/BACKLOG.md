@@ -11,33 +11,10 @@ real sessions before it counts as done. The items marked "c4 races" come from th
 
 Moved out on 2026-11-25: "A failed freeze destroys the machine" is step 1 of M2.md and "Fork self" its step 9; the
 provider and backend checklists live in SUPPORT.md (what passed, what waits for a key, a balance or a preview).
+Done on 2026-11-26: "Graph reads for agents in `ooz-bridge`" (`ooz-bridge lineage`, `children`, `leaves`, `verdict`,
+`cat`; CHANGELOG.md and DECISIONS.md).
 
 ## Swarm: agents that share what they learn (after milestone 2, or before the next race)
-
-### Graph reads for agents in `ooz-bridge` (agreed 2026-11-23, Michał)
-
-Agents in machines can ask the store the questions a person asks with `ooz lineage`, `ooz ls` and `board.sh`:
-read only, with the session token, through daemon endpoints the CLI already uses. "The agent forgets; the graph does
-not": a swarm gets a shared memory of what was tried and how it scored, without an orchestrator.
-
-| command (where the name comes from) | returns |
-|---|---|
-| `ooz-bridge lineage [NODE]` (`ooz lineage`, AgentHub `ah lineage`) | the path from the first node to NODE (default: the node this session started from); per step: who made it (model, harness), `why`, calls and cost, the verdict score, and the agent's last message in that session ("last words") |
-| `ooz-bridge children [NODE]` (AgentHub `ah children`) | the sessions and nodes made from NODE (default: this session's start node), running ones too: status, `why` or task, verdict, last words. Answers "did someone already try X from here" |
-| `ooz-bridge leaves` (AgentHub `ah leaves`) | the tips of the tree (nodes without children), best verdict first: where to work next |
-| `ooz-bridge verdict NODE` | a judge's verdict on any node: score, per-opponent results, the games or tests it lost (what `examples/c4/feedback.py` prints today) |
-| `ooz-bridge cat NODE:PATH` (`git show REV:PATH`) | a file from another node's disk, e.g. a sibling's `bot.py` |
-
-Why: in the c4 races children of one parent changed the same evaluation weights independently because they could not
-see each other, and the parent's judge report reached them only because a person ran `feedback.py` and passed it with
-`ooz fork --file`. With these reads an agent fetches the reports of its parent, siblings and the leader itself.
-
-Shape: short text that fits a model's context, `--json` for programs, the same calls later through `ooz-bridge mcp`.
-Scope: the whole project (the point of a swarm). "Last words" = the last assistant message of the session's
-conversation as the proxy recorded it, cut to a few lines.
-
-To decide: `cat` is cheap on Docker (read from the snapshot) but costs a machine start on E2B, unless the daemon keeps
-the files a session changed as blobs when it freezes the node; `ooz diff` (built 2026-11-23) restores both machines today.
 
 ### c4 kit for the next race (agreed 2026-11-23, c4 races)
 
@@ -54,6 +31,12 @@ the files a session changed as blobs when it freezes the node; `ooz diff` (built
   `relace/fp4` pair.
 
 ### Shared filesystem for a swarm, with the history of every file (agreed 2026-11-23, Michał)
+
+Later (Michał, 2026-11-26): a big piece and not needed yet; we will come back to it. A desk research of the candidates
+is in [research/shared-filesystem-2026-11.md](research/shared-filesystem-2026-11.md): most likely the YC product
+Michał remembered is Mesa (a versioned filesystem for agents on jj, YC S24, private beta), then Archil (YC F24), to be
+measured against a git or jj remote on the daemon; our Docker machines cannot mount FUSE today, and a fork with memory
+copies a live mount client (unmount before a freeze, mount again after a wake).
 
 One filesystem mounted in every machine of a swarm, next to each machine's own disk. Every file keeps its history and
 any version can be checked out (like a git or jj repository per directory), and there are write rules: which agent

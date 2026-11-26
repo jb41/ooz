@@ -6,6 +6,13 @@ release, the commit and when it was built. How releases are made: docs/DECISIONS
 
 ## Unreleased
 
+### Added
+
+- Graph reads for agents: `ooz-bridge lineage [NODE]`, `children [NODE]`, `leaves`, `verdict NODE` and `cat NODE:PATH`
+  show from inside a machine what was tried, by whom, why, at what cost, how it scored and what its agent said last,
+  and a file from another node's disk, so a swarm shares what it learned without an orchestrator. A session's start
+  record keeps a preview of its `--task`.
+
 ### Changed
 
 - The built-in `hermes` runs without approvals (`HERMES_YOLO_MODE=1`): in a sandbox nobody approves, so a command
@@ -13,6 +20,11 @@ release, the commit and when it was built. How releases are made: docs/DECISIONS
   turns approvals back on.
 - `ooz help backends`: on `blaxel`, `memory_mb` is the disk too (the machine's files live in its memory; the disk is
   80% of it). `demo/m2.sh` takes `DEMO_BACKEND` for another backend whose machines keep memory.
+
+### Fixed
+
+- A quick tunnel's names take 1-3 minutes to reach DNS, and remote machines started in that time could reach neither
+  the daemon nor the proxy. `ooz up -d` now waits for them, and the daemon starts no remote machine until then.
 
 ## 0.3.0 (2026-11-26)
 
