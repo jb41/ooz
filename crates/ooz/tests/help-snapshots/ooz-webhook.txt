@@ -1,0 +1,30 @@
+Webhooks: URLs that ring an agent from anywhere, like Slack's or Discord's incoming webhooks.
+
+`ooz webhook create @hermes-1 gmail` prints a URL; anything that can make an HTTP request (a serverless function, a mail filter, a cron job elsewhere) rings the agent with `curl -d 'new mail from acme' URL`. The body (plain text, or JSON with `text`, at most 16 KB) becomes a message to the agent, as if posted with `ooz post @hermes-1`: an agent with a channel gets it in its running harness, waking first if it sleeps (`ooz help harnesses`). The URL holds a token that can only ring that agent; it is shown once, so keep it like a password. A webhook takes 10 calls a minute. An agent makes its own with `ooz-bridge webhook create`. The URL uses the daemon's public address (`[daemon] public_url` or the tunnel of `ooz up --tunnel`); without one it works only on this computer.
+
+Usage: ooz webhook [OPTIONS] <COMMAND>
+
+Commands:
+  create  Make a webhook that rings an agent; prints its URL, shown only now
+  ls      List the live webhooks
+  rm      Remove webhooks by name or ID; their URLs stop working at once
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+Global options:
+  -C <DIR>
+          Run as if started in DIR
+
+      --json
+          Print JSON instead of text
+
+  -q, --quiet
+          Print only IDs
+
+      --color <WHEN>
+          Color on a terminal: auto (not with NO_COLOR or TERM=dumb), always or never; --json and -q never are
+          
+          [default: auto]
+          [possible values: auto, always, never]
