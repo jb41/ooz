@@ -165,8 +165,10 @@ The daemon sets these for every harness process, at the start of each session.
 `OOZ_*` names are reserved: the harness env and `-e` cannot set them. In harness `files` and `env` values,
 `${OOZ_…}`, `${OPENAI_BASE_URL}` and `${OPENAI_API_KEY}` are filled; any other `${…}` stays as it is (so shell
 scripts keep `${HOME}`). In `command`, the shell expands `$OOZ_…` itself. `/run/ooz/session.json` holds
-`daemon_url`, `proxy_url`, `session_token`, `session_id`, `node_id`, `agent` for processes that did not inherit the
-environment (after a wake also `trigger`: why it woke); the relay reads the token from it at every call.
+`daemon_url`, `proxy_url`, `session_token`, `session_id`, `node_id`, `agent` (after a wake also `trigger`: why it
+woke); it is always the current session's, while a process started before a wake keeps the variables of its first
+session. So `ooz-bridge` reads it first (the variables only where it is missing), and the relay reads the token from
+it at every call.
 
 The daemon starts `ooz-bridge relay` in every machine before the harness: the harness's model calls go to it on
 localhost, and it sends them to the proxy with the current session's token, reconnects when a freeze has dropped the

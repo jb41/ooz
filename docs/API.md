@@ -159,8 +159,9 @@ in the machine itself:
 The harness and the model decide which path the agent takes; both lead to the same daemon API.
 
 Config: the variables `OOZ_URL` (the daemon as seen from the machine) and `OOZ_SESSION_TOKEN`, which the daemon sets at
-every session start. Processes that did not inherit them read `/run/ooz/session.json` (keys `daemon_url`,
-`session_token`, `session_id`, `node_id`, `agent`); the daemon writes it at start and after every restore of a copy.
+every session start. `/run/ooz/session.json` (keys `daemon_url`, `session_token`, `session_id`, `node_id`, `agent`)
+holds the same; the daemon writes it at start, at every wake and after every restore of a copy, so the bridge reads it
+first: a process started before a wake still has the variables of its first session, whose token is dead.
 The bridge only connects outward, over HTTPS through the tunnel to the daemon API.
 
 | tool | what it does | limits |

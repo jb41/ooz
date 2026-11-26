@@ -1,7 +1,7 @@
 //! ooz-bridge: the agent's way out of the machine to the ooz core. Only agent tools, nothing an orchestrator does.
 //!
-//! Reads its session from the environment (OOZ_URL, OOZ_SESSION_TOKEN) or /run/ooz/session.json. The token can only
-//! reach the bridge part of the daemon API and dies with the session.
+//! Reads its session from /run/ooz/session.json (current after a wake or a fork) or the environment (OOZ_URL,
+//! OOZ_SESSION_TOKEN). The token can only reach the bridge part of the daemon API and dies with the session.
 
 mod deliver;
 mod help;
@@ -45,26 +45,22 @@ struct Ctx {
     json: bool,
 }
 
+/// The daemon's address and this session's token. `/run/ooz/session.json` first: the daemon rewrites it at every wake
+/// and in every copy of a forked machine, while a process that started before keeps the environment of its first
+/// session, whose token died with it. The environment is the fallback (worlds without that file).
 fn session() -> Result<(String, String), Fail> {
-    if let (Ok(u), Ok(t)) = (std::env::var("OOZ_URL"), std::env::var("OOZ_SESSION_TOKEN"))
-        && !u.is_empty()
-        && !t.is_empty()
-    {
-        return Ok((u, t));
+    if let Ok(text) = std::fs::read_to_string(relay::SESSION_FILE) {
+        let v: Value = serde_json::from_str(&text)
+            .map_err(|e| fail(ErrorKind::Invalid, format!("bad session.json: {e}")))?;
+        if let (Some(u), Some(t)) = (v["daemon_url"].as_str(), v["session_token"].as_str()) {
+            return Ok((u.to_string(), t.to_string()));
+        }
     }
-    let text = std::fs::read_to_string("/run/ooz/session.json").map_err(|_| {
-        fail(
-            ErrorKind::NotConfigured,
-            "no ooz session here (OOZ_URL/OOZ_SESSION_TOKEN unset, /run/ooz/session.json missing)",
-        )
-    })?;
-    let v: Value = serde_json::from_str(&text)
-        .map_err(|e| fail(ErrorKind::Invalid, format!("bad session.json: {e}")))?;
-    match (v["daemon_url"].as_str(), v["session_token"].as_str()) {
-        (Some(u), Some(t)) => Ok((u.to_string(), t.to_string())),
+    match (std::env::var("OOZ_URL"), std::env::var("OOZ_SESSION_TOKEN")) {
+        (Ok(u), Ok(t)) if !u.is_empty() && !t.is_empty() => Ok((u, t)),
         _ => Err(fail(
-            ErrorKind::Invalid,
-            "session.json lacks daemon_url or session_token",
+            ErrorKind::NotConfigured,
+            "no ooz session here (/run/ooz/session.json missing, OOZ_URL/OOZ_SESSION_TOKEN unset)",
         )),
     }
 }
