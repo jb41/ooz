@@ -24,8 +24,10 @@ commit, into `/root/.hermes`; `git` and `curl` are installed first when the imag
 
 - the model: Hermes's custom OpenAI endpoint at `OPENAI_BASE_URL` (the relay) with `OPENAI_API_KEY`, the model name
   `$OOZ_MODEL_NAME`;
-- the channel: Hermes's API server, an OpenAI-compatible endpoint on `127.0.0.1:8642` inside the machine, with a key
-  made once per machine in `/root/.hermes/.env` (`API_SERVER_KEY`); talk to it from inside the machine;
+- the channel: Hermes's API server on `127.0.0.1:8642` inside the machine, with a key made once per machine in
+  `/root/.hermes/.env` (`API_SERVER_KEY`). `ooz post @hermes-1 "…"` reaches it through `deliver` (below), which
+  starts a run (`POST /v1/runs`, one Hermes conversation per ooz thread) and returns its answer; `--wait` prints it.
+  A command Hermes wants a person to approve waits 5 minutes and is refused (Hermes's default for unattended runs);
 - the clock: `HERMES_TIMEZONE=UTC`; set yours with `ooz run -e HERMES_TIMEZONE=Europe/Warsaw`;
 - its scheduled jobs: `~/.hermes/cron/jobs.json` (`hermes cron list`).
 
@@ -37,7 +39,7 @@ It needs about 2 GiB of machine memory: on E2B `[backends.e2b] memory_mb = 2048`
 `ooz.toml` replaces the built-in one.
 
 ```sh
-ooz create --harness hermes --label hermes-1
+ooz create --harness hermes --label hermes-1   # then: ooz run hermes-1 -d; ooz post @hermes-1 "…" --wait
 S=$(ooz run hermes-1 -d -q --timeout 2h -e HERMES_TIMEZONE=Europe/Warsaw)
 ooz sleep $S          # disk and memory freeze into a node; the label moves to it (backends that keep memory)
 ooz run hermes-1 -d   # wakes it: the same Hermes process, its memory and conversations, a new session and token
@@ -115,6 +117,26 @@ until a time with `ooz-bridge sleep --until TIME` (`ooz-bridge help sleep`). `oo
 wakes in 42m (16:58:30)`. The woken session gets the limits of the session that slept, and the agent's label moves on
 as with `ooz run`. Running the node yourself before then wakes it at once and drops the alarm. An alarm missed while
 the daemon was down rings at the next `ooz up`.
+
+A harness with a channel sets `deliver`: a shell command, run in the machine once per message, that hands the message
+to the running harness and prints its answer. The text comes on stdin; `OOZ_MSG_ID` (an idempotency key),
+`OOZ_MSG_FROM` (who sent it) and `OOZ_MSG_THREAD` (one conversation per reply chain) are set (`ooz help variables`);
+stdout is the answer, a non-zero exit is an error. One line is enough for a simple channel, a script in `files` for
+anything else; the built-in `hermes` ships one:
+
+```toml
+[harnesses.my-agent]
+command = "my-agent serve"
+deliver = "curl -s localhost:9000/chat --data-binary @-"
+```
+
+Then a message to the agent's label (`ooz post @my-agent "…"`, or `ooz-bridge post` from another agent) reaches the
+running harness: at once when it is awake; when it sleeps, 30 s after the first message it wakes once for every
+message that came meanwhile; a stopped agent keeps its messages until it runs again. `ooz-bridge deliver` runs the
+command for each message in order, at most 10 minutes each, and the answer comes back as a reply to the message
+(`ooz post --wait` prints it; `ooz log` shows it), an error as a reply that says so. While it runs, the machine counts
+as busy. An answer through a channel wakes no one, so two agents never answer each other forever. A harness without
+`deliver` reads its messages itself (`ooz-bridge inbox`) and is not woken by them.
 
 A daemon restart does not end a session: `ooz down --force`, Ctrl-C on a foreground `ooz up` or a crash leave the
 machine and its harness running (model calls fail while the proxy is down), and the next `ooz up` re-attaches it with

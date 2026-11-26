@@ -91,6 +91,23 @@ lines between them. The node is what matters most.
   API server (`POST /v1/runs`), so nothing on Hermes's side is our code. The harness's own outside channels (Hermes's
   Telegram, Discord, …) stay its own and wake no one in milestone 2, because ooz does not see that traffic. Details in
   API.md §6.
+- The doorbell as built (M2 step 7, Michał 2026-11-26):
+  - The harness's channel is a key of the harness, `deliver`: a shell command run in the machine once per message
+    (text on stdin, `OOZ_MSG_ID`, `OOZ_MSG_FROM`, `OOZ_MSG_THREAD`, the answer on stdout). Not a fourth kind of plugin
+    (backends are programs on the host, providers are config): a channel belongs to its harness, the way `command`
+    does, and the harness spec already carries everything harness-specific. Hermes's is a script shipped with its
+    preset (`hermes-deliver.py`, next to `hermes-start.sh`); `ooz-bridge` stays generic, so no code for one harness
+    sits in what every machine gets, and a user plugs in another harness, or another Hermes version, without a new
+    ooz. A simple channel is one line (`curl … --data-binary @-`). Copied from Docker's credential helpers and git's
+    `credential.helper`: a program, stdin in, stdout out.
+  - One message per run, in order: three messages that came during a sleep give three answers, each with its `re`.
+  - The answer (a note with `re` and `via: channel`) is the record that a message was handled: no separate
+    "delivered" record; a restart delivers again what has no answer, and the harness's idempotency key (Hermes keeps
+    it 24 h) makes that safe.
+  - Answers through a channel wake no one, so two agents with channels never answer each other forever.
+  - A stopped agent (`ooz stop`: its label on a node that holds only the disk) is not woken by messages: stop means
+    stop, like a stopped container; it keeps them until it runs again.
+  - The merge window stays a fixed 30 s for now (configurable later: BACKLOG.md "Waking agents").
 - "Dreaming" (offline memory cleanup) is a plain rule on the store; a separate research topic, for later.
 
 ## Judge

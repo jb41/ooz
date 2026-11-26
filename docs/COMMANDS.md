@@ -31,7 +31,7 @@ and exit codes: `ooz help errors`; the manual for agents: `ooz --skill`.
 | [`ooz log`](#ooz-log) | List records in the order they were written |
 | [`ooz cat`](#ooz-cat) | Print a stored file |
 | [`ooz viz`](#ooz-viz) | Write an HTML page that explores the store |
-| [`ooz post`](#ooz-post) | Post a message to a #channel or an @agent |
+| [`ooz post`](#ooz-post) | Post a message to a #channel or an @agent; --wait prints the agent's answer |
 | [`ooz provider`](#ooz-provider) | Model providers: list them with their keys, test one with two real calls (like `docker context ls`) |
 | [`ooz provider ls`](#ooz-provider-ls) | List built-in providers and those in ooz.toml: URL, key variable and whether .env sets it, how cost is known |
 | [`ooz provider test`](#ooz-provider-test) | Two real calls to a model, shaped as the proxy shapes them: a streamed tool call, then the answer to the tool's result. Checks the URL, the key, the model name, tool calls, usage in streams and cost (cents) |
@@ -76,7 +76,7 @@ Commands:
   log       List records in the order they were written
   cat       Print a stored file
   viz       Write an HTML page that explores the store
-  post      Post a message to a #channel or an @agent
+  post      Post a message to a #channel or an @agent; --wait prints the agent's answer
   provider  Model providers: list them with their keys, test one with two real calls (like `docker context ls`)
   backend   Backends (where machines run): list them, check one with the plugin conformance test (like `docker plugin ls`)
   help      Show help for a command or a topic, e.g. `ooz help run`, `ooz help providers`
@@ -840,23 +840,47 @@ Global options:
 ## ooz post
 
 ```text
-Post a message to a #channel or an @agent
+Post a message to a #channel or an @agent.
+
+An agent whose harness has a channel (`deliver` in its harness, like the built-in hermes) gets the message in its running harness: at once when it is awake, 30 s after the first message when it sleeps (it wakes for them, with every message that came meanwhile). Its answer comes back as a reply to the message (`ooz log`); --wait waits for it and prints it, like `docker compose up --wait`. A stopped agent keeps its messages until it runs again. An agent without a channel reads its messages itself (`ooz-bridge inbox`); nothing answers for it (`ooz help harnesses`).
 
 Usage: ooz post [OPTIONS] <TO> <TEXT>
 
 Arguments:
-  <TO>    
-  <TEXT>  
+  <TO>
+          
+
+  <TEXT>
+          
 
 Options:
-      --re <RE>  Reply to this message ID
-  -h, --help     Print help
+      --re <RE>
+          Reply to this message ID
+
+      --wait
+          Wait for the agent's answer and print it (exit code 8 when it could not be delivered)
+
+      --wait-timeout <DURATION>
+          With --wait: wait at most this long (90s, 10m; default 15m), then exit with code 124
+
+  -h, --help
+          Print help (see a summary with '-h')
 
 Global options:
-  -C <DIR>            Run as if started in DIR
-      --json          Print JSON instead of text
-  -q, --quiet         Print only IDs
-      --color <WHEN>  Color on a terminal: auto (not with NO_COLOR or TERM=dumb), always or never; --json and -q never are [default: auto] [possible values: auto, always, never]
+  -C <DIR>
+          Run as if started in DIR
+
+      --json
+          Print JSON instead of text
+
+  -q, --quiet
+          Print only IDs
+
+      --color <WHEN>
+          Color on a terminal: auto (not with NO_COLOR or TERM=dumb), always or never; --json and -q never are
+          
+          [default: auto]
+          [possible values: auto, always, never]
 ```
 
 ## ooz provider

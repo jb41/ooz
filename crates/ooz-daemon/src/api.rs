@@ -57,6 +57,8 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/v1/bridge/inbox", get(bridge_inbox))
         .route("/v1/bridge/post", post(bridge_post))
         .route("/v1/bridge/sleep", post(bridge_sleep))
+        .route("/v1/bridge/deliver", get(bridge_deliver))
+        .route("/v1/bridge/deliver/{id}", post(bridge_answer))
         .layer(axum::extract::DefaultBodyLimit::max(256 * 1024 * 1024))
         .with_state(app)
 }
@@ -142,7 +144,11 @@ async fn post_note(State(app): S, h: HeaderMap, b: Bytes) -> ApiResult<Json<Valu
         data: req.data,
     };
     app.append(Record::Note(n.clone()))?;
-    Ok(Json(serde_json::to_value(n)?))
+    let mut v = serde_json::to_value(&n)?;
+    if let Some(d) = crate::doorbell::on_note(&app, &n) {
+        v["delivery"] = json!(d);
+    }
+    Ok(Json(v))
 }
 
 async fn blob_put(State(app): S, h: HeaderMap, b: Bytes) -> ApiResult<Json<Value>> {
@@ -803,6 +809,66 @@ fn note_view(n: &Note) -> Value {
 }
 
 #[derive(Deserialize)]
+struct DeliverQ {
+    ids: String,
+}
+
+/// `ooz-bridge deliver`: the messages to hand to the harness, and its `deliver` command.
+async fn bridge_deliver(
+    State(app): S,
+    h: HeaderMap,
+    Query(q): Query<DeliverQ>,
+) -> ApiResult<Json<Value>> {
+    let sid = app.session_of(&h)?;
+    let ids: Vec<&str> = q.ids.split(',').filter(|s| !s.is_empty()).collect();
+    Ok(Json(crate::doorbell::messages_for(&app, &sid, &ids)?))
+}
+
+#[derive(Deserialize)]
+struct AnswerReq {
+    reply: Option<String>,
+    error: Option<String>,
+}
+
+/// `ooz-bridge deliver`: the harness's answer to one message (or why there is none), as a note to its sender.
+async fn bridge_answer(
+    State(app): S,
+    h: HeaderMap,
+    Path(id): Path<String>,
+    b: Bytes,
+) -> ApiResult<Json<Value>> {
+    let sid = app.session_of(&h)?;
+    let req: AnswerReq = body(&b)?;
+    // Only messages this agent may read; the same check as for reading them.
+    crate::doorbell::messages_for(&app, &sid, &[id.as_str()])?;
+    let (msg, existing) = {
+        let st = app.store.lock().unwrap_or_else(|e| e.into_inner());
+        (
+            st.note(&id).cloned(),
+            crate::doorbell::answer_of(&st, &id).cloned(),
+        )
+    };
+    let msg = msg.ok_or_else(|| ApiError::not_found(format!("no message {id}")))?;
+    // A second delivery of the same message: keep the first answer.
+    if let Some(a) = existing {
+        return Ok(Json(note_view(&a)));
+    }
+    let (text, error) = match (req.reply, req.error) {
+        (Some(r), _) => (r, false),
+        (None, Some(e)) => (format!("not delivered: {e}"), true),
+        (None, None) => return Err(ApiError::invalid("give reply or error")),
+    };
+    let n = crate::doorbell::answer(&app, &msg, &format!("session:{sid}"), &text, error)?;
+    tracing::info!(
+        "session {}: {} to message {id} through its channel ({} B)",
+        crate::ops::short_id(&sid),
+        if error { "error" } else { "answer" },
+        text.len()
+    );
+    Ok(Json(note_view(&n)))
+}
+
+#[derive(Deserialize)]
 struct SleepReq {
     until: Option<String>,
 }
@@ -1031,5 +1097,9 @@ async fn bridge_post(State(app): S, h: HeaderMap, b: Bytes) -> ApiResult<Json<Va
         req.to,
         req.text.len()
     );
-    Ok(Json(note_view(&n)))
+    let mut v = note_view(&n);
+    if let Some(d) = crate::doorbell::on_note(&app, &n) {
+        v["delivery"] = json!(d);
+    }
+    Ok(Json(v))
 }

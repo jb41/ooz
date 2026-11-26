@@ -26,6 +26,10 @@ pub struct App {
     pub tokens: Mutex<HashMap<String, String>>,
     /// Pending alarms of sleeping agents: node ID → its `wake` note.
     pub alarms: Mutex<HashMap<String, crate::alarm::Alarm>>,
+    /// Messages waiting for agents with a channel: label → its inbox (the doorbell).
+    pub inboxes: Mutex<HashMap<String, crate::doorbell::Inbox>>,
+    /// Sleeping nodes being woken right now (by an alarm or a message): one live session per agent.
+    pub waking: Mutex<std::collections::HashSet<String>>,
     pub project_key: String,
     pub proxy_key: String,
     pub http: reqwest::Client,
@@ -131,6 +135,8 @@ pub struct Live {
     pub last_activity: Instant,
     /// The time the agent asked to wake at (`ooz-bridge sleep --until`), for the alarm when it sleeps.
     pub wake_at: Option<chrono::DateTime<chrono::Utc>>,
+    /// `ooz-bridge deliver` runs in the machine: a message is being handed to the harness (not quiet).
+    pub delivering: u32,
     pub agent: Option<String>,
     pub posts: Vec<Instant>,
     /// Set when the session's end could not freeze the machine: the machine is kept and the end waits here until

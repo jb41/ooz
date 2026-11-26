@@ -333,13 +333,25 @@ no changes. Text files show as a unified diff (up to 100 files of 256 KB each; n
         open: bool,
     },
 
-    /// Post a message to a #channel or an @agent
+    /// Post a message to a #channel or an @agent; --wait prints the agent's answer
+    #[command(long_about = "Post a message to a #channel or an @agent.\n\n\
+An agent whose harness has a channel (`deliver` in its harness, like the built-in hermes) gets the message in its \
+running harness: at once when it is awake, 30 s after the first message when it sleeps (it wakes for them, with every \
+message that came meanwhile). Its answer comes back as a reply to the message (`ooz log`); --wait waits for it and \
+prints it, like `docker compose up --wait`. A stopped agent keeps its messages until it runs again. An agent without \
+a channel reads its messages itself (`ooz-bridge inbox`); nothing answers for it (`ooz help harnesses`).")]
     Post {
         to: String,
         text: String,
         /// Reply to this message ID
         #[arg(long)]
         re: Option<String>,
+        /// Wait for the agent's answer and print it (exit code 8 when it could not be delivered)
+        #[arg(long)]
+        wait: bool,
+        /// With --wait: wait at most this long (90s, 10m; default 15m), then exit with code 124
+        #[arg(long, value_name = "DURATION", requires = "wait")]
+        wait_timeout: Option<String>,
     },
 
     /// Model providers: list them with their keys, test one with two real calls (like `docker context ls`)
@@ -607,6 +619,9 @@ impl Client {
         }
         if let Some(q) = h.sleep_after_s {
             v["sleep_after_s"] = json!(q);
+        }
+        if let Some(d) = h.deliver {
+            v["deliver"] = json!(d);
         }
         Ok(v)
     }
@@ -1789,13 +1804,80 @@ a wake its model calls carry the old token and fail"
                 let _ = std::process::Command::new("open").arg(&path).status();
             }
         }
-        Cmd::Post { to, text, re } => {
+        Cmd::Post {
+            to,
+            text,
+            re,
+            wait,
+            wait_timeout,
+        } => {
+            let limit = wait_timeout
+                .as_deref()
+                .map(project::parse_duration)
+                .transpose()?
+                .unwrap_or(15 * 60);
             let v = c.post("/v1/notes", json!({"node": null, "kind": "msg", "data": {"to": to, "text": text, "re": re, "via": "cli"}})).await?;
-            out.show(
-                &v,
-                |v| ids_of(v, "/id"),
-                |v| println!("posted {} to {to}", v["id"].as_str().unwrap_or("")),
+            let id = v["id"].as_str().unwrap_or("").to_string();
+            if !wait {
+                out.show(
+                    &v,
+                    |v| ids_of(v, "/id"),
+                    |v| {
+                        let how = match v["delivery"].as_str() {
+                            Some("channel") => {
+                                " (its harness gets it; the answer comes as a reply: ooz log, or post with --wait)"
+                            }
+                            Some("inbox") => " (it waits in the agent's inbox)",
+                            _ => "",
+                        };
+                        println!("posted {id} to {to}{how}")
+                    },
+                );
+                return Ok(());
+            }
+            if v["delivery"] != "channel" {
+                fail!(
+                    Invalid,
+                    "posted {id} to {to}, but nothing will answer it: {to} is not an agent whose harness has a channel \
+                     (`deliver`); the message waits in its inbox\n→ ooz help harnesses"
+                );
+            }
+            eprintln!(
+                "posted {id} to {to}; waiting for the answer (Ctrl-C stops waiting, not the delivery)"
             );
+            let t0 = std::time::Instant::now();
+            let answer = loop {
+                let recs = c.get(&format!("/v1/records?kind=note&after={id}")).await?;
+                if let Some(a) = recs.as_array().into_iter().flatten().find(|r| {
+                    r["rec"]["data"]["re"] == id.as_str() && r["rec"]["data"]["via"] == "channel"
+                }) {
+                    break a["rec"].clone();
+                }
+                if t0.elapsed().as_secs() >= limit {
+                    eprintln!(
+                        "no answer after {}; it comes later as a reply to {id} (ooz log)",
+                        pretty::dur(limit)
+                    );
+                    std::process::exit(124);
+                }
+                tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+            };
+            let failed = answer["data"]["error"] == true;
+            out.show(
+                &answer,
+                |a| ids_of(a, "/id"),
+                |a| {
+                    let text = a["data"]["text"].as_str().unwrap_or("");
+                    if failed {
+                        eprintln!("{text}");
+                    } else {
+                        println!("{text}");
+                    }
+                },
+            );
+            if failed {
+                std::process::exit(ooz_types::ErrorKind::Failed.exit_code());
+            }
         }
         Cmd::Init { .. }
         | Cmd::Up { .. }

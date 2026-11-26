@@ -62,6 +62,7 @@ source = ""                           # informational: where it comes from
 version = ""                          # informational
 api = "openai-chat"                   # the format it speaks to the proxy
 # sleep_after = "5m"                  # a harness that keeps running: quiet this long, it sleeps with the machine's memory
+# deliver = "…"                       # its channel: a command that hands one message to the running harness (text on stdin, OOZ_MSG_* set) and prints the answer; with it, messages to the agent wake it
 
 [prices]                              # USD per 1M tokens by provider/model, for providers that report no cost
 "deepinfra/deepseek-ai/DeepSeek-V4-Flash" = { input = 0.09, output = 0.18, cached_input = 0.09 }

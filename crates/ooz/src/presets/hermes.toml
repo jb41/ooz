@@ -8,6 +8,9 @@ install = '''command -v git >/dev/null && command -v curl >/dev/null || { apt-ge
 command = "sh /opt/ooz/hermes-start.sh"
 # It keeps running: after 5 quiet minutes ooz puts it to sleep with the machine's memory (docs/M2.md).
 sleep_after = "5m"
+# Its channel: a message to the agent goes to Hermes's API server through this script, run with the Python Hermes
+# installs for itself (else the image's python3), and its answer comes back as a reply.
+deliver = '''PY=$(ls -d /root/.hermes/tools/python-*/bin/python3 2>/dev/null | tail -1); exec "${PY:-python3}" /opt/ooz/hermes-deliver.py'''
 
 [env]
 HERMES_TIMEZONE = "UTC"

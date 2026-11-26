@@ -161,6 +161,7 @@ fn main() {
     sleep_and_wake(&p, &n0);
     quiet_sleep(&p, &n0);
     alarm(&p, &n0);
+    doorbell(&p);
     concurrency(&p, &n0);
     rejected_field(&p, &up, &n0);
     prices_and_reload(&p, &n0);
@@ -1072,6 +1073,188 @@ fn alarm(p: &Project, n0: &str) {
     );
 }
 
+/// The doorbell (M2.md, step 7): a message to an agent whose harness has a channel (`deliver`) reaches the running
+/// harness and its answer comes back as a reply; a sleeping agent wakes for its messages after the merge window, once
+/// for all of them, also after a daemon restart; a failed delivery answers with the error; an agent without a channel
+/// answers nothing.
+fn doorbell(p: &Project) {
+    // The machine needs the bridge (`ooz-bridge deliver`): the native one, the fake world runs on this computer.
+    let bridge = PathBuf::from(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../target/debug/ooz-bridge"
+    ));
+    if !bridge.is_file() {
+        println!("skip doorbell: no target/debug/ooz-bridge (cargo test builds it)");
+        return;
+    }
+    let file = format!("{}:/opt/ooz/bin/ooz-bridge", bridge.display());
+    p.json(&[
+        "create",
+        "--image",
+        "fake-image",
+        "--harness",
+        "answers",
+        "--file",
+        &file,
+        "--label",
+        "answerer",
+    ]);
+    let forever = "while true; do sleep 0.2; done";
+    let task = format!("mkdir -p ../run/ooz && touch ../run/ooz/stay-awake && {forever}");
+    let s = p.ok(&["run", "answerer", "--task", &task, "-d", "-q"]);
+    let s = s.trim().to_string();
+    // Awake: delivered at once; the answer is the harness's stdout.
+    let o = p.run(&[
+        "post",
+        "@answerer",
+        "hello",
+        "--wait",
+        "--wait-timeout",
+        "30s",
+    ]);
+    let answer = String::from_utf8_lossy(&o.stdout).to_string();
+    assert!(
+        o.status.success()
+            && answer.starts_with("got: hello from user:")
+            && answer.contains(" in 01"),
+        "{answer} {}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    // A failed delivery: the error comes back instead, exit code 8.
+    let o = p.run(&[
+        "post",
+        "@answerer",
+        "please FAIL",
+        "--wait",
+        "--wait-timeout",
+        "30s",
+    ]);
+    let err = String::from_utf8_lossy(&o.stderr).to_string();
+    assert!(
+        o.status.code() == Some(8)
+            && err.contains("not delivered: the deliver command exited 3: boom"),
+        "{err}"
+    );
+    // No channel: --wait says nothing will answer.
+    let o = p.run(&["post", "@base", "hi", "--wait"]);
+    assert_eq!(
+        o.status.code(),
+        Some(6),
+        "{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+
+    // Asleep: two messages in one thread; it wakes once for both, 30 s after the first (the merge window).
+    let m = p.json(&["show", &s])["start"]["sandbox"]
+        .as_str()
+        .unwrap_or("")
+        .to_string();
+    std::fs::remove_file(
+        p.root
+            .join(".fake-world/machines")
+            .join(&m)
+            .join("run/ooz/stay-awake"),
+    )
+    .unwrap();
+    let r = p.json(&["wait", &s]);
+    assert_eq!(r[0]["reason"], "sleep", "{r}");
+    let node = r[0]["node"].as_str().unwrap().to_string();
+    let posted = p.json(&["post", "@answerer", "one"]);
+    assert_eq!(posted["delivery"], "channel", "{posted}");
+    let (one, me) = (
+        posted["id"].as_str().unwrap().to_string(),
+        posted["by"].as_str().unwrap().to_string(),
+    );
+    std::thread::sleep(Duration::from_secs(2));
+    let o = p.run(&[
+        "post",
+        "@answerer",
+        "two",
+        "--re",
+        &one,
+        "--wait",
+        "--wait-timeout",
+        "60s",
+    ]);
+    let two_answer = String::from_utf8_lossy(&o.stdout).trim().to_string();
+    assert_eq!(
+        two_answer,
+        format!("got: two from {me} in {one}"),
+        "same thread"
+    );
+    let answer_to = |id: &str| -> Value {
+        let t0 = Instant::now();
+        loop {
+            let recs = p.json(&["log", "--kind", "note"]);
+            if let Some(a) = recs
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|r| r["rec"]["data"]["re"] == id && r["rec"]["data"]["via"] == "channel")
+            {
+                return a["rec"].clone();
+            }
+            assert!(t0.elapsed() < Duration::from_secs(40), "no answer to {id}");
+            std::thread::sleep(Duration::from_millis(500));
+        }
+    };
+    assert_eq!(
+        answer_to(&one)["data"]["text"],
+        format!("got: one from {me} in {one}")
+    );
+    let woke = p.json(&["show", &node])["sessions_from"].clone();
+    assert_eq!(woke.as_array().map(Vec::len), Some(1), "one wake: {woke}");
+    assert_eq!(woke[0]["data"]["trigger"]["kind"], "msg");
+    assert_eq!(
+        woke[0]["data"]["trigger"]["notes"],
+        json!([one, two_id(p, &one)]),
+        "both messages, one wake"
+    );
+    let waited = ooz_types::id_millis(woke[0]["id"].as_str().unwrap()).unwrap()
+        - ooz_types::id_millis(&one).unwrap();
+    assert!(
+        (29_000..40_000).contains(&waited),
+        "woke {waited} ms after the first message"
+    );
+    let s2 = woke[0]["id"].as_str().unwrap().to_string();
+    let r = p.json(&["wait", &s2]);
+    assert_eq!(
+        r[0]["reason"], "sleep",
+        "quiet again after the answers: {r}"
+    );
+    // A message left waiting when the daemon stops: the next start delivers it, waking the agent at once.
+    let node = r[0]["node"].as_str().unwrap().to_string();
+    let three = p.json(&["post", "@answerer", "three"])["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    p.ok(&["down"]);
+    p.ok(&["up", "-d"]);
+    assert_eq!(
+        answer_to(&three)["data"]["text"],
+        format!("got: three from {me} in {three}")
+    );
+    let woke = p.json(&["show", &node])["sessions_from"].clone();
+    let s3 = woke[0]["id"].as_str().unwrap().to_string();
+    p.ok(&["stop", &s3]);
+    p.json(&["wait", &s3]);
+    println!(
+        "ok   doorbell: awake: answered at once; a failure comes back as the error (exit 8); asleep: one wake for two \
+         messages of one thread 30 s after the first; a restart delivers what waited; no channel: --wait refuses"
+    );
+}
+
+/// The message posted as a reply to `one` (by `ooz post --re`).
+fn two_id(p: &Project, one: &str) -> String {
+    p.json(&["log", "--kind", "note"])
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|r| r["rec"]["data"]["re"] == one && r["rec"]["data"]["via"] == "cli")
+        .and_then(|r| r["rec"]["id"].as_str().map(String::from))
+        .expect("the second message")
+}
+
 /// Many sessions recording calls while ps, show and log poll (the 2026-11-20 deadlock froze exactly this).
 fn concurrency(p: &Project, n0: &str) {
     let ids = p.ok(&[
@@ -1648,6 +1831,14 @@ command = "FAKE_SPAWN_FAILS"
 [harnesses.keeps]
 command = 'sh -c "$OOZ_TASK"'
 sleep_after = "2s"
+
+# The same with a channel: a message reaches it through `deliver` (the text on stdin, OOZ_MSG_* set), the answer is
+# its stdout; a message saying FAIL makes it fail.
+[harnesses.answers]
+command = 'sh -c "$OOZ_TASK"'
+sleep_after = "2s"
+deliver = 'read -r t; case "$t" in *FAIL*) echo boom >&2; exit 3;; esac; printf "got: %s from %s in %s" "$t" "$OOZ_MSG_FROM" "$OOZ_MSG_THREAD"'
+
 
 [judges.j]
 files = ["score.sh"]

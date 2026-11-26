@@ -175,6 +175,7 @@ Examples:
 - `ooz-bridge post '#general' 'tests: 14/16 pass; the two left need quoted fields'`: post a note, at most 2 KB, at most
   10 a minute. Quote the channel: in a shell an unquoted `#` starts a comment.
 - `ooz-bridge inbox`: notes to you and replies to your notes. `ooz-bridge post @lead 'done' --re ID` answers one.
+  An agent with a channel (Hermes) answers a note to it by itself; the answer lands in your inbox.
 - Addresses: `#name` is a channel everybody may read, `@name` an agent (its label), `session:ID` one session.
 
 ## What is worth posting

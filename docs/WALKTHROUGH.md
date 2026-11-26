@@ -260,7 +260,12 @@ keeps only the disk.
 It wakes by itself too. Ask Hermes through its API server for a job ("in 10 minutes, write the date to
 /root/date.txt"); once it sleeps, `ooz ls` shows `asleep: disk+memory, wakes in 8m30s (…)`: 90 s before the job. At
 that time the daemon logs `alarm: node … woke as session …`, the job runs, and after 5 quiet minutes Hermes sleeps
-again with a new node and its next alarm. Waking on a message comes next in milestone 2 (docs/M2.md).
+again with a new node and its next alarm.
+
+And it answers messages. `ooz post @hermes-1 "What is 17 times 23? Answer with the number." --wait` prints Hermes's
+answer: awake, it gets the message at once; asleep, it wakes 30 s after the first message (the daemon logs `doorbell:
+@hermes-1 woke as session …`), answers every message that came meanwhile and sleeps again after 5 quiet minutes.
+Without `--wait` the answer is a reply to the message in `ooz log --kind note`.
 
 ## Try: the proxy is down
 

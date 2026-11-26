@@ -17,6 +17,11 @@ release, the commit and when it was built. How releases are made: docs/DECISIONS
   `ooz ls`) and the session ends with the reason `sleep`; `ooz run <node>` wakes it: the same processes continue where
   they stopped, in a new session with a new token and budget. Backends that keep memory (e2b, daytona, freestyle,
   morph, podman); elsewhere it answers `unsupported` (exit code 9).
+- The doorbell: a harness key `deliver` (a shell command that hands one message to the running harness and prints its
+  answer) gives an agent a channel; the built-in `hermes` has one (its API server). A message to such an agent
+  (`ooz post @agent "…"`, `ooz-bridge post`) reaches it at once when it is awake; a sleeping agent wakes 30 s after
+  the first message, once for every message that came. The answer comes back as a reply; `ooz post --wait` prints it
+  (exit code 8 when it could not be delivered). `OOZ_MSG_ID`, `OOZ_MSG_FROM`, `OOZ_MSG_THREAD` for the command.
 - The alarm: a sleeping agent wakes by itself 90 s before the earliest job in its machine's user crontabs or in
   Hermes's scheduler (`jobs.json`), read just before the freeze into a `wake` note. `ooz-bridge sleep [--until TIME]`
   lets the agent sleep now and returns after the wake. `ooz ls` shows `wakes in 42m (16:58:30)`, the wait result the
@@ -33,6 +38,10 @@ release, the commit and when it was built. How releases are made: docs/DECISIONS
 - A freeze that fails at the end of a session no longer destroys the machine: it is tried three times, then the machine
   is kept and the session waits as `freeze failed` (shown by `ooz ps` and `ooz show`) until `ooz stop` or the next
   `ooz up` freezes it.
+
+### Changed
+
+- A file copied into a machine (`--file`, `files` in `ooz.toml`) keeps its executable bit, like `docker cp`.
 
 ## 0.2.0 (2026-11-25)
 

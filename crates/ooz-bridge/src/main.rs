@@ -3,6 +3,7 @@
 //! Reads its session from the environment (OOZ_URL, OOZ_SESSION_TOKEN) or /run/ooz/session.json. The token can only
 //! reach the bridge part of the daemon API and dies with the session.
 
+mod deliver;
 mod help;
 mod relay;
 
@@ -212,6 +213,25 @@ fn run(mut args: Vec<String>) -> Result<(), Fail> {
                 .map_err(|e| fail(ErrorKind::Failed, e));
         }
         return relay::serve(port, &file).map_err(|e| fail(ErrorKind::Failed, e));
+    }
+    // Messages handed to the harness's channel, started by the daemon (not an agent's tool, so not in --help).
+    if args.first().is_some_and(|a| a == "deliver") {
+        let ids: Vec<String> = args[1..].to_vec();
+        if ids.is_empty() || ids.iter().any(|a| a.starts_with('-')) {
+            return Err(fail(ErrorKind::Usage, "usage: ooz-bridge deliver NOTE_ID…"));
+        }
+        let (url, token) = session()?;
+        let ctx = Ctx {
+            url,
+            token,
+            agent: ureq::Agent::config_builder()
+                .http_status_as_error(false)
+                .timeout_global(Some(Duration::from_secs(30)))
+                .build()
+                .into(),
+            json: json_out,
+        };
+        return deliver::run(&ctx, &ids);
     }
     // The older spelling `msg post` / `msg read` still works.
     if args.first().is_some_and(|a| a == "msg")

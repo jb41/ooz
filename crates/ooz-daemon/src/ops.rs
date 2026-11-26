@@ -387,10 +387,30 @@ pub async fn fork(app: &Arc<App>, node_id: &str, req: ForkReq) -> ApiResult<Valu
 }
 
 /// A node that holds a machine's memory (a sleeping agent): a session from it resumes the processes.
-fn holds_ram(node: &Node) -> bool {
+pub(crate) fn holds_ram(node: &Node) -> bool {
     node.world
         .as_ref()
         .is_some_and(|w| w.holds.iter().any(|h| h == "ram"))
+}
+
+/// Claim a sleeping node for one wake: refused while a session from it is live or another wake of it is under way, so
+/// an alarm and a message never start two sessions of one agent. `release_wake` after the session started (or not).
+pub(crate) fn claim_wake(app: &App, node: &str) -> bool {
+    let live = app.live.lock().unwrap_or_else(|e| e.into_inner());
+    if live.values().any(|l| l.node == node) {
+        return false;
+    }
+    app.waking
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(node.to_string())
+}
+
+pub(crate) fn release_wake(app: &App, node: &str) {
+    app.waking
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(node);
 }
 
 pub struct SessionOpts {
@@ -499,6 +519,7 @@ pub(crate) async fn start_session(
             inflight: 0,
             last_activity: Instant::now(),
             wake_at: None,
+            delivering: 0,
             agent: opts.advance.clone(),
             posts: Vec::new(),
             pending: None,
@@ -880,7 +901,7 @@ async fn monitor(
     let mut quiet = Quiet::default();
     let (exit, reason, error) = loop {
         tokio::time::sleep(Duration::from_millis(1500)).await;
-        let (elapsed, timeout_s, stop, sleep, budget_over, inflight, idle_for) = {
+        let (elapsed, timeout_s, stop, sleep, budget_over, inflight, idle_for, delivering) = {
             let live = app.live.lock().unwrap_or_else(|e| e.into_inner());
             match live.get(&sid) {
                 Some(l) => (
@@ -891,6 +912,7 @@ async fn monitor(
                     l.limits.spent(l.spent_usd, l.calls),
                     l.inflight,
                     l.last_activity.elapsed(),
+                    l.delivering,
                 ),
                 None => return,
             }
@@ -922,7 +944,9 @@ async fn monitor(
             break (None, StopReason::Limit, Some(why.to_string()));
         }
         // A call in flight blocks a sleep; a count left by a proxy that went away stops counting after 20 minutes.
-        let calls_in_flight = inflight > 0 && idle_for < Duration::from_secs(1200);
+        // A message being handed to the harness blocks it too.
+        let calls_in_flight =
+            (inflight > 0 && idle_for < Duration::from_secs(1200)) || delivering > 0;
         if let Some(q) = quiet_after
             && can_sleep
             && !calls_in_flight
@@ -1793,6 +1817,7 @@ pub async fn rescue_open_sessions(app: Arc<App>) {
                 inflight: 0,
                 last_activity: Instant::now(),
                 wake_at: None,
+                delivering: 0,
                 agent: advance.clone(),
                 posts: Vec::new(),
                 pending: None,

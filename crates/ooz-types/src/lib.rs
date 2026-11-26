@@ -142,6 +142,11 @@ pub struct Harness {
     /// its time and budget limits put it to sleep instead of stopping it (on backends that keep memory).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sleep_after_s: Option<u64>,
+    /// How a message reaches the running harness: a shell command run in the machine for each message, the text on
+    /// stdin, `OOZ_MSG_ID`, `OOZ_MSG_FROM`, `OOZ_MSG_THREAD` in its environment, the answer on stdout. With it, a
+    /// message to the agent wakes it (M2.md, step 7).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deliver: Option<String>,
 }
 
 /// `90`, `90s`, `30m`, `1h`, `1h30m` → seconds.

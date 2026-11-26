@@ -5,6 +5,7 @@ mod alarm;
 mod api;
 mod app;
 mod conv;
+mod doorbell;
 mod ops;
 mod plugin;
 
@@ -57,6 +58,8 @@ pub async fn serve(
         live: Mutex::new(HashMap::new()),
         tokens: Mutex::new(HashMap::new()),
         alarms: Mutex::new(HashMap::new()),
+        inboxes: Mutex::new(HashMap::new()),
+        waking: Mutex::new(std::collections::HashSet::new()),
         project_key,
         proxy_key,
         http,
@@ -67,6 +70,9 @@ pub async fn serve(
     // Sleeping agents wake on their alarms (`wake` notes), also those that fell due while the daemon was down.
     alarm::load(&app);
     tokio::spawn(alarm::run(app.clone()));
+    // Messages to agents with a channel reach them; a sleeping agent wakes for them.
+    doorbell::load(&app);
+    tokio::spawn(doorbell::run(app.clone()));
     let listener = tokio::net::TcpListener::bind(&listen)
         .await
         .map_err(|e| anyhow::anyhow!("daemon cannot listen on {listen}: {e} (another `ooz up`? change [daemon] listen in ooz.toml)"))?;

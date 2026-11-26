@@ -33,10 +33,16 @@ pub const PRESETS: &[Preset] = &[
     Preset {
         name: "hermes",
         harness: include_str!("presets/hermes.toml"),
-        files: &[(
-            "/opt/ooz/hermes-start.sh",
-            include_str!("presets/hermes-start.sh"),
-        )],
+        files: &[
+            (
+                "/opt/ooz/hermes-start.sh",
+                include_str!("presets/hermes-start.sh"),
+            ),
+            (
+                "/opt/ooz/hermes-deliver.py",
+                include_str!("presets/hermes-deliver.py"),
+            ),
+        ],
     },
 ];
 
@@ -229,6 +235,8 @@ pub struct HarnessCfg {
     pub files: BTreeMap<String, FileSrc>,
     /// A harness that keeps running: quiet time before its session sleeps with the machine's memory, e.g. "5m".
     pub sleep_after: Option<String>,
+    /// A shell command that hands one message to the running harness and prints its answer.
+    pub deliver: Option<String>,
 }
 
 #[derive(Deserialize, Clone)]
@@ -269,6 +277,7 @@ pub struct HarnessSpec {
     pub env: BTreeMap<String, String>,
     pub files: Vec<FileSpec>,
     pub sleep_after_s: Option<u64>,
+    pub deliver: Option<String>,
 }
 
 pub struct JudgeSpec {
@@ -306,6 +315,12 @@ fn read_file(base: &Path, src: &FileSrc, machine_path: &str) -> Result<FileSpec>
     let full = base.join(p);
     let bytes = std::fs::read(&full)
         .with_context(|| format!("cannot read {} (for {machine_path})", full.display()))?;
+    // An executable stays executable, like `docker cp` and `cp -p`.
+    let mode = mode.or_else(|| {
+        use std::os::unix::fs::PermissionsExt;
+        let m = std::fs::metadata(&full).ok()?.permissions().mode() & 0o777;
+        (m & 0o111 != 0).then(|| format!("{m:o}"))
+    });
     Ok(FileSpec {
         path: machine_path.to_string(),
         bytes,
@@ -788,6 +803,7 @@ impl Project {
         let sleep_after_s = h.sleep_after.as_deref().map(parse_duration).transpose()?;
         Ok(HarnessSpec {
             sleep_after_s,
+            deliver: h.deliver.filter(|d| !d.trim().is_empty()),
             name: label,
             source: h.source,
             version: h.version,

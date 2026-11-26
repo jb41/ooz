@@ -31,7 +31,7 @@ Commands:
   log       List records in the order they were written
   cat       Print a stored file
   viz       Write an HTML page that explores the store
-  post      Post a message to a #channel or an @agent
+  post      Post a message to a #channel or an @agent; --wait prints the agent's answer
   provider  Model providers: list them with their keys, test one with two real calls (like `docker context ls`)
   backend   Backends (where machines run): list them, check one with the plugin conformance test (like `docker plugin ls`)
   help      Show help for a command or a topic, e.g. `ooz help run`, `ooz help providers`

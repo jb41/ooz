@@ -3,7 +3,7 @@
 //! note on the sleeping node for the earliest, and at that time starts a session from the node: the agent wakes.
 //! A job wakes it 90 s early, because cron needs up to a minute after a wake (DECISIONS.md, "RAM freeze on E2B works").
 
-use crate::app::{ApiResult, App, Limits, obj};
+use crate::app::{ApiResult, App, obj};
 use crate::ops::{self, SessionOpts};
 use crate::plugin::Pool;
 use chrono::{DateTime, FixedOffset, NaiveDateTime, SecondsFormat, TimeZone, Utc};
@@ -357,22 +357,23 @@ async fn ring(app: Arc<App>, node: String, a: Alarm) {
 /// moves on only if it still points here.
 async fn wake(app: &Arc<App>, node_id: &str, a: &Alarm) -> ApiResult<String> {
     let node = ops::get_node(app, node_id)?;
+    // Something else is waking it, or it is awake: the alarm is not needed.
+    if !ops::claim_wake(app, node_id) {
+        app.alarms
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(node_id);
+        return Err(crate::app::ApiError::new(
+            axum::http::StatusCode::CONFLICT,
+            "conflict",
+            "the agent is awake already",
+        ));
+    }
     let (limits, advance) = {
         let st = app.store.lock().unwrap_or_else(|e| e.into_inner());
-        let limits = node
-            .by
-            .strip_prefix("session:")
-            .and_then(|s| st.session_start(s))
-            .and_then(|s| match s {
-                Session::Start { data, .. } => data.get("limits").cloned(),
-                _ => None,
-            })
-            .and_then(|l| serde_json::from_value::<Limits>(l).ok())
-            .unwrap_or_default();
         let advance = a.agent.clone().filter(|l| st.label(l) == Some(node_id));
-        (limits, advance)
+        (crate::doorbell::limits_of(&st, &node), advance)
     };
-    app.check_proxy_up().await?;
     let opts = SessionOpts {
         env: Map::new(),
         task: None,
@@ -384,7 +385,12 @@ async fn wake(app: &Arc<App>, node_id: &str, a: &Alarm) -> ApiResult<String> {
         by: "daemon".into(),
         trigger: Some(json!({"kind": "alarm", "wake": a.note, "why": a.why})),
     };
-    ops::start_session(app, node, opts).await
+    let res = match app.check_proxy_up().await {
+        Ok(()) => ops::start_session(app, node, opts).await,
+        Err(e) => Err(e),
+    };
+    ops::release_wake(app, node_id);
+    res
 }
 
 #[cfg(test)]

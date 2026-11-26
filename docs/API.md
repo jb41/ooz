@@ -153,8 +153,8 @@ in the machine itself:
   token, read from `/run/ooz/session.json` at every call (rewritten at every wake and in every fork from memory),
   reconnects after a freeze dropped its connection, and sends a call again when its connection failed before any
   answer. Not in the agent's help: it is the daemon's.
-- **Milestone 2:** `ooz-bridge deliver`, started by the daemon to hand messages to a daemon harness's own channel and
-  post its answers back (§6).
+- **`ooz-bridge deliver ID…`** (built 2026-11-26): started by the daemon to hand messages to a harness's own channel
+  (its `deliver` command) and post its answers back (§6). Not in the agent's help: it is the daemon's.
 
 The harness and the model decide which path the agent takes; both lead to the same daemon API.
 
@@ -276,7 +276,9 @@ from the records. First implementation: a directory with JSONL files and `blobs/
   (`data.to` = the label, `by: ring:<token name>`), so the inbox rules above apply unchanged. To decide: who issues
   ring tokens (the agent through the bridge, a person through the CLI, or both), the exact path, and that the daemon
   must be reachable from outside (`[daemon] public_url` or the tunnel).
-- **Delivery into a daemon harness** (Michał, 2026-11-24, milestone 2). The store is the mailbox; the path is the same
+- **Delivery into a daemon harness** (Michał, 2026-11-24, milestone 2; built 2026-11-26 as below, except that the
+  harness's channel is its `deliver` command and the answer itself marks a message handled: SPECS.md has the details).
+  The store is the mailbox; the path is the same
   whether the agent slept or not, a sleeping agent is only restored first:
   1. The daemon takes the messages for the label (after the merge window, if the agent slept) and starts
      `ooz-bridge deliver NOTE…` in the machine through the world plugin (`spawn`), the way it starts the harness.

@@ -21,6 +21,15 @@ ooz run a --task "Fix the failing test" -e DEBUG=1
 ooz run a --task-file task.md
 ```
 
+The harness's `deliver` command (its channel, `ooz help harnesses`) runs once per message, from `ooz-bridge
+deliver`, with the message text on stdin and three more:
+
+| variable | value |
+|---|---|
+| `OOZ_MSG_ID` | the message's ID: pass it as an idempotency key where the harness takes one, so a second delivery of the same message does the work once |
+| `OOZ_MSG_FROM` | who sent it, and where the answer goes: `@label` (an agent with a label), `session:ID` (one without), `user:NAME` (`ooz post`) |
+| `OOZ_MSG_THREAD` | the first message of its reply chain (`--re`): keep one conversation in the harness per thread |
+
 ## Filling `${…}`
 
 - In harness `files`: `${OOZ_…}`, `${OPENAI_BASE_URL}` and `${OPENAI_API_KEY}` are filled at every session.

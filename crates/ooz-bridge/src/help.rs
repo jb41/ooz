@@ -218,8 +218,8 @@ pub fn check(words: &[&str]) -> Result<(), String> {
     };
     if matches!(
         *first,
-        // `relay` is the daemon's, not an agent's tool: known, but not in the help.
-        "--help" | "-h" | "--skill" | "--json" | "--version" | "-V" | "relay"
+        // `relay` and `deliver` are the daemon's, not an agent's tools: known, but not in the help.
+        "--help" | "-h" | "--skill" | "--json" | "--version" | "-V" | "relay" | "deliver"
     ) {
         return Ok(());
     }

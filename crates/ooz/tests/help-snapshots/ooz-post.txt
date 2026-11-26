@@ -1,17 +1,41 @@
-Post a message to a #channel or an @agent
+Post a message to a #channel or an @agent.
+
+An agent whose harness has a channel (`deliver` in its harness, like the built-in hermes) gets the message in its running harness: at once when it is awake, 30 s after the first message when it sleeps (it wakes for them, with every message that came meanwhile). Its answer comes back as a reply to the message (`ooz log`); --wait waits for it and prints it, like `docker compose up --wait`. A stopped agent keeps its messages until it runs again. An agent without a channel reads its messages itself (`ooz-bridge inbox`); nothing answers for it (`ooz help harnesses`).
 
 Usage: ooz post [OPTIONS] <TO> <TEXT>
 
 Arguments:
-  <TO>    
-  <TEXT>  
+  <TO>
+          
+
+  <TEXT>
+          
 
 Options:
-      --re <RE>  Reply to this message ID
-  -h, --help     Print help
+      --re <RE>
+          Reply to this message ID
+
+      --wait
+          Wait for the agent's answer and print it (exit code 8 when it could not be delivered)
+
+      --wait-timeout <DURATION>
+          With --wait: wait at most this long (90s, 10m; default 15m), then exit with code 124
+
+  -h, --help
+          Print help (see a summary with '-h')
 
 Global options:
-  -C <DIR>            Run as if started in DIR
-      --json          Print JSON instead of text
-  -q, --quiet         Print only IDs
-      --color <WHEN>  Color on a terminal: auto (not with NO_COLOR or TERM=dumb), always or never; --json and -q never are [default: auto] [possible values: auto, always, never]
+  -C <DIR>
+          Run as if started in DIR
+
+      --json
+          Print JSON instead of text
+
+  -q, --quiet
+          Print only IDs
+
+      --color <WHEN>
+          Color on a terminal: auto (not with NO_COLOR or TERM=dumb), always or never; --json and -q never are
+          
+          [default: auto]
+          [possible values: auto, always, never]
