@@ -166,6 +166,47 @@ filesystem. A watch belongs to the agent's label, not to one session, so it outl
 record in the store (who started it, when, why), so `ooz show` and `ooz log` show what an agent listens to. Limits per
 agent (how many watches, how often one may wake it) keep a busy channel from waking an agent every minute.
 
+## Telemetry: where time, tokens and money go (agreed 2026-11-26, Michał)
+
+ooz should measure and show how sessions and swarms spend their time, not only what they cost. Michał: strong
+telemetry of this kind, with times, will certainly be useful.
+
+Why: in Hugging Face's report on a swarm of 1,000 agents (2026-11-25,
+`huggingface.co/spaces/HuggingFaceSwarms/scaling-swarms`; its runner's `docs/health.md` lists what they sample) such
+numbers answered the questions that mattered. The time agents spent waiting on tools showed that the model servers
+were not what slowed the swarm (they had added a second 8-GPU node they did not need) and pointed at git instead.
+Merges per hour showed where agents got stuck. Output tokens split by purpose showed that compacting context took 23%
+and writing messages 6%. In our own races the same questions come up: pin a faster endpoint, or is the time going to
+the machine and the harness?
+
+What ooz records today (checked in the code, 2026-11-26): per model call `latency_ms`, `ttft_ms`, the usage and the
+cost, in the entry's `data` (the proxy measures them); per session `calls`, `usd.model` and `wall_s` in the stop
+record; `create_s` on a created node; `judge_s` on a verdict. No command puts them side by side, and other times are
+not recorded at all.
+
+Work, smallest first:
+
+1. **Show what is already recorded.** Per session: the share of its wall time spent inside model calls, and the rest
+   (tools, the harness, waiting), in `ooz ps` and `ooz show`, e.g. `41m, model 38%, 212 calls`. The time between two
+   calls comes from the entries' times and `latency_ms`, so this needs no new record. Also: tokens in, out and cached,
+   dollars per hour, the slowest calls, and "no model call for N minutes" (a session stuck in a tool).
+2. **Record the times we do not keep**, in the `data` of the record they belong to: starting a machine from a node,
+   the freeze at a stop or a sleep, a wake (restore until the first model call), waiting for a free machine on a
+   backend, a delivery (message in until answer out), waiting for the judge.
+3. **One view over many sessions**: per label, per fork and for the whole project: how many sessions run, sleep or
+   are quiet, calls in flight, spend per hour, sessions that look stuck, failed starts and failed freezes per backend.
+4. **Per provider and endpoint, from real sessions**: latency and time to first token (median and 95th percentile),
+   output tokens per second, the share of 429s, 5xx answers and broken streams. Feeds SUPPORT.md and the choice of
+   pins in `ooz.toml`.
+
+To decide:
+- Where it shows: more columns in `ooz ps` and a block in `ooz show`, or a command of its own, `ooz stats`
+  (`docker stats`: live numbers per container; `kubectl top`).
+- Computed when asked, or kept as hourly totals in the store. A session of a few hundred calls is cheap to sum; an
+  agent that lives for weeks is not.
+- An export for outside tools (a Prometheus `/metrics` on the daemon, OpenTelemetry): only when someone needs it.
+- Tokens by purpose (work, compaction): only where a harness marks what a call is for; ooz does not guess.
+
 ## Scale (when E2B's price or limits start to hurt)
 
 ### Self-hosted backends: sandboxes from one big server of our own (agreed 2026-11-25, Michał)
