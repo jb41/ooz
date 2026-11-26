@@ -146,6 +146,26 @@ another version without copying the whole preset: e.g. `[harnesses.hermes] versi
 or a tag on the name like a Docker image (`--harness hermes@0.24.0`). A node already records the harness it was
 created with, so old nodes keep their version.
 
+## Waking agents (after milestone 2; Michał 2026-11-26)
+
+### A configurable merge window
+
+Milestone 2 waits a fixed 30 s after the first message to a sleeping agent, then wakes it once with every message that
+arrived meanwhile (M2.md, step 7). Later: set it, per project and maybe per agent (an agent that answers people wants
+a few seconds, one that digests a feed wants minutes), e.g. `[daemon] merge_window = "30s"` and a harness key that
+overrides it. The 90 s an alarm wakes before a job stays fixed: it comes from how long cron needs after a wake.
+
+### Watches an agent starts and stops from inside its machine
+
+In milestone 2 an agent wakes on its alarm (its own scheduled jobs) and on messages to it or replies to its notes;
+channels wake no one. Later the agent itself, from its machine, starts watching something and is woken when it changes,
+and stops the watch when it no longer cares: e.g. `ooz-bridge watch '#prices'`, `ooz-bridge watch ls`,
+`ooz-bridge watch rm ID`. First source: a project `#channel` (a new note there wakes the agent, through the same inbox
+rules and merge window as a message). Later sources to weigh: a URL the daemon polls, a file in the swarm's shared
+filesystem. A watch belongs to the agent's label, not to one session, so it outlives sleeps and wakes, and it is a
+record in the store (who started it, when, why), so `ooz show` and `ooz log` show what an agent listens to. Limits per
+agent (how many watches, how often one may wake it) keep a busy channel from waking an agent every minute.
+
 ## Scale (when E2B's price or limits start to hurt)
 
 ### Self-hosted backends: sandboxes from one big server of our own (agreed 2026-11-25, Michał)
