@@ -74,11 +74,7 @@ on a provider), which keeps their encrypted reasoning between turns; the model's
 ### Then pi and OpenClaw (agreed 2026-11-26, Michał)
 
 Two more built-in harnesses after Claude Code and Codex, each as its authors ship it plus the ooz wiring:
-- **pi**: Mario Zechner's minimal terminal coding agent (four tools: read, write, edit, bash; a short system prompt;
-  extensions for the rest), MIT, npm `@mariozechner/pi-coding-agent`; sessions in `~/.pi/agent/sessions/`. A one-shot
-  harness like mini-swe-agent. To check: the canonical repository (sources name `badlogic/pi-mono` and
-  `earendil-works/pi`), how it takes a custom OpenAI-compatible endpoint and key, its mode without a person, where its
-  session log goes.
+- **pi**: built 2026-11-26 (`ooz help harnesses`; `ooz harness test pi` passes on Docker and E2B).
 - **OpenClaw**: a personal assistant that runs all the time (`openclaw/openclaw`, MIT, Node 22+), a daemon harness
   like Hermes: a Gateway on `ws://127.0.0.1:18789` with the CLI, WebChat and chat channels (Telegram, Slack, …) as
   clients. To check: its install without the interactive onboarding, a custom model endpoint (the relay), whether its

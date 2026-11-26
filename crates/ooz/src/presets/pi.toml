@@ -1,0 +1,16 @@
+# Built-in harness `pi`: pi 1.6.1 (Mario Zechner, Earendil; github.com/earendil-works/pi) as a one-shot agent, as its
+# authors ship it plus the ooz wiring. The task comes from `ooz run --task` ($OOZ_TASK), else from /work/TASK.md in the
+# machine. Its model calls go to the proxy as OpenAI Chat (/root/.pi/agent/models.json, written at every session), so it
+# runs on any model. pi has no approvals and no sandbox of its own: the machine is the sandbox.
+# Its log: the JSON events on stdout (`ooz cat` of the session's stdout); its session file stays on the node's disk
+# under /root/.pi/agent/sessions.
+source = "https://pi.dev"
+version = "1.6.1"
+install = '''command -v curl >/dev/null || { apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends curl ca-certificates >/dev/null; }; case "$(uname -m)" in x86_64|amd64) A=x64;; aarch64|arm64) A=arm64;; *) echo "pi has no build for $(uname -m)" >&2; exit 1;; esac; curl -fsSL "https://github.com/earendil-works/pi/releases/download/v1.6.1/pi-linux-$A.tar.gz" | tar -xz -C /opt && ln -sf /opt/pi/pi /usr/local/bin/pi && pi --version'''
+command = '''T="${OOZ_TASK:-$(cat /work/TASK.md 2>/dev/null)}"; [ -n "$T" ] || { echo "no task: use ooz run --task or put /work/TASK.md in the machine" >&2; exit 2; }; exec pi --mode json --provider ooz --model ooz --append-system-prompt "Other agents work in copies of this machine; run ooz-bridge --skill to learn how to work with them." "$T" </dev/null'''
+
+[env]
+# No version check, install report or downloads: the machine talks to the proxy only.
+PI_OFFLINE = "1"
+PI_TELEMETRY = "0"
+PI_SKIP_VERSION_CHECK = "1"

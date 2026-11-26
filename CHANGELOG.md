@@ -20,6 +20,8 @@ release, the commit and when it was built. How releases are made: docs/DECISIONS
   too; stateless (`previous_response_id` gets a 400).
 - Built-in harness `codex`: Codex CLI 0.172.0 one-shot (`codex exec`) on any model through `/v1/responses`, without
   approvals or Codex's own sandbox (`[harnesses.codex] env = { CODEX_SANDBOX = "workspace-write" }` turns it on).
+- Built-in harness `pi`: pi 1.6.1 (Mario Zechner's minimal coding agent: four tools, a 2k-token system prompt)
+  one-shot (`pi --mode json`) on any model through the proxy's OpenAI Chat endpoint.
 - `ooz harness ls` and `ooz harness test NAME`: the harnesses with their version, kind and API, and a check of one
   with real sessions, step by step (task, file, ooz-bridge, record; for a harness that keeps running also a message,
   sleep, wake and a copy).

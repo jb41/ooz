@@ -302,7 +302,8 @@ approvals, and its help topic shows the one setting that turns them back on. `cl
 `CLAUDE_PERMISSION_MODE` (default `bypassPermissions`, with `IS_SANDBOX=1` since machines run as root) to
 `--permission-mode`; `[harnesses.claude-code] env = { CLAUDE_PERMISSION_MODE = "default" }` restores Claude Code's
 own rules. `codex` passes `CODEX_SANDBOX` (default `danger-full-access`) to `--sandbox` (`codex exec` never asks for
-approval, so its sandbox is what remains); `workspace-write` turns it on. `mini-swe-agent` already runs with `-y`. Claude Code's preset also turns off its telemetry, error reports
+approval, so its sandbox is what remains); `workspace-write` turns it on. `mini-swe-agent` already runs with `-y`.
+`pi` has no approvals at all (its authors leave isolation to the container), so its preset changes nothing there. Claude Code's preset also turns off its telemetry, error reports
 and update checks, so the machine talks to the proxy only, and points every model it asks for (the small one and
 subagents' too) at the node's model.
 

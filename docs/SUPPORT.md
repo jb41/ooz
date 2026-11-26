@@ -95,6 +95,7 @@ A harness counts as done when real sessions pass with it (docs/BACKLOG.md), now 
 | `mini-swe-agent` | passes (task, file, bridge, record; $0.0004) | passes ($0.0006) |
 | `claude-code` | passes ($0.0009) | passes ($0.0003) |
 | `codex` | passes ($0.0007) | passes ($0.0013) |
+| `pi` | passes ($0.0007; on `anthropic/claude-haiku-5-5` too, $0.0005, cache reads) | passes ($0.0012) |
 | `hermes` | passes message, file, bridge; sleep, wake and the copy skipped (Docker keeps only the disk) | passes all 8 steps: message, sleep with memory (4 s), file, bridge, wake by a message (41 s), a copy of the sleeping agent answers (9 s) |
 
 Earlier checks by hand, on Docker:

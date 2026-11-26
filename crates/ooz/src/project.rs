@@ -44,6 +44,14 @@ pub const PRESETS: &[Preset] = &[
         )],
     },
     Preset {
+        name: "pi",
+        harness: include_str!("presets/pi.toml"),
+        files: &[(
+            "/root/.pi/agent/models.json",
+            include_str!("presets/pi-models.json"),
+        )],
+    },
+    Preset {
         name: "hermes",
         harness: include_str!("presets/hermes.toml"),
         files: &[

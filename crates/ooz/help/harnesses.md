@@ -77,6 +77,28 @@ ooz create --harness codex --model openrouter/deepseek/deepseek-v4.1-flash-1017 
 ooz run cx --task "…"
 ```
 
+## Built in: `pi`
+
+pi 1.6.1 (Mario Zechner and Earendil, github.com/earendil-works/pi), a minimal coding agent: four tools (read, bash,
+edit, write) and a short system prompt (about 2k tokens, against Claude Code's 18k). The static Linux binary from its
+GitHub release pinned to that version (no Node; `curl` is installed first when the image lacks it), run one-shot
+(`pi --mode json`) like mini-swe-agent:
+
+- the task comes from `$OOZ_TASK`, else from `/work/TASK.md`;
+- the model: `/root/.pi/agent/models.json`, written at every session, makes the relay pi's provider `ooz` (OpenAI
+  Chat, the session token as its key), so pi runs on any model; it gets the model name `ooz`;
+- approvals: pi has none and no sandbox of its own (its authors leave that to the container), so there is nothing to
+  turn off, and turning approvals on would take one of pi's extensions;
+- no version check, install report or downloads (`PI_OFFLINE=1`, `PI_TELEMETRY=0`);
+- its log: the JSON events on the session's stdout (`ooz cat` of `made_by.stop.data.stdout` in `ooz show <node>`);
+  its session file stays on the node's disk under `/root/.pi/agent/sessions`. In this mode pi exits 0 even when a
+  model call failed; the events say so.
+
+```sh
+ooz create --harness pi --model openrouter/deepseek/deepseek-v4.1-flash-1017 --label pi   # ~25 s
+ooz run pi --task "…"
+```
+
 ## Built in: `hermes`
 
 Hermes Agent (Nous Research) 0.23.4, a daemon harness: `hermes gateway run` keeps running and decides by itself when

@@ -1,0 +1,12 @@
+{
+  "providers": {
+    "ooz": {
+      "name": "ooz",
+      "baseUrl": "${OPENAI_BASE_URL}",
+      "api": "openai-completions",
+      "apiKey": "$OPENAI_API_KEY",
+      "compat": { "supportsStore": false, "maxTokensField": "max_tokens" },
+      "models": [{ "id": "ooz", "name": "the node's model (ooz routes it)", "contextWindow": 128000, "maxTokens": 16384 }]
+    }
+  }
+}

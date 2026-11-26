@@ -309,6 +309,7 @@ about missing metadata for the model name `ooz`, which is expected.
 
 ```sh
 ooz harness ls                                                      # built-in harnesses: version, kind, API
+ooz harness test pi --model openrouter/deepseek/deepseek-v4.1-flash-1017            # pi: ~40 s, under a cent
 ooz harness test claude-code --model openrouter/deepseek/deepseek-v4.1-flash-1017   # ~3 min, under a cent
 ```
 
