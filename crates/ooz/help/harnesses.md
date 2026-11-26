@@ -2,8 +2,8 @@
 
 A harness is the program that runs the agent loop inside the machine: mini-swe-agent, Claude Code, Hermes, your own
 script. ooz installs it once at `ooz create`, then runs its `command` at every session and waits for it to exit.
-The harness talks to the model through the ooz proxy with plain OpenAI-style calls, or Anthropic-style ones (Claude
-Code); it needs no ooz code.
+The harness talks to the model through the ooz proxy with plain OpenAI-style calls, Anthropic-style ones (Claude
+Code) or OpenAI's Responses API (Codex CLI); it needs no ooz code.
 
 ## Built in: `mini-swe-agent`
 
@@ -45,6 +45,36 @@ env = { CLAUDE_PERMISSION_MODE = "default" }
 ooz create --harness claude-code --model anthropic/claude-sonnet-5-5 --label cc   # ~1-2 min
 ooz run cc --task "…"
 ooz fork cc --model openrouter/deepseek/deepseek-v4.1-flash-1017 --task "…"   # the same harness on a cheap model
+```
+
+## Built in: `codex`
+
+Codex CLI 0.172.0 (OpenAI), the static Linux binary from its GitHub release pinned to that version (no Node; `curl` is
+installed first when the image lacks it), run one-shot (`codex exec`) like mini-swe-agent:
+
+- the task comes from `$OOZ_TASK`, else from `/work/TASK.md`;
+- the model: Codex speaks only OpenAI's Responses API; `/root/.codex/config.toml`, written at every session, points it
+  at the proxy's `/v1/responses` (through the relay, with the session token), which runs it on any model: on Claude
+  through Anthropic's Messages API with its prompt caching. Codex gets the model name `ooz`, one it does not know, so
+  it sends plain function tools (`exec_command`, `write_stdin`) and prints a warning about missing model metadata
+  once; it assumes a 272k-token context window;
+- approvals and sandbox: off (`CODEX_SANDBOX=danger-full-access`, passed to `--sandbox`; `codex exec` never asks for
+  approval): the machine is the sandbox;
+- no web search (a tool OpenAI's servers run), no metrics, analytics or feedback uploads, no update checks;
+- its log: the JSON events on the session's stdout (`ooz cat` of `made_by.stop.data.stdout` in `ooz show <node>`);
+  its transcript stays on the node's disk under `/root/.codex/sessions`.
+
+Codex's own sandbox back on (writes only in the workdir, no network; it needs `bubblewrap` in the image and a container
+that allows namespaces, which Docker usually does not):
+
+```toml
+[harnesses.codex]
+env = { CODEX_SANDBOX = "workspace-write" }
+```
+
+```sh
+ooz create --harness codex --model openrouter/deepseek/deepseek-v4.1-flash-1017 --label cx   # ~30 s
+ooz run cx --task "…"
 ```
 
 ## Built in: `hermes`
@@ -104,7 +134,7 @@ env = { MY_AGENT_TELEMETRY = "off", MY_AGENT_LOG = "/var/lib/ooz/my-agent-${OOZ_
 | `workdir` | the recipe's | where `command` runs |
 | `env` | `{}` | extra variables for `command`; `${OOZ_…}` inside values is filled; `OOZ_*` names are reserved |
 | `files` | `{}` | `"/path/in/machine" = "local file"`, copied at every session with `${OOZ_…}` filled |
-| `api` | `"openai-chat"` | informational: the format the harness speaks, `openai-chat` or `anthropic-messages`; the proxy serves both |
+| `api` | `"openai-chat"` | informational: the format the harness speaks, `openai-chat`, `anthropic-messages` or `openai-responses`; the proxy serves all three |
 | `source`, `version` | `""` | informational, kept in the node |
 
 One-off harnesses without a table: `ooz create --install "pip install my-agent" --command "my-agent"`.

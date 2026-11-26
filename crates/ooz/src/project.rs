@@ -36,6 +36,14 @@ pub const PRESETS: &[Preset] = &[
         files: &[],
     },
     Preset {
+        name: "codex",
+        harness: include_str!("presets/codex.toml"),
+        files: &[(
+            "/root/.codex/config.toml",
+            include_str!("presets/codex-config.toml"),
+        )],
+    },
+    Preset {
         name: "hermes",
         harness: include_str!("presets/hermes.toml"),
         files: &[

@@ -223,12 +223,12 @@ pub fn messages_to_chat_response(resp: &Value) -> Value {
 
 /// SSE lines → the JSON of each `data:` line, kept across chunks.
 #[derive(Default)]
-struct Sse {
+pub(crate) struct Sse {
     buf: String,
 }
 
 impl Sse {
-    fn feed(&mut self, chunk: &[u8]) -> Vec<Value> {
+    pub(crate) fn feed(&mut self, chunk: &[u8]) -> Vec<Value> {
         self.buf.push_str(&String::from_utf8_lossy(chunk));
         let mut out = Vec::new();
         while let Some(i) = self.buf.find('\n') {
@@ -531,7 +531,7 @@ pub fn chat_to_messages_response(resp: &Value, model: &str) -> Value {
     })
 }
 
-fn event(kind: &str, data: Value) -> String {
+pub(crate) fn event(kind: &str, data: Value) -> String {
     format!("event: {kind}\ndata: {data}\n\n")
 }
 

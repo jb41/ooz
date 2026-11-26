@@ -293,6 +293,18 @@ Anthropic's cache (`tok in (… cached)`); the fork runs the same Claude Code th
 Chat. `ooz cat` of the session's stdout (`ooz show <node>`, `made_by.stop.data.stdout`) is Claude Code's stream-json
 log.
 
+## Try: Codex CLI
+
+```sh
+ooz create --harness codex --model openrouter/deepseek/deepseek-v4.1-flash-1017 --label cx   # Codex 0.172.0, ~30 s
+ooz run cx --task "Write /work/primes.sh that prints how many primes are below 1000, run it, then run ooz-bridge whoami."
+ooz fork cx --model anthropic/claude-haiku-5-5 --task "…"     # the same Codex on Claude
+```
+
+Codex speaks only OpenAI's Responses API; the proxy turns its calls into OpenAI Chat (`ooz logs` shows them like any
+other) and its answers back. `ooz cat` of the session's stdout is Codex's JSON event log; its first item is a warning
+about missing metadata for the model name `ooz`, which is expected.
+
 ## Try: the proxy is down
 
 Stop T1, start only the daemon (`ooz up daemon`), then `ooz run csv-1`: the daemon refuses at once with

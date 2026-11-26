@@ -478,7 +478,7 @@ struct CreateArgs {
     /// Where machines run: a built-in backend or a [backends.NAME] (`ooz backend ls`) [default: defaults.backend]
     #[arg(long, help_heading = "World")]
     backend: Option<String>,
-    /// Harness: built-in (mini-swe-agent, claude-code, hermes), [harnesses.NAME] or a TOML file [default: defaults.harness]
+    /// Harness: built-in (mini-swe-agent, claude-code, codex, hermes), [harnesses.NAME] or a TOML file [default: defaults.harness]
     #[arg(long, value_name = "NAME|FILE", help_heading = "Harness")]
     harness: Option<String>,
     /// Install command, instead of --harness

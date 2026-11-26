@@ -240,7 +240,8 @@ language.
 1. Accepts OpenAI Chat Completions (`POST /v1/chat/completions`, with streaming) and Anthropic Messages
    (`POST /v1/messages`, `/v1/messages/count_tokens`; built 2026-11-26), and speaks either upstream (the route's
    `api`: `openai-chat` or `anthropic-messages`), translating where the two differ; every call is recorded as OpenAI
-   Chat. Later maybe OpenAI Responses (Codex CLI).
+   Chat. OpenAI Responses (`POST /v1/responses`, Codex CLI; built 2026-11-26) is translated to Chat and back,
+   stateless (`previous_response_id` is refused).
 2. `Authorization: Bearer <session token>` → asks the daemon `GET /v1/tokens/{token}` (cached): session, model route
    (provider, api, url, name, key_env: the name of the env variable with the key), seed, remaining budget.
 3. Checks the budget before the call. When over, returns 402 (budget) or 429 (rate) in OpenAI format.

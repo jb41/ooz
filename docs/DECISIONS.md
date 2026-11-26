@@ -89,6 +89,15 @@ lines between them. The node is what matters most.
   harness (Claude Code) on Claude goes through untouched; a Messages harness on any other model is translated to Chat
   and back, so a cheap model can run under Claude Code. Records stay OpenAI Chat. Anthropic's answers carry tokens by
   kind but no cost, so the cost comes from `[prices]`, with `cache_write` for cache writes (default 1.25 × input).
+- OpenAI's Responses API in the proxy and the `codex` harness as built (Michał 2026-11-26): Codex CLI speaks only the
+  Responses API since its 0.95.0 (February 2026), so the proxy serves `/v1/responses` and turns it into OpenAI Chat
+  for any route (and on to Messages for Claude), and the answer and its stream back. Stateless, because Codex sends
+  the whole conversation every time (`store: false`); `previous_response_id` gets a 400. A passthrough to OpenAI's own
+  Responses API for GPT models (which would keep their encrypted reasoning between turns) waits in the backlog until
+  someone needs it. The preset gives Codex a model name it does not know (`ooz`), so it sends plain function tools
+  that translate without loss; with a name it knows (GPT-6) it would switch to freeform tools listed inside the input.
+  The proxy has one path inside: every format becomes an OpenAI Chat call, which goes to the route's upstream (Chat or
+  Messages) and is recorded as Chat; only the answer is turned back into the harness's format.
 - Graph reads for agents as built (Michał 2026-11-26): `ooz-bridge lineage`, `children`, `leaves`, `verdict` and
   `cat`, read only over the whole project, names from `ooz` and AgentHub (`cat NODE:PATH` from `git show REV:PATH`).
   Each step carries what an agent needs to decide: who made it, why or its task (the start record now keeps a 500
@@ -285,7 +294,8 @@ The same for every built-in harness (Michał, 2026-11-26: "YOLO mode … w każd
 approvals, and its help topic shows the one setting that turns them back on. `claude-code` passes
 `CLAUDE_PERMISSION_MODE` (default `bypassPermissions`, with `IS_SANDBOX=1` since machines run as root) to
 `--permission-mode`; `[harnesses.claude-code] env = { CLAUDE_PERMISSION_MODE = "default" }` restores Claude Code's
-own rules. `mini-swe-agent` already runs with `-y`. Claude Code's preset also turns off its telemetry, error reports
+own rules. `codex` passes `CODEX_SANDBOX` (default `danger-full-access`) to `--sandbox` (`codex exec` never asks for
+approval, so its sandbox is what remains); `workspace-write` turns it on. `mini-swe-agent` already runs with `-y`. Claude Code's preset also turns off its telemetry, error reports
 and update checks, so the machine talks to the proxy only, and points every model it asks for (the small one and
 subagents' too) at the node's model.
 

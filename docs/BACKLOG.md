@@ -66,13 +66,10 @@ it: a run on E2B and the Opus test on a harder task.
 
 #### Codex CLI
 
-To check first, in OpenAI's Codex docs and on a real install:
-- which API it speaks to a custom endpoint (OpenAI Chat or the Responses API); the proxy speaks only OpenAI Chat today,
-  so Responses means proxy work like the Anthropic part above (`api = "openai-responses"` on the harness);
-- how it takes the base URL and the key (environment variables or a provider entry in its `config.toml`), so the
-  daemon can point it at the proxy with the session token without editing its prompts;
-- how it runs one task without a person (its non-interactive mode) and where it writes its session log, for the
-  stdout blob and the stop record.
+Built 2026-11-26 (`ooz help harnesses`, DECISIONS.md "OpenAI's Responses API in the proxy and the codex harness").
+Later, when someone needs them: a passthrough to OpenAI's own Responses API for GPT models (`api = "openai-responses"`
+on a provider), which keeps their encrypted reasoning between turns; the model's context window for Codex (it assumes
+272k tokens for a model it does not know); MCP tools (Codex's `namespace` tools are left out today).
 
 ### Then pi and OpenClaw (agreed 2026-11-26, Michał)
 

@@ -1,0 +1,17 @@
+# Built-in harness `codex`: Codex CLI 0.172.0 (OpenAI) as a one-shot agent (`codex exec`), as OpenAI ships it plus the
+# ooz wiring. The task comes from `ooz run --task` ($OOZ_TASK), else from /work/TASK.md in the machine. Codex speaks only
+# OpenAI's Responses API; its calls go to the proxy's /v1/responses (config in /root/.codex/config.toml, written at
+# every session), which turns them into OpenAI Chat for any model (and Anthropic's Messages API for Claude).
+# Its log: the JSON events on stdout (`ooz cat` of the session's stdout); its transcript stays on the node's disk under
+# /root/.codex/sessions.
+source = "https://github.com/openai/codex"
+version = "0.172.0"
+api = "openai-responses"
+install = '''command -v curl >/dev/null || { apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends curl ca-certificates >/dev/null; }; case "$(uname -m)" in x86_64|amd64) A=x86_64;; aarch64|arm64) A=aarch64;; *) echo "codex has no build for $(uname -m)" >&2; exit 1;; esac; curl -fsSL "https://github.com/openai/codex/releases/download/rust-v0.172.0/codex-$A-unknown-linux-musl.tar.gz" | tar -xz -C /tmp && mv "/tmp/codex-$A-unknown-linux-musl" /usr/local/bin/codex && chmod 755 /usr/local/bin/codex && codex --version'''
+command = '''T="${OOZ_TASK:-$(cat /work/TASK.md 2>/dev/null)}"; [ -n "$T" ] || { echo "no task: use ooz run --task or put /work/TASK.md in the machine" >&2; exit 2; }; exec codex exec --json --skip-git-repo-check --sandbox "${CODEX_SANDBOX:-workspace-write}" "$T" </dev/null'''
+
+[env]
+# No sandbox of Codex's own and no approvals (`codex exec` never asks): the machine is the sandbox and nobody is there
+# to approve. [harnesses.codex] env = { CODEX_SANDBOX = "workspace-write" } turns Codex's sandbox on (writes only in
+# the workdir, no network); it needs bubblewrap in the image and a container that allows namespaces.
+CODEX_SANDBOX = "danger-full-access"

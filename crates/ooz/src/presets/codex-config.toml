@@ -1,0 +1,24 @@
+# Written by ooz at every session (built-in harness `codex`): Codex's model calls go to the ooz proxy.
+# The model name is one Codex does not know, so it sends plain function tools; the proxy routes every call to the
+# node's model whatever name it carries.
+model = "ooz"
+model_provider = "ooz"
+web_search = "disabled"
+check_for_update_on_startup = false
+developer_instructions = "Other agents work in copies of this machine; run ooz-bridge --skill to learn how to work with them."
+
+[model_providers.ooz]
+name = "ooz"
+base_url = "${OPENAI_BASE_URL}"
+env_key = "OPENAI_API_KEY"
+wire_api = "responses"
+
+# No metrics, analytics or feedback uploads: the machine talks to the proxy only.
+[analytics]
+enabled = false
+
+[feedback]
+enabled = false
+
+[otel]
+metrics_exporter = "none"

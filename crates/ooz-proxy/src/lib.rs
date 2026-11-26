@@ -6,6 +6,7 @@
 //! entries.
 
 pub mod anthropic;
+pub mod responses;
 
 use axum::Router;
 use axum::body::{Body, Bytes};
@@ -444,22 +445,10 @@ async fn models(State(p): S, h: HeaderMap) -> Response {
 }
 
 async fn chat(State(p): S, h: HeaderMap, body: Bytes) -> Response {
-    let Some(tok) = token_of(&h) else {
-        return err(StatusCode::UNAUTHORIZED, "invalid_api_key", "missing token");
-    };
-    let info = match p.info(&tok).await {
-        Ok(i) => i,
+    let (tok, info, inflight) = match begin(&p, &h).await {
+        Ok(x) => x,
         Err(r) => return *r,
     };
-    if info["active"] != json!(true) {
-        return err(
-            StatusCode::PAYMENT_REQUIRED,
-            "budget_exceeded",
-            "session budget or call limit reached",
-        );
-    }
-    // From here the call is in flight until this guard drops: at the return, or with the stream's last byte.
-    let inflight = Inflight::start(p.clone(), info["session"].as_str().unwrap_or(""));
     let req: Value = match serde_json::from_slice(&body) {
         Ok(v) => v,
         Err(e) => {
@@ -470,15 +459,78 @@ async fn chat(State(p): S, h: HeaderMap, body: Bytes) -> Response {
             );
         }
     };
+    call(p, info, tok, req, inflight, Front::Chat).await
+}
+
+/// The format a harness speaks; the answer and its stream go back to it in that format.
+enum Front {
+    Chat,
+    /// Anthropic's Messages API, with the model name the harness asked for.
+    Messages(String),
+    /// OpenAI's Responses API.
+    Responses(responses::Ctx),
+}
+
+/// A whole OpenAI Chat answer in the harness's format.
+fn answer(status: StatusCode, chat: &Value, front: &Front) -> Response {
+    let body = match front {
+        Front::Chat => chat.clone(),
+        Front::Messages(m) => anthropic::chat_to_messages_response(chat, m),
+        Front::Responses(c) => responses::chat_to_response(chat, c),
+    };
+    (status, axum::Json(body)).into_response()
+}
+
+/// One model call in OpenAI Chat form, whichever format the harness sent it in: to the route's upstream (OpenAI Chat,
+/// or Anthropic's Messages API with prompt caching), recorded as Chat, answered in the harness's format.
+async fn call(
+    p: Arc<Proxy>,
+    info: Value,
+    tok: String,
+    req: Value,
+    inflight: Inflight,
+    front: Front,
+) -> Response {
     let route = &info["model"];
+    let (upstream, spec, session) = route_parts(&info);
+    let key = match route_key(&p, route, &upstream) {
+        Ok(k) => k,
+        Err(r) => return *r,
+    };
+    let stream = req.get("stream").and_then(Value::as_bool).unwrap_or(false);
     if route["api"] == "anthropic-messages" {
-        return chat_on_messages(p, info.clone(), tok, req, inflight).await;
+        let mut areq = anthropic::chat_to_messages(&req, route["name"].as_str().unwrap_or(""));
+        merge_params(&mut areq, route);
+        let t0 = Instant::now();
+        let (resp, status) =
+            match post_messages(&p, format!("{upstream}/messages"), &key, &areq, None).await {
+                Ok(r) => r,
+                Err(r) => return *r,
+            };
+        let mut record = req;
+        record["model"] = route["name"].clone();
+        if !stream {
+            let v: Value = match resp.json().await {
+                Ok(v) => v,
+                Err(e) => return err(StatusCode::BAD_GATEWAY, "upstream_error", &e.to_string()),
+            };
+            let meta = json!({"latency_ms": t0.elapsed().as_millis() as u64, "stream": false});
+            let (p2, response) = (p.clone(), record_of_messages(&v));
+            tokio::spawn(
+                async move { p2.report(session, tok, spec, record, response, meta).await },
+            );
+            return answer(status, &anthropic::messages_to_chat_response(&v), &front);
+        }
+        let conv = Conv::new(Some(Default::default()), front);
+        return stream_out(
+            resp,
+            status,
+            t0,
+            (p.clone(), session, tok, spec, record),
+            inflight,
+            conv,
+        );
     }
-    let upstream = route["url"]
-        .as_str()
-        .unwrap_or("")
-        .trim_end_matches('/')
-        .to_string();
     let mut req = upstream_request(route, req);
     let known: Vec<String> = p
         .rejected
@@ -488,25 +540,6 @@ async fn chat(State(p): S, h: HeaderMap, body: Bytes) -> Response {
         .map(|s| s.iter().cloned().collect())
         .unwrap_or_default();
     drop_message_fields(&mut req, &known);
-    let stream = req.get("stream").and_then(Value::as_bool).unwrap_or(false);
-    let key_env = route["key_env"].as_str().unwrap_or("");
-    let key = p.upstream_key(key_env);
-    let spec = format!(
-        "{}/{}",
-        route["provider"].as_str().unwrap_or(""),
-        route["name"].as_str().unwrap_or("")
-    );
-    if key.is_empty()
-        && !upstream.starts_with("http://127.0.0.1")
-        && !upstream.starts_with("http://localhost")
-    {
-        // 401, not 5xx: harnesses retry server errors for minutes, but stop at once on an auth error.
-        return err(
-            StatusCode::UNAUTHORIZED,
-            "upstream_key_missing",
-            &format!("{key_env} is not set on the proxy (add it to .env; → ooz help providers)"),
-        );
-    }
     let mut t0 = Instant::now();
     let mut retried = false;
     let (resp, status) = loop {
@@ -557,76 +590,105 @@ async fn chat(State(p): S, h: HeaderMap, body: Bytes) -> Response {
         retried = true;
         t0 = Instant::now();
     };
-    let session = info["session"].as_str().unwrap_or("").to_string();
     if !stream {
         let bytes = match resp.bytes().await {
             Ok(b) => b,
             Err(e) => return err(StatusCode::BAD_GATEWAY, "upstream_error", &e.to_string()),
         };
-        if let Ok(v) = serde_json::from_slice::<Value>(&bytes) {
-            let response = json!({
-                "message": v.pointer("/choices/0/message").cloned().unwrap_or(json!({"role": "assistant", "content": ""})),
-                "finish_reason": v.pointer("/choices/0/finish_reason"),
-                "usage": v.get("usage"), "model": v.get("model"), "provider": v.get("provider"), "id": v.get("id"),
-            });
-            let meta = json!({"latency_ms": t0.elapsed().as_millis() as u64, "stream": false});
-            let p2 = p.clone();
-            tokio::spawn(async move { p2.report(session, tok, spec, req, response, meta).await });
+        let Ok(v) = serde_json::from_slice::<Value>(&bytes) else {
+            return (status, [(header::CONTENT_TYPE, "application/json")], bytes).into_response();
+        };
+        let response = json!({
+            "message": v.pointer("/choices/0/message").cloned().unwrap_or(json!({"role": "assistant", "content": ""})),
+            "finish_reason": v.pointer("/choices/0/finish_reason"),
+            "usage": v.get("usage"), "model": v.get("model"), "provider": v.get("provider"), "id": v.get("id"),
+        });
+        let meta = json!({"latency_ms": t0.elapsed().as_millis() as u64, "stream": false});
+        let p2 = p.clone();
+        let record = req.clone();
+        tokio::spawn(async move { p2.report(session, tok, spec, record, response, meta).await });
+        if matches!(front, Front::Chat) {
+            // The provider's answer as it came, with its own fields.
+            return (status, [(header::CONTENT_TYPE, "application/json")], bytes).into_response();
         }
-        return (status, [(header::CONTENT_TYPE, "application/json")], bytes).into_response();
+        return answer(status, &v, &front);
     }
-    // Streaming: pass bytes through as they come, assemble the message on the side, report at the end.
+    // Streaming: pass bytes on as they come (translated if the harness speaks another format), assemble the message
+    // on the side, report at the end.
     stream_out(
         resp,
         status,
         t0,
         (p.clone(), session, tok, spec, req),
         inflight,
-        Conv::Chat,
+        Conv::new(None, front),
     )
 }
 
-/// How a stream changes on its way from the upstream to the harness, and what the call record reads (always the
-/// OpenAI Chat stream).
-enum Conv {
-    /// OpenAI Chat both ways.
+/// How a stream changes on its way from the upstream to the harness. The call record always reads it as OpenAI Chat.
+struct Conv {
+    /// Anthropic's Messages API upstream: its stream as OpenAI Chat.
+    up: Option<anthropic::MessagesToChat>,
+    /// The harness gets the upstream's bytes as they are (Messages both ways).
+    raw: bool,
+    down: Down,
+}
+
+/// The format the harness gets the OpenAI Chat stream in.
+enum Down {
     Chat,
-    /// OpenAI Chat upstream, Messages to the harness.
-    ChatToMsgs(anthropic::ChatToMessages),
-    /// Messages upstream, OpenAI Chat to the harness.
-    MsgsToChat(anthropic::MessagesToChat),
-    /// Messages both ways; the record reads a Chat copy.
-    Msgs(anthropic::MessagesToChat),
+    Msgs(anthropic::ChatToMessages),
+    Resp(Box<responses::ChatToResponses>),
 }
 
 impl Conv {
+    fn new(up: Option<anthropic::MessagesToChat>, front: Front) -> Conv {
+        let down = match front {
+            Front::Chat => Down::Chat,
+            Front::Messages(m) => Down::Msgs(anthropic::ChatToMessages::new(&m)),
+            Front::Responses(c) => Down::Resp(Box::new(responses::ChatToResponses::new(c))),
+        };
+        Conv {
+            up,
+            raw: false,
+            down,
+        }
+    }
+
+    /// Messages both ways: the harness gets Anthropic's stream untouched.
+    fn messages() -> Conv {
+        Conv {
+            up: Some(Default::default()),
+            raw: true,
+            down: Down::Chat,
+        }
+    }
+
     fn step(&mut self, chunk: &[u8], acc: &mut Acc) -> Vec<u8> {
-        match self {
-            Conv::Chat => {
-                acc.feed(chunk);
-                chunk.to_vec()
-            }
-            Conv::ChatToMsgs(t) => {
-                acc.feed(chunk);
-                t.feed(chunk)
-            }
-            Conv::MsgsToChat(t) => {
-                let out = t.feed(chunk);
-                acc.feed(&out);
-                out
-            }
-            Conv::Msgs(t) => {
-                acc.feed(&t.feed(chunk));
-                chunk.to_vec()
-            }
+        let chat = match &mut self.up {
+            Some(t) => t.feed(chunk),
+            None => chunk.to_vec(),
+        };
+        acc.feed(&chat);
+        if self.raw {
+            return chunk.to_vec();
+        }
+        match &mut self.down {
+            Down::Chat => chat,
+            Down::Msgs(t) => t.feed(&chat),
+            Down::Resp(t) => t.feed(&chat),
         }
     }
 
     /// What is left to send when the upstream closes.
     fn end(&mut self) -> Vec<u8> {
-        match self {
-            Conv::ChatToMsgs(t) => t.finish().into_bytes(),
-            _ => Vec::new(),
+        if self.raw {
+            return Vec::new();
+        }
+        match &mut self.down {
+            Down::Chat => Vec::new(),
+            Down::Msgs(t) => t.finish().into_bytes(),
+            Down::Resp(t) => t.finish().into_bytes(),
         }
     }
 }
@@ -817,55 +879,6 @@ fn record_of_messages(v: &Value) -> Value {
     })
 }
 
-/// An OpenAI Chat harness on a Messages route (`api = "anthropic-messages"`, the built-in `anthropic`): the request
-/// becomes a Messages request with prompt caching, the answer and its stream become OpenAI Chat.
-async fn chat_on_messages(
-    p: Arc<Proxy>,
-    info: Value,
-    tok: String,
-    req: Value,
-    inflight: Inflight,
-) -> Response {
-    let route = &info["model"];
-    let (upstream, spec, session) = route_parts(&info);
-    let key = match route_key(&p, route, &upstream) {
-        Ok(k) => k,
-        Err(r) => return *r,
-    };
-    let mut areq = anthropic::chat_to_messages(&req, route["name"].as_str().unwrap_or(""));
-    merge_params(&mut areq, route);
-    let stream = areq["stream"] == true;
-    let t0 = Instant::now();
-    let (resp, status) =
-        match post_messages(&p, format!("{upstream}/messages"), &key, &areq, None).await {
-            Ok(r) => r,
-            Err(r) => return *r,
-        };
-    // The record keeps the OpenAI Chat request, as for any other call.
-    let mut record = req;
-    record["model"] = route["name"].clone();
-    if !stream {
-        let v: Value = match resp.json().await {
-            Ok(v) => v,
-            Err(e) => return err(StatusCode::BAD_GATEWAY, "upstream_error", &e.to_string()),
-        };
-        let chat = anthropic::messages_to_chat_response(&v);
-        let meta = json!({"latency_ms": t0.elapsed().as_millis() as u64, "stream": false});
-        let p2 = p.clone();
-        let response = record_of_messages(&v);
-        tokio::spawn(async move { p2.report(session, tok, spec, record, response, meta).await });
-        return (status, axum::Json(chat)).into_response();
-    }
-    stream_out(
-        resp,
-        status,
-        t0,
-        (p.clone(), session, tok, spec, record),
-        inflight,
-        Conv::MsgsToChat(Default::default()),
-    )
-}
-
 /// `/v1/messages`: a harness that speaks Anthropic's Messages API (Claude Code). On a Messages route the call goes
 /// through as it is (the route's model and key put in); on an OpenAI Chat route it is turned into Chat and back, so
 /// such a harness runs on any model.
@@ -885,6 +898,12 @@ async fn messages(State(p): S, h: HeaderMap, body: Bytes) -> Response {
         }
     };
     let route = &info["model"];
+    if route["api"] != "anthropic-messages" {
+        // The harness's model name goes back to it in the answers.
+        let asked = req["model"].as_str().unwrap_or("").to_string();
+        let creq = anthropic::messages_to_chat(&req);
+        return call(p, info, tok, creq, inflight, Front::Messages(asked)).await;
+    }
     let (upstream, spec, session) = route_parts(&info);
     let key = match route_key(&p, route, &upstream) {
         Ok(k) => k,
@@ -892,90 +911,78 @@ async fn messages(State(p): S, h: HeaderMap, body: Bytes) -> Response {
     };
     let stream = req["stream"] == true;
     let t0 = Instant::now();
-    if route["api"] == "anthropic-messages" {
-        let mut areq = req;
-        areq["model"] = route["name"].clone();
-        merge_params(&mut areq, route);
-        let (resp, status) =
-            match post_messages(&p, format!("{upstream}/messages"), &key, &areq, Some(&h)).await {
-                Ok(r) => r,
-                Err(r) => return *r,
-            };
-        let mut record = anthropic::messages_to_chat(&areq);
-        record["model"] = route["name"].clone();
-        if !stream {
-            let bytes = match resp.bytes().await {
-                Ok(b) => b,
-                Err(e) => return err(StatusCode::BAD_GATEWAY, "upstream_error", &e.to_string()),
-            };
-            if let Ok(v) = serde_json::from_slice::<Value>(&bytes) {
-                let meta = json!({"latency_ms": t0.elapsed().as_millis() as u64, "stream": false});
-                let (p2, response) = (p.clone(), record_of_messages(&v));
-                tokio::spawn(
-                    async move { p2.report(session, tok, spec, record, response, meta).await },
-                );
-            }
-            return (status, [(header::CONTENT_TYPE, "application/json")], bytes).into_response();
-        }
-        return stream_out(
-            resp,
-            status,
-            t0,
-            (p.clone(), session, tok, spec, record),
-            inflight,
-            Conv::Msgs(Default::default()),
-        );
-    }
-    // An OpenAI Chat route: the harness's model name goes back to it in the answers.
-    let asked = req["model"].as_str().unwrap_or("").to_string();
-    let creq = upstream_request(route, anthropic::messages_to_chat(&req));
-    let resp = match p
-        .http
-        .post(format!("{upstream}/chat/completions"))
-        .bearer_auth(if key.is_empty() { "none" } else { &key })
-        .json(&creq)
-        .send()
-        .await
-    {
-        Ok(r) => r,
-        Err(e) => {
-            return err(
-                StatusCode::BAD_GATEWAY,
-                "upstream_unreachable",
-                &e.to_string(),
-            );
-        }
-    };
-    let status = StatusCode::from_u16(resp.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
-    if !status.is_success() {
-        let text = resp.text().await.unwrap_or_default();
-        tracing::warn!(session = %info["session"], "upstream {status}: {}", text.chars().take(300).collect::<String>());
-        return (status, [(header::CONTENT_TYPE, "application/json")], text).into_response();
-    }
+    let mut areq = req;
+    areq["model"] = route["name"].clone();
+    merge_params(&mut areq, route);
+    let (resp, status) =
+        match post_messages(&p, format!("{upstream}/messages"), &key, &areq, Some(&h)).await {
+            Ok(r) => r,
+            Err(r) => return *r,
+        };
+    let mut record = anthropic::messages_to_chat(&areq);
+    record["model"] = route["name"].clone();
     if !stream {
-        let v: Value = match resp.json().await {
-            Ok(v) => v,
+        let bytes = match resp.bytes().await {
+            Ok(b) => b,
             Err(e) => return err(StatusCode::BAD_GATEWAY, "upstream_error", &e.to_string()),
         };
-        let response = json!({
-            "message": v.pointer("/choices/0/message").cloned().unwrap_or(json!({"role": "assistant", "content": ""})),
-            "finish_reason": v.pointer("/choices/0/finish_reason"),
-            "usage": v.get("usage"), "model": v.get("model"), "provider": v.get("provider"), "id": v.get("id"),
-        });
-        let meta = json!({"latency_ms": t0.elapsed().as_millis() as u64, "stream": false});
-        let msgs = anthropic::chat_to_messages_response(&v, &asked);
-        let p2 = p.clone();
-        tokio::spawn(async move { p2.report(session, tok, spec, creq, response, meta).await });
-        return (status, axum::Json(msgs)).into_response();
+        if let Ok(v) = serde_json::from_slice::<Value>(&bytes) {
+            let meta = json!({"latency_ms": t0.elapsed().as_millis() as u64, "stream": false});
+            let (p2, response) = (p.clone(), record_of_messages(&v));
+            tokio::spawn(
+                async move { p2.report(session, tok, spec, record, response, meta).await },
+            );
+        }
+        return (status, [(header::CONTENT_TYPE, "application/json")], bytes).into_response();
     }
     stream_out(
         resp,
         status,
         t0,
-        (p.clone(), session, tok, spec, creq),
+        (p.clone(), session, tok, spec, record),
         inflight,
-        Conv::ChatToMsgs(anthropic::ChatToMessages::new(&asked)),
+        Conv::messages(),
     )
+}
+
+/// `/v1/responses`: a harness that speaks OpenAI's Responses API (Codex CLI). The request becomes OpenAI Chat and goes
+/// to the route like any other call; the answer and its stream become Responses again. Stateless: the whole
+/// conversation comes with every request.
+async fn responses(State(p): S, h: HeaderMap, body: Bytes) -> Response {
+    let (tok, info, inflight) = match begin(&p, &h).await {
+        Ok(x) => x,
+        Err(r) => return *r,
+    };
+    let req: Value = match serde_json::from_slice(&body) {
+        Ok(v) => v,
+        Err(e) => {
+            return err(
+                StatusCode::BAD_REQUEST,
+                "invalid_request_error",
+                &e.to_string(),
+            );
+        }
+    };
+    if req
+        .get("previous_response_id")
+        .is_some_and(|v| !v.is_null())
+    {
+        return err(
+            StatusCode::BAD_REQUEST,
+            "invalid_request_error",
+            "previous_response_id is not supported: the ooz proxy keeps no responses; send the whole input with store: false (→ ooz help providers)",
+        );
+    }
+    let ctx = responses::ctx_of(&req);
+    call(
+        p,
+        info,
+        tok,
+        responses::responses_to_chat(&req),
+        inflight,
+        Front::Responses(ctx),
+    )
+    .await
 }
 
 /// `/v1/messages/count_tokens`: Anthropic's own count on a Messages route; elsewhere an estimate (4 characters a token).
@@ -1067,9 +1074,7 @@ impl StreamState {
         if let Some((p, session, tok, spec, req)) = self.fin.take() {
             let mut response = self.acc.response();
             // Anthropic's stream does not name who served it; OpenRouter's and others' do.
-            if response["provider"].is_null()
-                && matches!(self.conv, Conv::Msgs(_) | Conv::MsgsToChat(_))
-            {
+            if response["provider"].is_null() && self.conv.up.is_some() {
                 response["provider"] = json!("Anthropic");
             }
             let meta = json!({"latency_ms": self.t0.elapsed().as_millis() as u64, "ttft_ms": self.ttft, "stream": true, "broken": broken});
@@ -1234,6 +1239,7 @@ pub async fn serve(
         .route("/v1/models", get(models))
         .route("/v1/messages", post(messages))
         .route("/v1/messages/count_tokens", post(count_tokens))
+        .route("/v1/responses", post(responses))
         .route("/health", get(|| async { "ok" }))
         .layer(axum::extract::DefaultBodyLimit::max(64 * 1024 * 1024))
         .with_state(p);

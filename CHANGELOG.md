@@ -16,6 +16,10 @@ release, the commit and when it was built. How releases are made: docs/DECISIONS
   caching or on any other model through the proxy's translation, without approvals
   (`[harnesses.claude-code] env = { CLAUDE_PERMISSION_MODE = "default" }` turns them back on). Every harness now also
   gets `ANTHROPIC_BASE_URL` and `ANTHROPIC_AUTH_TOKEN`.
+- OpenAI's Responses API in the proxy (`/v1/responses`), translated to OpenAI Chat for any model and back, streamed
+  too; stateless (`previous_response_id` gets a 400).
+- Built-in harness `codex`: Codex CLI 0.172.0 one-shot (`codex exec`) on any model through `/v1/responses`, without
+  approvals or Codex's own sandbox (`[harnesses.codex] env = { CODEX_SANDBOX = "workspace-write" }` turns it on).
 
 - Graph reads for agents: `ooz-bridge lineage [NODE]`, `children [NODE]`, `leaves`, `verdict NODE` and `cat NODE:PATH`
   show from inside a machine what was tried, by whom, why, at what cost, how it scored and what its agent said last,

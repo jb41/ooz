@@ -60,7 +60,7 @@ env = {}                              # extra variables; OOZ_* are reserved; may
 files = {}                            # copied at every session; ${OOZ_…} inside is filled
 source = ""                           # informational: where it comes from
 version = ""                          # informational
-api = "openai-chat"                   # informational: or "anthropic-messages" (Claude Code); the proxy serves both
+api = "openai-chat"                   # informational: or "anthropic-messages" (Claude Code), "openai-responses" (Codex); the proxy serves all three
 # sleep_after = "5m"                  # a harness that keeps running: quiet this long, it sleeps with the machine's memory
 # deliver = "…"                       # its channel: a command that hands one message to the running harness (text on stdin, OOZ_MSG_* set) and prints the answer; with it, messages to the agent wake it
 

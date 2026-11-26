@@ -155,6 +155,7 @@ fn main() {
     let n0 = create(&p);
     stop_reasons_and_proxy(&p, &up, &n0);
     messages_api(&p, &n0);
+    responses_api(&p, &n0);
     fork_judge_label(&p);
     watching(&p, &n0);
     error_kinds(&p, &n0);
@@ -242,6 +243,56 @@ fn messages_api(p: &Project, n0: &str) {
     );
     println!(
         "ok   /v1/messages on an OpenAI Chat route: an answer and a stream in Messages' shape, the call recorded"
+    );
+}
+
+/// A harness that speaks OpenAI's Responses API (Codex CLI) on an OpenAI Chat route: `/v1/responses` turns the call
+/// into Chat and the answer back, streamed and not; a stored conversation (`previous_response_id`) is refused.
+fn responses_api(p: &Project, n0: &str) {
+    let call = |stream: bool| {
+        format!(
+            r#"curl -sN "$OPENAI_BASE_URL/responses" -H "Authorization: Bearer $OPENAI_API_KEY" -H 'content-type: application/json' -d '{{"model":"ooz","stream":{stream},"store":false,"input":[{{"type":"message","role":"developer","content":[{{"type":"input_text","text":"Be brief."}}]}},{{"type":"message","role":"user","content":[{{"type":"input_text","text":"hi"}}]}}]}}'"#
+        )
+    };
+    let stored = r#"curl -s -o /dev/null -w '%{http_code}' "$OPENAI_BASE_URL/responses" -H "Authorization: Bearer $OPENAI_API_KEY" -H 'content-type: application/json' -d '{"model":"ooz","previous_response_id":"resp_1","input":"hi"}'"#;
+    let task = format!(
+        "{}; echo; echo ====; {}; echo ====; {stored}",
+        call(false),
+        call(true)
+    );
+    let r = p.json(&["fork", n0, "--task", &task]);
+    assert_eq!(r[0]["calls"], 2, "{r}");
+    let node = r[0]["node"].as_str().unwrap().to_string();
+    let show = p.json(&["show", &node]);
+    let out = p.ok(&[
+        "cat",
+        show["made_by"]["stop"]["data"]["stdout"]
+            .as_str()
+            .unwrap_or(""),
+    ]);
+    let parts: Vec<&str> = out.split("====").collect();
+    assert_eq!(parts.len(), 3, "{out}");
+    let v: Value =
+        serde_json::from_str(parts[0].trim()).unwrap_or_else(|e| panic!("{e}: {}", parts[0]));
+    assert!(
+        v["object"] == "response"
+            && v["status"] == "completed"
+            && v["model"] == "ooz"
+            && v["output"][0]["type"] == "message"
+            && v["output"][0]["content"][0]["text"] == "hi from fake",
+        "{v}"
+    );
+    let streamed = parts[1];
+    assert!(
+        streamed.contains("event: response.created")
+            && streamed.contains("\"type\":\"response.output_text.delta\"")
+            && streamed.contains("event: response.completed")
+            && streamed.contains("\"text\":\"Hello there\""),
+        "{streamed}"
+    );
+    assert_eq!(parts[2].trim(), "400", "previous_response_id refused");
+    println!(
+        "ok   /v1/responses on an OpenAI Chat route: an answer and a stream in the Responses shape; stored conversations refused"
     );
 }
 

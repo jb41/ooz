@@ -179,11 +179,12 @@ again when it meets a model without a price, so a price added while `ooz up` run
 cost and where it came from (`cost_from`: provider, prices or none) are kept on each recorded call
 (`ooz show <entry>`). `ooz provider ls` shows for each provider whether its cost is reported or priced.
 
-## Both API formats
+## API formats
 
-Harnesses speak to the proxy in OpenAI Chat (`/v1/chat/completions`, most of them) or in Anthropic's Messages
-(`/v1/messages` and `/v1/messages/count_tokens`, Claude Code), and providers speak one of the two (`api`). The proxy
-translates where they differ, both ways and streamed:
+Harnesses speak to the proxy in OpenAI Chat (`/v1/chat/completions`, most of them), in Anthropic's Messages
+(`/v1/messages` and `/v1/messages/count_tokens`, Claude Code) or in OpenAI's Responses API (`/v1/responses`, Codex
+CLI), and providers speak OpenAI Chat or Messages (`api`). The proxy translates where they differ, both ways and
+streamed:
 
 - a Chat harness on an `anthropic-messages` provider: its requests become Messages with prompt caching (the system
   prompt and the growing conversation), `temperature`, `top_p` and `top_k` are left out (the newest Claude models
@@ -193,7 +194,12 @@ translates where they differ, both ways and streamed:
 - a Messages harness on an `anthropic-messages` provider: the call goes through as it is (the route's model name and
   key put in, the harness's `anthropic-beta` header kept), so nothing is lost;
 - a Messages harness on an OpenAI Chat provider: turned into Chat and back (Anthropic's own server tools are left
-  out), so Claude Code runs on any model; token counts are then an estimate.
+  out), so Claude Code runs on any model; token counts are then an estimate;
+- a Responses harness on any provider: turned into Chat (and on to Messages for Claude) and back. Stateless: the
+  whole conversation comes with every request (`store: false`, as Codex sends it), and a request that points at a
+  stored one (`previous_response_id`) gets a 400. Reasoning items from earlier turns are left out (their encrypted
+  content is for OpenAI's servers only), and so are hosted tools (web search); freeform tools become function tools
+  with one string argument.
 
 Every call is recorded as an OpenAI Chat conversation, whichever formats it went through.
 
