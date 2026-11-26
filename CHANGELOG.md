@@ -4,7 +4,10 @@ What changed in each release of `ooz` and `ooz-bridge`, newest first, in the for
 [Keep a Changelog](https://keepachangelog.com). `ooz --version` and `ooz version` show which build you run: the
 release, the commit and when it was built. How releases are made: docs/DECISIONS.md, "Versions".
 
-## Unreleased
+## 0.3.0 (2026-11-26)
+
+Milestone 2: an agent that runs all the time (Hermes) sleeps with its memory when quiet, wakes on its own jobs, on
+messages and on webhooks, and is forked while alive (docs/M2.md).
 
 ### Added
 
