@@ -4,9 +4,10 @@ Agreed work that waits for its moment, in groups. Milestone 2 is planned in [M2.
 here. What each provider and backend passed on a real account: [SUPPORT.md](SUPPORT.md). "Ideas to remember" holds
 ideas that are not agreed work, kept so they are not lost.
 
-Order (Michał, 2026-11-25): milestone 2 first, built by one session step by step; the groups below after it. The
-items marked "c4 races" come from the Connect Four races of 2026-11-19..23; the numbers behind them are in
-examples/c4/README.md ("Results so far").
+Order (Michał, 2026-11-26; milestone 2 done, release 0.3.0): the Swarm group first, then the Claude Code group in full
+(the Messages API in the proxy, Claude Code, Codex CLI, the remote MCP), then pi and OpenClaw; every harness tested on
+real sessions before it counts as done. The items marked "c4 races" come from the Connect Four races of
+2026-11-19..23; the numbers behind them are in examples/c4/README.md ("Results so far").
 
 Moved out on 2026-11-25: "A failed freeze destroys the machine" is step 1 of M2.md and "Fork self" its step 9; the
 provider and backend checklists live in SUPPORT.md (what passed, what waits for a key, a balance or a preview).
@@ -127,6 +128,30 @@ To check first, in OpenAI's Codex docs and on a real install:
   daemon can point it at the proxy with the session token without editing its prompts;
 - how it runs one task without a person (its non-interactive mode) and where it writes its session log, for the
   stdout blob and the stop record.
+
+### Then pi and OpenClaw (agreed 2026-11-26, Michał)
+
+Two more built-in harnesses after Claude Code and Codex, each as its authors ship it plus the ooz wiring:
+- **pi**: Mario Zechner's minimal terminal coding agent (four tools: read, write, edit, bash; a short system prompt;
+  extensions for the rest), MIT, npm `@mariozechner/pi-coding-agent`; sessions in `~/.pi/agent/sessions/`. A one-shot
+  harness like mini-swe-agent. To check: the canonical repository (sources name `badlogic/pi-mono` and
+  `earendil-works/pi`), how it takes a custom OpenAI-compatible endpoint and key, its mode without a person, where its
+  session log goes.
+- **OpenClaw**: a personal assistant that runs all the time (`openclaw/openclaw`, MIT, Node 22+), a daemon harness
+  like Hermes: a Gateway on `ws://127.0.0.1:18789` with the CLI, WebChat and chat channels (Telegram, Slack, …) as
+  clients. To check: its install without the interactive onboarding, a custom model endpoint (the relay), whether its
+  Gateway or an HTTP API can be its `deliver` channel, and that it sleeps and wakes like Hermes (`sleep_after`, its
+  scheduled jobs for the alarm). Its README warns that the agent has full access to its host: fine in a machine.
+
+Facts from a web search on 2026-11-26 (READMEs of mirrors and npm), not yet checked on an install.
+
+### Every harness tested before it counts as done (agreed 2026-11-26, Michał)
+
+Each built-in harness (mini-swe-agent, hermes, and the ones above) passes real sessions on Docker and on E2B: create,
+a small task with real model calls through the proxy (and the relay), `ooz-bridge` from inside, its answer or exit;
+for a daemon harness also sleep, wake by its alarm and by a message, and a fork. What passed goes into SUPPORT.md like
+providers and backends. To decide: one command for it, `ooz harness test NAME` (as `ooz provider test` and
+`ooz backend test` do for theirs), which runs these steps and prints pass or fail per step.
 
 ### Remote MCP on the daemon (agreed 2026-11-19)
 
