@@ -23,7 +23,7 @@ again once, and leaves it out of later calls to that provider (one line in the p
 |---|---|---|---|
 | `openrouter` | `https://openrouter.ai/api/v1` | `OPENROUTER_API_KEY` | every model, routing between hosts; reports each call's cost |
 | `openai` | `https://api.openai.com/v1` | `OPENAI_API_KEY` | OpenAI's models |
-| `anthropic` | `https://api.anthropic.com/v1` | `ANTHROPIC_API_KEY` | Claude, through Anthropic's OpenAI-compatible endpoint |
+| `anthropic` | `https://api.anthropic.com/v1` | `ANTHROPIC_API_KEY` | Claude through Anthropic's own Messages API: prompt caching, thinking; no cost in the answers, so it needs `[prices]` (below) |
 | `together` | `https://api.together.xyz/v1` | `TOGETHER_API_KEY` | open-weight models |
 | `hf` | `https://router.huggingface.co/v1` | `HF_TOKEN` | Hugging Face Inference Providers: one key, many hosts, no markup; `model:cheapest`, `model:fastest`; reports each call's cost |
 | `deepseek` | `https://api.deepseek.com` | `DEEPSEEK_API_KEY` | DeepSeek from DeepSeek; half price off-peak |
@@ -82,9 +82,9 @@ Check the provider's docs for its current URL and model names. Keys:
 
 | key | default | what |
 |---|---|---|
-| `url` | required | the base URL; the proxy appends `/chat/completions` |
+| `url` | required | the base URL; the proxy appends `/chat/completions` (`/messages` for `anthropic-messages`) |
 | `key_env` | `""` | the variable in `.env` that holds the key; `""` = no key (allowed only for `http://127.0.0.1…` and `http://localhost…`) |
-| `api` | `"openai-chat"` | the format the provider speaks; only `openai-chat` today |
+| `api` | `"openai-chat"` | the format the provider speaks: `openai-chat`, or `anthropic-messages` (Anthropic's Messages API, as the built-in `anthropic`) |
 | `params` | `{}` | fields added to every request body when the harness did not set them |
 
 A `[providers.NAME]` with a built-in name replaces the built-in one.
@@ -154,7 +154,9 @@ Where the cost of a call comes from:
 1. The response: OpenRouter and Hugging Face send `usage.cost` with every call, DeepInfra `usage.estimated_cost`,
    xAI `usage.cost_in_usd_ticks`.
 2. Otherwise `[prices]` in `ooz.toml`: tokens × price, by `provider/model` exactly as in `--model`, in USD per 1M
-   tokens. `cached_input` is the price of input tokens the provider served from its cache (default: `input`).
+   tokens. `cached_input` is the price of input tokens the provider served from its cache (default: `input`);
+   `cache_write` the price of input tokens written to it, which Anthropic counts apart (default: 1.25 × `input`,
+   Anthropic's price for its 5-minute cache).
 3. Otherwise nothing, and the budget could not stop a session. `ooz run` and `ooz fork` then refuse to start it,
    say which price to add, and point at `--no-budget`: a session started with it has no budget (`ooz ps` shows
    `none`), and only the 300-call limit and `--timeout` stop it. `ooz create` warns when it makes such a node.
@@ -169,12 +171,31 @@ ooz run a --no-budget                  # a model with no cost in its answers and
 "deepinfra/deepseek-ai/DeepSeek-V4-Flash" = { input = 0.09, output = 0.18 }
 "groq/openai/gpt-oss-120b" = { input = 0.15, output = 0.60 }
 "deepseek/deepseek-chat" = { input = 0.30, output = 1.20, cached_input = 0.03 }
+"anthropic/claude-sonnet-5-5" = { input = 2.0, output = 10.0, cached_input = 0.10, cache_write = 2.5 }
 ```
 
 Prices are not built into ooz: they change, and the provider's price page is the truth. The proxy reads `[prices]`
 again when it meets a model without a price, so a price added while `ooz up` runs counts from the next call. The
 cost and where it came from (`cost_from`: provider, prices or none) are kept on each recorded call
 (`ooz show <entry>`). `ooz provider ls` shows for each provider whether its cost is reported or priced.
+
+## Both API formats
+
+Harnesses speak to the proxy in OpenAI Chat (`/v1/chat/completions`, most of them) or in Anthropic's Messages
+(`/v1/messages` and `/v1/messages/count_tokens`, Claude Code), and providers speak one of the two (`api`). The proxy
+translates where they differ, both ways and streamed:
+
+- a Chat harness on an `anthropic-messages` provider: its requests become Messages with prompt caching (the system
+  prompt and the growing conversation), `temperature`, `top_p` and `top_k` are left out (the newest Claude models
+  refuse other values), a forced tool choice becomes `auto` (refused by them too), `reasoning_effort` becomes
+  `output_config.effort`; the answers come back as Chat, without thinking blocks (a Chat harness cannot send them
+  back, and the API accepts a history without them);
+- a Messages harness on an `anthropic-messages` provider: the call goes through as it is (the route's model name and
+  key put in, the harness's `anthropic-beta` header kept), so nothing is lost;
+- a Messages harness on an OpenAI Chat provider: turned into Chat and back (Anthropic's own server tools are left
+  out), so Claude Code runs on any model; token counts are then an estimate.
+
+Every call is recorded as an OpenAI Chat conversation, whichever formats it went through.
 
 ## When a call fails
 

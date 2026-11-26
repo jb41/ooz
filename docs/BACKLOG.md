@@ -12,7 +12,8 @@ real sessions before it counts as done. The items marked "c4 races" come from th
 Moved out on 2026-11-25: "A failed freeze destroys the machine" is step 1 of M2.md and "Fork self" its step 9; the
 provider and backend checklists live in SUPPORT.md (what passed, what waits for a key, a balance or a preview).
 Done on 2026-11-26: "Graph reads for agents in `ooz-bridge`" (`ooz-bridge lineage`, `children`, `leaves`, `verdict`,
-`cat`; CHANGELOG.md and DECISIONS.md) and "c4 kit for the next race" (examples/c4/README.md, "Kit for race 3").
+`cat`; CHANGELOG.md and DECISIONS.md) and "c4 kit for the next race" (examples/c4/README.md, "Kit for race 3"). "Anthropic's native Messages API in the proxy"
+(DECISIONS.md).
 
 ## Swarm: agents that share what they learn (after milestone 2, or before the next race)
 
@@ -53,17 +54,6 @@ To decide before building:
 
 The proxy learns Anthropic's Messages API, then the vendors' harnesses run as they ship; the remote MCP comes when a
 harness needs it.
-
-### Anthropic's native Messages API in the proxy (agreed 2026-11-25, Michał: needed later, parked with Claude Code)
-
-Today `anthropic/<model>` goes through Anthropic's OpenAI compatibility layer (`api.anthropic.com/v1/chat/completions`).
-Anthropic's docs call that layer a way to test and compare models, "not considered a long-term or production-ready
-solution": no prompt caching (long agent sessions cost much more), no thinking in the answer, no cost in the answer,
-system messages hoisted to the top, `temperature` below 1 is a 400 on newer models (checked 2026-11-25). Work:
-- upstream: `api = "anthropic-messages"` on a provider; the proxy turns OpenAI Chat requests into Messages requests
-  (with prompt caching) and the answers back into OpenAI Chat, streamed; entries stay OpenAI Chat;
-- downstream, for the Claude Code harness below: the proxy also serves `/v1/messages` to harnesses that speak it.
-Both share the conversion code, so they are built together with the Claude Code harness.
 
 ### More built-in harnesses: Claude Code, then Codex CLI (agreed 2026-11-18, Codex added 2026-11-23)
 

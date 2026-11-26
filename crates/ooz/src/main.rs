@@ -1257,16 +1257,47 @@ async fn provider_test(p: &Project, spec: &str) -> Result<Value> {
             &route,
             json!({"model": "x", "messages": messages, "tools": tools, "stream": stream}),
         );
+        // A Messages provider (the built-in anthropic) gets what the proxy would send it: the request as Messages,
+        // the answer read back as OpenAI Chat.
+        let messages_api = route["api"] == "anthropic-messages";
         let t0 = std::time::Instant::now();
-        let resp = http
-            .post(format!("{url}/chat/completions"))
-            .bearer_auth(if key.is_empty() { "none" } else { &key })
-            .json(&req)
-            .send()
-            .await
-            .with_context(|| format!("{url} does not answer"))?;
+        let resp = if messages_api {
+            let mut areq =
+                ooz_proxy::anthropic::chat_to_messages(&req, route["name"].as_str().unwrap_or(""));
+            for (k, v) in route["params"].as_object().into_iter().flatten() {
+                areq.as_object_mut()
+                    .map(|o| o.entry(k.clone()).or_insert(v.clone()));
+            }
+            http.post(format!("{url}/messages"))
+                .header("x-api-key", &key)
+                .header("anthropic-version", ooz_proxy::anthropic::VERSION)
+                .json(&areq)
+                .send()
+                .await
+        } else {
+            http.post(format!("{url}/chat/completions"))
+                .bearer_auth(if key.is_empty() { "none" } else { &key })
+                .json(&req)
+                .send()
+                .await
+        }
+        .with_context(|| format!("{url} does not answer"))?;
         let status = resp.status().as_u16();
-        let body = resp.bytes().await?;
+        let raw = resp.bytes().await?;
+        let body: Vec<u8> = match (messages_api, stream) {
+            (true, true) => ooz_proxy::anthropic::MessagesToChat::default().feed(&raw),
+            (true, false) => {
+                let v: Value = serde_json::from_slice(&raw).unwrap_or(Value::Null);
+                if (200..300).contains(&status) {
+                    ooz_proxy::anthropic::messages_to_chat_response(&v)
+                        .to_string()
+                        .into_bytes()
+                } else {
+                    raw.to_vec()
+                }
+            }
+            _ => raw.to_vec(),
+        };
         let ms = t0.elapsed().as_millis() as u64;
         if !(200..300).contains(&status) {
             calls.push(json!({"stream": stream, "status": status, "ms": ms,

@@ -154,6 +154,7 @@ fn main() {
     println!("ok   backend ls, backend test with an unknown name");
     let n0 = create(&p);
     stop_reasons_and_proxy(&p, &up, &n0);
+    messages_api(&p, &n0);
     fork_judge_label(&p);
     watching(&p, &n0);
     error_kinds(&p, &n0);
@@ -197,6 +198,51 @@ fn create(p: &Project) -> String {
     assert_eq!(p.ok(&["show", "base", "-q"]).trim(), n0);
     println!("ok   create: node {n0} with setup, install and files, label base");
     n0
+}
+
+/// A harness that speaks Anthropic's Messages API (Claude Code) on an OpenAI Chat route: `/v1/messages` on the proxy
+/// turns the call into Chat and the answer back, streamed and not, and the call is recorded like any other.
+fn messages_api(p: &Project, n0: &str) {
+    let call = |stream: bool| {
+        format!(
+            r#"curl -sN "$OPENAI_BASE_URL/messages" -H "x-api-key: $OPENAI_API_KEY" -H 'content-type: application/json' -d '{{"model":"claude-x","max_tokens":100,"stream":{stream},"messages":[{{"role":"user","content":"hi"}}]}}'"#
+        )
+    };
+    let task = format!("{}; echo; echo ====; {}", call(false), call(true));
+    let r = p.json(&["fork", n0, "--task", &task]);
+    assert_eq!(r[0]["calls"], 2, "{r}");
+    let node = r[0]["node"].as_str().unwrap().to_string();
+    let show = p.json(&["show", &node]);
+    let out = p.ok(&[
+        "cat",
+        show["made_by"]["stop"]["data"]["stdout"]
+            .as_str()
+            .unwrap_or(""),
+    ]);
+    let (plain, streamed) = out.split_once("====").expect("both answers");
+    let v: Value = serde_json::from_str(plain.trim()).unwrap_or_else(|e| panic!("{e}: {plain}"));
+    assert!(
+        v["type"] == "message"
+            && v["model"] == "claude-x"
+            && v["content"][0]["text"] == "hi from fake",
+        "{v}"
+    );
+    assert!(
+        streamed.contains("event: message_start")
+            && streamed.contains("\"text_delta\",\"text\":\" there\"")
+            && streamed
+                .trim_end()
+                .ends_with("data: {\"type\":\"message_stop\"}"),
+        "{streamed}"
+    );
+    let history = p.ok(&["history", &node]);
+    assert!(
+        history.contains("Hello there"),
+        "recorded as an OpenAI Chat conversation: {history}"
+    );
+    println!(
+        "ok   /v1/messages on an OpenAI Chat route: an answer and a stream in Messages' shape, the call recorded"
+    );
 }
 
 fn stop_reasons_and_proxy(p: &Project, up: &Upstream, n0: &str) {

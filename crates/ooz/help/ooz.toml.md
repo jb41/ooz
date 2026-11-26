@@ -38,7 +38,7 @@ listen = "127.0.0.1:7778"
 [providers.local]                     # an OpenAI-compatible endpoint, then --model local/<model>
 url = "http://127.0.0.1:8080/v1"
 key_env = ""                          # variable in .env with its key ("" = no key, only for 127.0.0.1 / localhost)
-api = "openai-chat"
+api = "openai-chat"                   # or "anthropic-messages" (Anthropic's Messages API, as the built-in anthropic)
 params = {}                           # extra request fields, e.g. OpenRouter routing
 
 [backends.e2b]                        # free table, passed to that backend's world plugin as it is
@@ -66,6 +66,7 @@ api = "openai-chat"                   # the format it speaks to the proxy
 
 [prices]                              # USD per 1M tokens by provider/model, for providers that report no cost
 "deepinfra/deepseek-ai/DeepSeek-V4-Flash" = { input = 0.09, output = 0.18, cached_input = 0.09 }
+"anthropic/claude-sonnet-5-5" = { input = 2.0, output = 10.0, cached_input = 0.10, cache_write = 2.5 }   # cache_write: default 1.25 x input
 
 [judges.hidden]                       # scores a node with a test command, no AI
 files = []                            # local files, copied to /judge/<file name>

@@ -434,7 +434,13 @@ pub fn builtin_provider(name: &str) -> Option<ProviderCfg> {
     Some(ProviderCfg {
         url: (*url).into(),
         key_env: (*key).into(),
-        api: d_api(),
+        // Anthropic through its own Messages API: prompt caching, thinking, the real Claude (its OpenAI-compatible
+        // endpoint is "not considered a long-term or production-ready solution", Anthropic's docs).
+        api: if name == "anthropic" {
+            "anthropic-messages".into()
+        } else {
+            d_api()
+        },
         params: toml::Table::new(),
     })
 }

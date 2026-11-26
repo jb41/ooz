@@ -81,6 +81,14 @@ lines between them. The node is what matters most.
 - Doorbell from anywhere (Michał, 2026-11-23, milestone 2): any outside process rings an agent with one HTTP call, with
   a token that can only ring. Listeners (a serverless function, a Kafka or WebSocket consumer, a VM running code) are
   the harness's job: the agent builds them itself; ooz only receives the ring. Details in API.md §6.
+- Anthropic's Messages API in the proxy as built (Michał 2026-11-26): the built-in `anthropic` uses Anthropic's own
+  endpoints (`api = "anthropic-messages"`), so a route to Claude reaches the real Claude as its makers serve it, with
+  prompt caching and thinking. The proxy speaks both formats both ways: a Chat harness on Claude gets its calls
+  translated (prompt caching on the system prompt and the growing conversation; sampling parameters and forced tool
+  choice left out, since the newest models refuse them; thinking blocks dropped, which the API allows); a Messages
+  harness (Claude Code) on Claude goes through untouched; a Messages harness on any other model is translated to Chat
+  and back, so a cheap model can run under Claude Code. Records stay OpenAI Chat. Anthropic's answers carry tokens by
+  kind but no cost, so the cost comes from `[prices]`, with `cache_write` for cache writes (default 1.25 × input).
 - Graph reads for agents as built (Michał 2026-11-26): `ooz-bridge lineage`, `children`, `leaves`, `verdict` and
   `cat`, read only over the whole project, names from `ooz` and AgentHub (`cat NODE:PATH` from `git show REV:PATH`).
   Each step carries what an agent needs to decide: who made it, why or its task (the start record now keeps a 500

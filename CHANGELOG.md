@@ -8,6 +8,11 @@ release, the commit and when it was built. How releases are made: docs/DECISIONS
 
 ### Added
 
+- Anthropic's Messages API in the proxy: the built-in `anthropic` provider now uses Anthropic's own endpoint (prompt
+  caching, thinking; `api = "anthropic-messages"` for any provider), and harnesses that speak Messages (Claude Code)
+  call the proxy at `/v1/messages` and `/v1/messages/count_tokens`, on Claude untouched or on any other model
+  translated to OpenAI Chat and back. `[prices]` takes `cache_write`.
+
 - Graph reads for agents: `ooz-bridge lineage [NODE]`, `children [NODE]`, `leaves`, `verdict NODE` and `cat NODE:PATH`
   show from inside a machine what was tried, by whom, why, at what cost, how it scored and what its agent said last,
   and a file from another node's disk, so a swarm shares what it learned without an orchestrator. A session's start

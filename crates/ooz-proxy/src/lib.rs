@@ -5,6 +5,8 @@
 //! and reports the full request and the assembled response to the daemon (`POST /v1/calls`), which turns them into
 //! entries.
 
+pub mod anthropic;
+
 use axum::Router;
 use axum::body::{Body, Bytes};
 use axum::extract::State;
@@ -26,6 +28,10 @@ pub struct Price {
     /// Input tokens the provider served from its cache [default: input].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cached_input: Option<f64>,
+    /// Input tokens written to the provider's cache (Anthropic reports them) [default: 1.25 x input, Anthropic's price
+    /// for its 5-minute cache].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache_write: Option<f64>,
 }
 
 /// What the proxy reads from the project at start and again when something is missing: upstream keys (the env file;
@@ -87,8 +93,10 @@ pub fn call_cost(usage: &Value, price: Option<&Price>) -> Option<(f64, &'static 
         .or_else(|| usage.get("prompt_cache_hit_tokens").and_then(Value::as_f64))
         .unwrap_or(0.0)
         .min(prompt);
-    let cost = ((prompt - cached) * p.input
+    let written = n("cache_creation_input_tokens").min(prompt - cached);
+    let cost = ((prompt - cached - written) * p.input
         + cached * p.cached_input.unwrap_or(p.input)
+        + written * p.cache_write.unwrap_or(p.input * 1.25)
         + n("completion_tokens") * p.output)
         / 1e6;
     Some((cost, "prices"))
@@ -463,6 +471,9 @@ async fn chat(State(p): S, h: HeaderMap, body: Bytes) -> Response {
         }
     };
     let route = &info["model"];
+    if route["api"] == "anthropic-messages" {
+        return chat_on_messages(p, info.clone(), tok, req, inflight).await;
+    }
     let upstream = route["url"]
         .as_str()
         .unwrap_or("")
@@ -565,22 +576,94 @@ async fn chat(State(p): S, h: HeaderMap, body: Bytes) -> Response {
         return (status, [(header::CONTENT_TYPE, "application/json")], bytes).into_response();
     }
     // Streaming: pass bytes through as they come, assemble the message on the side, report at the end.
+    stream_out(
+        resp,
+        status,
+        t0,
+        (p.clone(), session, tok, spec, req),
+        inflight,
+        Conv::Chat,
+    )
+}
+
+/// How a stream changes on its way from the upstream to the harness, and what the call record reads (always the
+/// OpenAI Chat stream).
+enum Conv {
+    /// OpenAI Chat both ways.
+    Chat,
+    /// OpenAI Chat upstream, Messages to the harness.
+    ChatToMsgs(anthropic::ChatToMessages),
+    /// Messages upstream, OpenAI Chat to the harness.
+    MsgsToChat(anthropic::MessagesToChat),
+    /// Messages both ways; the record reads a Chat copy.
+    Msgs(anthropic::MessagesToChat),
+}
+
+impl Conv {
+    fn step(&mut self, chunk: &[u8], acc: &mut Acc) -> Vec<u8> {
+        match self {
+            Conv::Chat => {
+                acc.feed(chunk);
+                chunk.to_vec()
+            }
+            Conv::ChatToMsgs(t) => {
+                acc.feed(chunk);
+                t.feed(chunk)
+            }
+            Conv::MsgsToChat(t) => {
+                let out = t.feed(chunk);
+                acc.feed(&out);
+                out
+            }
+            Conv::Msgs(t) => {
+                acc.feed(&t.feed(chunk));
+                chunk.to_vec()
+            }
+        }
+    }
+
+    /// What is left to send when the upstream closes.
+    fn end(&mut self) -> Vec<u8> {
+        match self {
+            Conv::ChatToMsgs(t) => t.finish().into_bytes(),
+            _ => Vec::new(),
+        }
+    }
+}
+
+type Fin = (Arc<Proxy>, String, String, String, Value);
+
+/// Stream an upstream answer to the harness through `conv`, assemble the OpenAI Chat message on the side, report the
+/// call at the end.
+fn stream_out(
+    resp: reqwest::Response,
+    status: StatusCode,
+    t0: Instant,
+    fin: Fin,
+    inflight: Inflight,
+    conv: Conv,
+) -> Response {
     let state = StreamState {
         up: Box::pin(resp.bytes_stream()),
         acc: Acc::default(),
+        conv,
         t0,
         ttft: None,
-        fin: Some((p.clone(), session, tok, spec, req)),
+        fin: Some(fin),
+        ended: false,
         _inflight: inflight,
     };
     let out = futures_util::stream::unfold(state, |mut st| async move {
+        if st.ended {
+            return None;
+        }
         match st.up.next().await {
             Some(Ok(chunk)) => {
                 if st.ttft.is_none() {
                     st.ttft = Some(st.t0.elapsed().as_millis() as u64);
                 }
-                st.acc.feed(&chunk);
-                Some((Ok::<Bytes, std::io::Error>(chunk), st))
+                let out = st.conv.step(&chunk, &mut st.acc);
+                Some((Ok::<Bytes, std::io::Error>(Bytes::from(out)), st))
             }
             Some(Err(e)) => {
                 tracing::warn!("upstream stream broke: {e}");
@@ -588,8 +671,10 @@ async fn chat(State(p): S, h: HeaderMap, body: Bytes) -> Response {
                 None
             }
             None => {
+                let tail = st.conv.end();
                 st.finish(None);
-                None
+                st.ended = true;
+                Some((Ok(Bytes::from(tail)), st))
             }
         }
     });
@@ -607,15 +692,346 @@ async fn chat(State(p): S, h: HeaderMap, body: Bytes) -> Response {
         })
 }
 
+/// The route's `params` into a request where it does not set them.
+fn merge_params(req: &mut Value, route: &Value) {
+    if let (Some(o), Some(s)) = (
+        req.as_object_mut(),
+        route.get("params").and_then(Value::as_object),
+    ) {
+        for (k, v) in s {
+            o.entry(k.clone()).or_insert(v.clone());
+        }
+    }
+}
+
+/// The checks every model call starts with: a live session token with budget left. From the returned guard on, the
+/// call is in flight.
+async fn begin(p: &Arc<Proxy>, h: &HeaderMap) -> Result<(String, Value, Inflight), Box<Response>> {
+    let Some(tok) = token_of(h) else {
+        return Err(Box::new(err(
+            StatusCode::UNAUTHORIZED,
+            "invalid_api_key",
+            "missing token",
+        )));
+    };
+    let info = p.info(&tok).await.map_err(|r| *r)?;
+    if info["active"] != json!(true) {
+        return Err(Box::new(err(
+            StatusCode::PAYMENT_REQUIRED,
+            "budget_exceeded",
+            "session budget or call limit reached",
+        )));
+    }
+    let inflight = Inflight::start(p.clone(), info["session"].as_str().unwrap_or(""));
+    Ok((tok, info, inflight))
+}
+
+/// The upstream key of a route, or the 401 that says it is missing (harnesses retry 5xx for minutes, not 401).
+fn route_key(p: &Proxy, route: &Value, upstream: &str) -> Result<String, Box<Response>> {
+    let key_env = route["key_env"].as_str().unwrap_or("");
+    let key = p.upstream_key(key_env);
+    if key.is_empty()
+        && !upstream.starts_with("http://127.0.0.1")
+        && !upstream.starts_with("http://localhost")
+    {
+        return Err(Box::new(err(
+            StatusCode::UNAUTHORIZED,
+            "upstream_key_missing",
+            &format!("{key_env} is not set on the proxy (add it to .env; → ooz help providers)"),
+        )));
+    }
+    Ok(key)
+}
+
+fn route_parts(info: &Value) -> (String, String, String) {
+    let route = &info["model"];
+    let upstream = route["url"]
+        .as_str()
+        .unwrap_or("")
+        .trim_end_matches('/')
+        .to_string();
+    let spec = format!(
+        "{}/{}",
+        route["provider"].as_str().unwrap_or(""),
+        route["name"].as_str().unwrap_or("")
+    );
+    (
+        upstream,
+        spec,
+        info["session"].as_str().unwrap_or("").to_string(),
+    )
+}
+
+/// POST a Messages request upstream (the harness's version and beta headers, or ours).
+async fn post_messages(
+    p: &Proxy,
+    url: String,
+    key: &str,
+    body: &Value,
+    h: Option<&HeaderMap>,
+) -> Result<(reqwest::Response, StatusCode), Box<Response>> {
+    let header_of = |name: &str| {
+        h.and_then(|h| h.get(name))
+            .and_then(|v| v.to_str().ok())
+            .map(String::from)
+    };
+    let mut r = p
+        .http
+        .post(url)
+        .header("x-api-key", key)
+        .header(
+            "anthropic-version",
+            header_of("anthropic-version").unwrap_or_else(|| anthropic::VERSION.into()),
+        )
+        .json(body);
+    if let Some(b) = header_of("anthropic-beta") {
+        r = r.header("anthropic-beta", b);
+    }
+    let resp = r.send().await.map_err(|e| {
+        err(
+            StatusCode::BAD_GATEWAY,
+            "upstream_unreachable",
+            &e.to_string(),
+        )
+    })?;
+    let status = StatusCode::from_u16(resp.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
+    if !status.is_success() {
+        let text = resp.text().await.unwrap_or_default();
+        tracing::warn!(
+            "upstream {status}: {}",
+            text.chars().take(300).collect::<String>()
+        );
+        return Err(Box::new(
+            (status, [(header::CONTENT_TYPE, "application/json")], text).into_response(),
+        ));
+    }
+    Ok((resp, status))
+}
+
+/// One assistant message for the call record from a whole Messages answer.
+fn record_of_messages(v: &Value) -> Value {
+    let chat = anthropic::messages_to_chat_response(v);
+    json!({
+        "message": chat.pointer("/choices/0/message"), "finish_reason": chat.pointer("/choices/0/finish_reason"),
+        "usage": chat["usage"], "model": v["model"], "provider": "Anthropic", "id": v["id"],
+    })
+}
+
+/// An OpenAI Chat harness on a Messages route (`api = "anthropic-messages"`, the built-in `anthropic`): the request
+/// becomes a Messages request with prompt caching, the answer and its stream become OpenAI Chat.
+async fn chat_on_messages(
+    p: Arc<Proxy>,
+    info: Value,
+    tok: String,
+    req: Value,
+    inflight: Inflight,
+) -> Response {
+    let route = &info["model"];
+    let (upstream, spec, session) = route_parts(&info);
+    let key = match route_key(&p, route, &upstream) {
+        Ok(k) => k,
+        Err(r) => return *r,
+    };
+    let mut areq = anthropic::chat_to_messages(&req, route["name"].as_str().unwrap_or(""));
+    merge_params(&mut areq, route);
+    let stream = areq["stream"] == true;
+    let t0 = Instant::now();
+    let (resp, status) =
+        match post_messages(&p, format!("{upstream}/messages"), &key, &areq, None).await {
+            Ok(r) => r,
+            Err(r) => return *r,
+        };
+    // The record keeps the OpenAI Chat request, as for any other call.
+    let mut record = req;
+    record["model"] = route["name"].clone();
+    if !stream {
+        let v: Value = match resp.json().await {
+            Ok(v) => v,
+            Err(e) => return err(StatusCode::BAD_GATEWAY, "upstream_error", &e.to_string()),
+        };
+        let chat = anthropic::messages_to_chat_response(&v);
+        let meta = json!({"latency_ms": t0.elapsed().as_millis() as u64, "stream": false});
+        let p2 = p.clone();
+        let response = record_of_messages(&v);
+        tokio::spawn(async move { p2.report(session, tok, spec, record, response, meta).await });
+        return (status, axum::Json(chat)).into_response();
+    }
+    stream_out(
+        resp,
+        status,
+        t0,
+        (p.clone(), session, tok, spec, record),
+        inflight,
+        Conv::MsgsToChat(Default::default()),
+    )
+}
+
+/// `/v1/messages`: a harness that speaks Anthropic's Messages API (Claude Code). On a Messages route the call goes
+/// through as it is (the route's model and key put in); on an OpenAI Chat route it is turned into Chat and back, so
+/// such a harness runs on any model.
+async fn messages(State(p): S, h: HeaderMap, body: Bytes) -> Response {
+    let (tok, info, inflight) = match begin(&p, &h).await {
+        Ok(x) => x,
+        Err(r) => return *r,
+    };
+    let req: Value = match serde_json::from_slice(&body) {
+        Ok(v) => v,
+        Err(e) => {
+            return err(
+                StatusCode::BAD_REQUEST,
+                "invalid_request_error",
+                &e.to_string(),
+            );
+        }
+    };
+    let route = &info["model"];
+    let (upstream, spec, session) = route_parts(&info);
+    let key = match route_key(&p, route, &upstream) {
+        Ok(k) => k,
+        Err(r) => return *r,
+    };
+    let stream = req["stream"] == true;
+    let t0 = Instant::now();
+    if route["api"] == "anthropic-messages" {
+        let mut areq = req;
+        areq["model"] = route["name"].clone();
+        merge_params(&mut areq, route);
+        let (resp, status) =
+            match post_messages(&p, format!("{upstream}/messages"), &key, &areq, Some(&h)).await {
+                Ok(r) => r,
+                Err(r) => return *r,
+            };
+        let mut record = anthropic::messages_to_chat(&areq);
+        record["model"] = route["name"].clone();
+        if !stream {
+            let bytes = match resp.bytes().await {
+                Ok(b) => b,
+                Err(e) => return err(StatusCode::BAD_GATEWAY, "upstream_error", &e.to_string()),
+            };
+            if let Ok(v) = serde_json::from_slice::<Value>(&bytes) {
+                let meta = json!({"latency_ms": t0.elapsed().as_millis() as u64, "stream": false});
+                let (p2, response) = (p.clone(), record_of_messages(&v));
+                tokio::spawn(
+                    async move { p2.report(session, tok, spec, record, response, meta).await },
+                );
+            }
+            return (status, [(header::CONTENT_TYPE, "application/json")], bytes).into_response();
+        }
+        return stream_out(
+            resp,
+            status,
+            t0,
+            (p.clone(), session, tok, spec, record),
+            inflight,
+            Conv::Msgs(Default::default()),
+        );
+    }
+    // An OpenAI Chat route: the harness's model name goes back to it in the answers.
+    let asked = req["model"].as_str().unwrap_or("").to_string();
+    let creq = upstream_request(route, anthropic::messages_to_chat(&req));
+    let resp = match p
+        .http
+        .post(format!("{upstream}/chat/completions"))
+        .bearer_auth(if key.is_empty() { "none" } else { &key })
+        .json(&creq)
+        .send()
+        .await
+    {
+        Ok(r) => r,
+        Err(e) => {
+            return err(
+                StatusCode::BAD_GATEWAY,
+                "upstream_unreachable",
+                &e.to_string(),
+            );
+        }
+    };
+    let status = StatusCode::from_u16(resp.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
+    if !status.is_success() {
+        let text = resp.text().await.unwrap_or_default();
+        tracing::warn!(session = %info["session"], "upstream {status}: {}", text.chars().take(300).collect::<String>());
+        return (status, [(header::CONTENT_TYPE, "application/json")], text).into_response();
+    }
+    if !stream {
+        let v: Value = match resp.json().await {
+            Ok(v) => v,
+            Err(e) => return err(StatusCode::BAD_GATEWAY, "upstream_error", &e.to_string()),
+        };
+        let response = json!({
+            "message": v.pointer("/choices/0/message").cloned().unwrap_or(json!({"role": "assistant", "content": ""})),
+            "finish_reason": v.pointer("/choices/0/finish_reason"),
+            "usage": v.get("usage"), "model": v.get("model"), "provider": v.get("provider"), "id": v.get("id"),
+        });
+        let meta = json!({"latency_ms": t0.elapsed().as_millis() as u64, "stream": false});
+        let msgs = anthropic::chat_to_messages_response(&v, &asked);
+        let p2 = p.clone();
+        tokio::spawn(async move { p2.report(session, tok, spec, creq, response, meta).await });
+        return (status, axum::Json(msgs)).into_response();
+    }
+    stream_out(
+        resp,
+        status,
+        t0,
+        (p.clone(), session, tok, spec, creq),
+        inflight,
+        Conv::ChatToMsgs(anthropic::ChatToMessages::new(&asked)),
+    )
+}
+
+/// `/v1/messages/count_tokens`: Anthropic's own count on a Messages route; elsewhere an estimate (4 characters a token).
+async fn count_tokens(State(p): S, h: HeaderMap, body: Bytes) -> Response {
+    let Some(tok) = token_of(&h) else {
+        return err(StatusCode::UNAUTHORIZED, "invalid_api_key", "missing token");
+    };
+    let info = match p.info(&tok).await {
+        Ok(i) => i,
+        Err(r) => return *r,
+    };
+    let mut req: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+    let route = &info["model"];
+    if route["api"] == "anthropic-messages" {
+        let (upstream, _, _) = route_parts(&info);
+        let key = match route_key(&p, route, &upstream) {
+            Ok(k) => k,
+            Err(r) => return *r,
+        };
+        req["model"] = route["name"].clone();
+        return match post_messages(
+            &p,
+            format!("{upstream}/messages/count_tokens"),
+            &key,
+            &req,
+            Some(&h),
+        )
+        .await
+        {
+            Ok((resp, status)) => {
+                let bytes = resp.bytes().await.unwrap_or_default();
+                (status, [(header::CONTENT_TYPE, "application/json")], bytes).into_response()
+            }
+            Err(r) => *r,
+        };
+    }
+    let chars = req
+        .get("messages")
+        .map(|m| m.to_string().len())
+        .unwrap_or(0)
+        + req.get("system").map(|m| m.to_string().len()).unwrap_or(0)
+        + req.get("tools").map(|m| m.to_string().len()).unwrap_or(0);
+    axum::Json(json!({"input_tokens": chars / 4})).into_response()
+}
+
 type ByteStream =
     std::pin::Pin<Box<dyn futures_util::Stream<Item = reqwest::Result<Bytes>> + Send>>;
 
 struct StreamState {
     up: ByteStream,
     acc: Acc,
+    conv: Conv,
     t0: Instant,
     ttft: Option<u64>,
-    fin: Option<(Arc<Proxy>, String, String, String, Value)>,
+    fin: Option<Fin>,
+    ended: bool,
     /// Dropped with the stream (its end, or the client going away): the call is over.
     _inflight: Inflight,
 }
@@ -810,6 +1226,8 @@ pub async fn serve(
         .route("/v1/chat/completions", post(chat))
         .route("/chat/completions", post(chat))
         .route("/v1/models", get(models))
+        .route("/v1/messages", post(messages))
+        .route("/v1/messages/count_tokens", post(count_tokens))
         .route("/health", get(|| async { "ok" }))
         .layer(axum::extract::DefaultBodyLimit::max(64 * 1024 * 1024))
         .with_state(p);
@@ -836,6 +1254,7 @@ mod tests {
             input: 0.30,
             output: 1.20,
             cached_input: Some(0.03),
+            cache_write: None,
         };
         let u = json!({"prompt_tokens": 1000, "completion_tokens": 500, "cost": 0.5});
         assert_eq!(call_cost(&u, Some(&price)), Some((0.5, "provider")));
