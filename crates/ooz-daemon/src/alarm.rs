@@ -1,5 +1,5 @@
 //! The alarm (docs/M2.md, step 6). When an agent goes to sleep, the daemon reads the machine's timers (the user
-//! crontabs, Hermes's scheduled jobs) and the time the agent asked for (`ooz-bridge sleep --until`), writes a `wake`
+//! crontabs, the harness's own scheduled jobs through its `wake_at` command) and the time the agent asked for (`ooz-bridge sleep --until`), writes a `wake`
 //! note on the sleeping node for the earliest, and at that time starts a session from the node: the agent wakes.
 //! A job wakes it 90 s early, because cron needs up to a minute after a wake (DECISIONS.md, "RAM freeze on E2B works").
 
@@ -19,12 +19,40 @@ pub const LEAD_S: i64 = 90;
 /// Tries to wake before giving up (a `wake_failed` note), 30 s apart, then 60 s.
 const TRIES: u32 = 3;
 
-/// Shell, run from `/` with relative paths (the fake world maps the machine's root there): the machine's UTC offset,
+/// Shell, run from `/` with relative paths (the fake world maps the machine's root there): the machine's UTC offset and
 /// the user crontabs (what `crontab -e` writes; /etc/crontab and /etc/cron.d belong to packages and would wake the
-/// agent for their hourly jobs) and Hermes's jobs.
+/// agent for their hourly jobs). Cheap enough for every quiet check.
 pub const TIMERS_SH: &str = "echo '== tz'; date +%z; echo '== cron'; \
-     for f in ./var/spool/cron/crontabs/*; do [ -f \"$f\" ] && cat \"$f\"; done; \
-     echo '== hermes'; cat ./root/.hermes/cron/jobs.json 2>/dev/null; true";
+     for f in ./var/spool/cron/crontabs/*; do [ -f \"$f\" ] && cat \"$f\"; done; true";
+
+/// The harness's `wake_at` command. A node of the built-in hermes made before `wake_at` existed (0.3.0) has none and
+/// no `/opt/ooz/hermes-wake.py` in its machine, so it gets the same script inline: its scheduled jobs keep waking it.
+pub fn wake_command(h: &ooz_types::Harness) -> Option<String> {
+    if let Some(w) = h.wake_at.as_deref().filter(|w| !w.trim().is_empty()) {
+        return Some(w.to_string());
+    }
+    let hermes = h
+        .deliver
+        .as_deref()
+        .is_some_and(|d| d.contains("/opt/ooz/hermes-deliver.py"));
+    hermes.then(|| {
+        format!(
+            "PY=$(ls -d /root/.hermes/tools/python-*/bin/python3 2>/dev/null | tail -1); \"${{PY:-python3}}\" - <<'OOZ_WAKE'\n{}\nOOZ_WAKE",
+            include_str!("../../ooz/src/presets/hermes-wake.py").trim_end()
+        )
+    })
+}
+
+/// [`TIMERS_SH`] with the harness's `wake_at` command (its own scheduled jobs, one `TIME [what]` line each). That one
+/// may start a program (OpenClaw's CLI), so it runs only when the agent is about to sleep, not at every quiet check,
+/// where its CPU would make the machine look busy.
+pub fn timers_sh(wake_at: Option<&str>) -> String {
+    match wake_at.filter(|w| !w.trim().is_empty()) {
+        // The closing parenthesis on its own line: a command may end with a here-document.
+        Some(w) => format!("{TIMERS_SH}; echo '== harness'; ( {w}\n) 2>/dev/null; true"),
+        None => TIMERS_SH.to_string(),
+    }
+}
 
 /// A pending alarm: the `wake` note on a sleeping node.
 #[derive(Clone, Debug)]
@@ -49,13 +77,13 @@ pub fn rfc3339(t: DateTime<Utc>) -> String {
     t.to_rfc3339_opts(SecondsFormat::Secs, true)
 }
 
-/// The earliest job in a [`TIMERS_SH`] output: the next run of each crontab line after `now`, and each scheduled
-/// Hermes job's `next_run_at` (a job up to 2 minutes overdue counts: Hermes may not have run it yet).
+/// The earliest job in a [`timers_sh`] output: the next run of each crontab line after `now`, and each line of the
+/// harness's `wake_at` (a job up to 2 minutes overdue counts: the harness may not have run it yet).
 pub fn next_job(out: &str, now: DateTime<Utc>) -> Option<Job> {
-    let (mut section, mut tz, mut cron, mut hermes) = ("", None, Vec::new(), String::new());
+    let (mut section, mut tz, mut cron, mut harness) = ("", None, Vec::new(), Vec::new());
     for line in out.lines() {
         match line.trim() {
-            "== tz" | "== cron" | "== hermes" => {
+            "== tz" | "== cron" | "== harness" => {
                 section = &line.trim()[3..];
                 continue;
             }
@@ -64,21 +92,46 @@ pub fn next_job(out: &str, now: DateTime<Utc>) -> Option<Job> {
         match section {
             "tz" => tz = parse_offset(line.trim()).or(tz),
             "cron" => cron.push(line),
-            "hermes" => {
-                hermes.push_str(line);
-                hermes.push('\n');
-            }
+            "harness" => harness.push(line),
             _ => {}
         }
     }
     let tz = tz.unwrap_or_else(|| FixedOffset::east_opt(0).expect("zero offset"));
+    let since = now - chrono::Duration::seconds(120);
     let mut jobs: Vec<Job> = cron.iter().filter_map(|l| cron_job(l, tz, now)).collect();
-    jobs.extend(hermes_jobs(
-        &hermes,
-        tz,
-        now - chrono::Duration::seconds(120),
-    ));
+    jobs.extend(
+        harness
+            .iter()
+            .filter_map(|l| harness_job(l, tz))
+            .filter(|j| j.at >= since),
+    );
     jobs.into_iter().min_by_key(|j| j.at)
+}
+
+/// One line of a harness's `wake_at` output: `TIME [what]`, the time in RFC 3339, Unix seconds or milliseconds, or a
+/// local time without a zone (the machine's).
+fn harness_job(line: &str, tz: FixedOffset) -> Option<Job> {
+    let line = line.trim();
+    let (time, what) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
+    let at = if !time.is_empty() && time.bytes().all(|b| b.is_ascii_digit()) {
+        let n: i64 = time.parse().ok()?;
+        if n > 100_000_000_000 {
+            DateTime::from_timestamp_millis(n)?
+        } else {
+            DateTime::from_timestamp(n, 0)?
+        }
+    } else {
+        parse_time(time, tz)?
+    };
+    let what = what.trim();
+    Some(Job {
+        at,
+        what: if what.is_empty() {
+            "a scheduled job of the harness".into()
+        } else {
+            what.chars().take(80).collect()
+        },
+    })
 }
 
 /// `date +%z`: `+0100`, `-0530`.
@@ -122,31 +175,6 @@ fn cron_job(line: &str, tz: FixedOffset, now: DateTime<Utc>) -> Option<Job> {
     })
 }
 
-/// Hermes's `~/.hermes/cron/jobs.json`: `{"jobs": [...]}`, each enabled, scheduled job with its `next_run_at`.
-fn hermes_jobs(text: &str, tz: FixedOffset, since: DateTime<Utc>) -> Vec<Job> {
-    let Ok(v) = serde_json::from_str::<Value>(text) else {
-        return Vec::new();
-    };
-    let jobs = v.get("jobs").unwrap_or(&v);
-    jobs.as_array()
-        .into_iter()
-        .flatten()
-        .filter(|j| {
-            j["enabled"] != false
-                && !matches!(j["state"].as_str(), Some("paused" | "completed" | "error"))
-                && j["paused_at"].is_null()
-        })
-        .filter_map(|j| {
-            let at = parse_time(j["next_run_at"].as_str()?, tz)?;
-            let name = j["name"].as_str().or(j["id"].as_str()).unwrap_or("?");
-            (at >= since).then(|| Job {
-                at,
-                what: format!("Hermes job {name:?}"),
-            })
-        })
-        .collect()
-}
-
 /// RFC 3339, or a time without a zone in `tz`.
 fn parse_time(s: &str, tz: FixedOffset) -> Option<DateTime<Utc>> {
     if let Ok(t) = DateTime::parse_from_rfc3339(s) {
@@ -179,6 +207,7 @@ pub async fn next_wake(
     pool: &Pool,
     sandbox: &str,
     sid: &str,
+    wake_at: Option<&str>,
 ) -> Option<(DateTime<Utc>, String)> {
     let asked = app
         .live
@@ -187,7 +216,7 @@ pub async fn next_wake(
         .get(sid)
         .and_then(|l| l.wake_at);
     let job = match pool
-        .exec(sandbox, TIMERS_SH, &json!({}), Some("/"), 30)
+        .exec(sandbox, &timers_sh(wake_at), &json!({}), Some("/"), 30)
         .await
     {
         Ok(r) => next_job(&r.stdout, Utc::now()),
@@ -405,7 +434,7 @@ mod tests {
     fn crontab_lines() {
         let now = t("2026-11-25T10:00:30Z");
         let out = "== tz\n+0100\n== cron\n# DO NOT EDIT THIS FILE\nMAILTO=\"\"\n@reboot /bin/x\n\
-                   30 12 * * * /usr/bin/report\n*/15 * * * * sh /root/poll.sh\n== hermes\n";
+                   30 12 * * * /usr/bin/report\n*/15 * * * * sh /root/poll.sh\n== harness\n";
         // */15 in +0100: 11:15 local = 10:15 UTC, before 12:30 local.
         let j = next_job(out, now).unwrap();
         assert_eq!(j.at, t("2026-11-25T10:15:00Z"));
@@ -416,23 +445,55 @@ mod tests {
     }
 
     #[test]
-    fn hermes_jobs_json() {
+    fn harness_lines() {
         let now = t("2026-11-25T10:00:00Z");
-        let jobs = r#"{"jobs": [
-            {"name": "paused one", "enabled": false, "next_run_at": "2026-11-25T10:01:00+00:00"},
-            {"name": "done", "state": "completed", "next_run_at": "2026-11-25T10:02:00+00:00"},
-            {"name": "summary", "state": "scheduled", "next_run_at": "2026-11-25T11:30:00.123456+01:00"},
-            {"name": "stale", "state": "scheduled", "next_run_at": "2026-11-25T09:00:00+00:00"},
-            {"name": "later", "state": "scheduled", "next_run_at": "2026-11-25T12:00:00"}
-        ], "updated_at": "2026-11-25T10:00:00+00:00"}"#;
-        let out = format!("== tz\n+0000\n== cron\n== hermes\n{jobs}\n");
-        let j = next_job(&out, now).unwrap();
+        let out = "== tz\n+0000\n== cron\n== harness\n\
+                   2026-11-25T11:30:00.123456+01:00 Hermes job \"summary\"\n\
+                   2026-11-25T09:00:00+00:00 stale\n\
+                   1795608000000 OpenClaw job \"brief\"\n\
+                   not-a-time ignored\n";
+        let j = next_job(out, now).unwrap();
         assert_eq!(j.at, t("2026-11-25T10:30:00.123456Z"));
         assert_eq!(j.what, "Hermes job \"summary\"");
-        // A time without a zone is the machine's.
-        let one = r#"{"jobs": [{"id": "x1", "next_run_at": "2026-11-25T12:00:00"}]}"#;
-        let out = format!("== tz\n-0130\n== hermes\n{one}");
-        assert_eq!(next_job(&out, now).unwrap().at, t("2026-11-25T13:30:00Z"));
+        // Unix milliseconds and seconds.
+        let ms = "== harness\n1795608000000 OpenClaw job\n";
+        assert_eq!(next_job(ms, now).unwrap().at, t("2026-11-25T12:00:00Z"));
+        let secs = "== harness\n1795608000\n";
+        let j = next_job(secs, now).unwrap();
+        assert_eq!(
+            (j.at, j.what.as_str()),
+            (t("2026-11-25T12:00:00Z"), "a scheduled job of the harness")
+        );
+        // A time without a zone is the machine's; a job up to 2 minutes overdue counts.
+        assert_eq!(
+            next_job("== tz\n-0130\n== harness\n2026-11-25T12:00:00 x\n", now)
+                .unwrap()
+                .at,
+            t("2026-11-25T13:30:00Z")
+        );
+        assert_eq!(
+            next_job("== harness\n2026-11-25T09:59:00Z late\n", now)
+                .unwrap()
+                .what,
+            "late"
+        );
+        assert_eq!(timers_sh(None), TIMERS_SH);
+        // A hermes node from before `wake_at` gets the script inline.
+        let mut h: ooz_types::Harness = serde_json::from_value(json!({"command": "x",
+            "deliver": "exec python3 /opt/ooz/hermes-deliver.py"}))
+        .unwrap();
+        assert!(
+            wake_command(&h)
+                .is_some_and(|w| w.contains("<<'OOZ_WAKE'") && w.contains("next_run_at"))
+        );
+        h.wake_at = Some("cat /jobs".into());
+        assert_eq!(wake_command(&h).as_deref(), Some("cat /jobs"));
+        h.deliver = None;
+        h.wake_at = None;
+        assert_eq!(wake_command(&h), None);
+        assert!(
+            timers_sh(Some("cat /x")).ends_with("echo '== harness'; ( cat /x\n) 2>/dev/null; true")
+        );
     }
 
     #[test]

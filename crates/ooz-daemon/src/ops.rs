@@ -1209,11 +1209,28 @@ async fn monitor(
                 },
                 Err(_) => ("", ""),
             };
-            let soon = crate::alarm::next_job(timers, chrono::Utc::now()).filter(|j| {
+            let due_soon = |j: &crate::alarm::Job| {
                 j.at - chrono::Duration::seconds(crate::alarm::LEAD_S)
                     < chrono::Utc::now() + chrono::Duration::seconds(60)
-            });
+            };
+            let mut soon = crate::alarm::next_job(timers, chrono::Utc::now()).filter(due_soon);
             let idle = probe.is_ok() && quiet.idle(machine);
+            // The harness's own jobs only now that it would sleep: its `wake_at` may start a program.
+            if idle
+                && soon.is_none()
+                && let Some(w) = crate::alarm::wake_command(&node.harness)
+                && let Ok(r) = pool
+                    .exec(
+                        &sandbox,
+                        &crate::alarm::timers_sh(Some(&w)),
+                        &json!({}),
+                        Some("/"),
+                        30,
+                    )
+                    .await
+            {
+                soon = crate::alarm::next_job(&r.stdout, chrono::Utc::now()).filter(due_soon);
+            }
             if let Some(j) = soon.filter(|_| idle) {
                 if quiet.told != Some(j.at) {
                     tracing::info!(
@@ -1372,7 +1389,14 @@ async fn finish(
     }
     // A sleeping agent's alarm, read from the machine before it freezes.
     let wake = if reason == StopReason::Sleep {
-        crate::alarm::next_wake(app, pool, &sandbox, sid).await
+        crate::alarm::next_wake(
+            app,
+            pool,
+            &sandbox,
+            sid,
+            crate::alarm::wake_command(&from.harness).as_deref(),
+        )
+        .await
     } else {
         None
     };

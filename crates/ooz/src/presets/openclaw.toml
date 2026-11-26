@@ -1,0 +1,26 @@
+# Built-in harness `openclaw`: OpenClaw 2026.11.10 (openclaw/openclaw), a personal assistant that keeps running, as a
+# daemon harness like hermes: `openclaw gateway run` decides by itself when to call the model; its OpenAI-compatible
+# chat endpoint on localhost is its channel. Installed with npm on the official Node.js 24.22.1 (OpenClaw needs Node
+# 24.16+), pinned. Its model goes through the relay as an OpenAI Chat provider (/root/.openclaw/openclaw.json, written
+# at every session). It needs about 2 GiB of memory for itself (E2B: [backends.e2b] memory_mb = 4096).
+source = "https://openclaw.ai"
+version = "2026.11.10"
+install = '''command -v curl >/dev/null || { apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends curl ca-certificates >/dev/null; }; case "$(uname -m)" in x86_64|amd64) A=x64;; aarch64|arm64) A=arm64;; *) echo "Node.js has no build for $(uname -m)" >&2; exit 1;; esac; curl -fsSL "https://nodejs.org/dist/v24.22.1/node-v24.22.1-linux-$A.tar.gz" | tar -xz -C /opt && N=/opt/node-v24.22.1-linux-$A/bin && ln -sf $N/node /usr/local/bin/node && ln -sf $N/npm /usr/local/bin/npm && npm install -g openclaw@2026.11.10 --allow-scripts=openclaw > /var/log/openclaw-install.log 2>&1 || { tail -30 /var/log/openclaw-install.log; exit 1; }; ln -sf $N/openclaw /usr/local/bin/openclaw && openclaw --version'''
+command = "sh /opt/ooz/openclaw-start.sh"
+# It keeps running: after 5 quiet minutes ooz puts it to sleep with the machine's memory.
+sleep_after = "5m"
+# Its channel: a message to the agent goes to the gateway's chat endpoint (one OpenClaw session per ooz thread), and
+# its answer comes back as a reply.
+deliver = "node /opt/ooz/openclaw-deliver.mjs"
+# Its scheduled jobs (`openclaw automations list`; Memory Dreaming at 03:00 by default), for the alarm. The command
+# runs without the harness's environment, so it brings what the CLI needs: HOME and the gateway's token.
+wake_at = 'HOME=/root OPENCLAW_OFFLINE=1 OPENCLAW_GATEWAY_TOKEN=$(cat /root/.openclaw/ooz-gateway-token 2>/dev/null) openclaw automations list --all --json 2>/dev/null | node /opt/ooz/openclaw-wake.mjs'
+
+[env]
+# No update checks, telemetry or tool downloads: the machine talks to the proxy only.
+OPENCLAW_OFFLINE = "1"
+OPENCLAW_NO_AUTO_UPDATE = "1"
+# The session token reaches OpenClaw only through its ooz provider (the relay): its bundled OpenAI and Anthropic
+# features would otherwise send it to api.openai.com or api.anthropic.com.
+OPENAI_API_KEY = ""
+ANTHROPIC_AUTH_TOKEN = ""

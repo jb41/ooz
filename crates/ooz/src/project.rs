@@ -52,6 +52,28 @@ pub const PRESETS: &[Preset] = &[
         )],
     },
     Preset {
+        name: "openclaw",
+        harness: include_str!("presets/openclaw.toml"),
+        files: &[
+            (
+                "/root/.openclaw/openclaw.json",
+                include_str!("presets/openclaw.json"),
+            ),
+            (
+                "/opt/ooz/openclaw-start.sh",
+                include_str!("presets/openclaw-start.sh"),
+            ),
+            (
+                "/opt/ooz/openclaw-deliver.mjs",
+                include_str!("presets/openclaw-deliver.mjs"),
+            ),
+            (
+                "/opt/ooz/openclaw-wake.mjs",
+                include_str!("presets/openclaw-wake.mjs"),
+            ),
+        ],
+    },
+    Preset {
         name: "hermes",
         harness: include_str!("presets/hermes.toml"),
         files: &[
@@ -62,6 +84,10 @@ pub const PRESETS: &[Preset] = &[
             (
                 "/opt/ooz/hermes-deliver.py",
                 include_str!("presets/hermes-deliver.py"),
+            ),
+            (
+                "/opt/ooz/hermes-wake.py",
+                include_str!("presets/hermes-wake.py"),
             ),
         ],
     },
@@ -258,6 +284,8 @@ pub struct HarnessCfg {
     pub sleep_after: Option<String>,
     /// A shell command that hands one message to the running harness and prints its answer.
     pub deliver: Option<String>,
+    /// A shell command that prints the harness's scheduled jobs, one `TIME [what]` line each, for the alarm.
+    pub wake_at: Option<String>,
 }
 
 #[derive(Deserialize, Clone)]
@@ -299,6 +327,7 @@ pub struct HarnessSpec {
     pub files: Vec<FileSpec>,
     pub sleep_after_s: Option<u64>,
     pub deliver: Option<String>,
+    pub wake_at: Option<String>,
 }
 
 pub struct JudgeSpec {
@@ -366,6 +395,7 @@ fn merge_harness(base: HarnessCfg, over: HarnessCfg) -> HarnessCfg {
         files: BTreeMap::new(),
         sleep_after: over.sleep_after.or(base.sleep_after),
         deliver: over.deliver.or(base.deliver),
+        wake_at: over.wake_at.or(base.wake_at),
     }
 }
 
@@ -898,6 +928,7 @@ impl Project {
         Ok(HarnessSpec {
             sleep_after_s,
             deliver: h.deliver.filter(|d| !d.trim().is_empty()),
+            wake_at: h.wake_at.filter(|d| !d.trim().is_empty()),
             name: label,
             source: h.source,
             version: h.version,
@@ -1093,7 +1124,11 @@ sleep_after = "10m"
         let paths: Vec<&str> = h.files.iter().map(|f| f.path.as_str()).collect();
         assert_eq!(
             paths,
-            ["/opt/ooz/hermes-start.sh", "/opt/ooz/hermes-deliver.py"]
+            [
+                "/opt/ooz/hermes-start.sh",
+                "/opt/ooz/hermes-deliver.py",
+                "/opt/ooz/hermes-wake.py"
+            ]
         );
     }
 

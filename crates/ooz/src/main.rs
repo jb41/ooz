@@ -509,7 +509,7 @@ struct CreateArgs {
     /// Where machines run: a built-in backend or a [backends.NAME] (`ooz backend ls`) [default: defaults.backend]
     #[arg(long, help_heading = "World")]
     backend: Option<String>,
-    /// Harness: built-in (mini-swe-agent, claude-code, codex, pi, hermes), [harnesses.NAME] or a TOML file [default: defaults.harness]
+    /// Harness: built-in (mini-swe-agent, claude-code, codex, pi, hermes, openclaw), [harnesses.NAME] or a TOML file [default: defaults.harness]
     #[arg(long, value_name = "NAME|FILE", help_heading = "Harness")]
     harness: Option<String>,
     /// Install command, instead of --harness
@@ -700,6 +700,9 @@ impl Client {
         }
         if let Some(d) = h.deliver {
             v["deliver"] = json!(d);
+        }
+        if let Some(w) = h.wake_at {
+            v["wake_at"] = json!(w);
         }
         Ok(v)
     }

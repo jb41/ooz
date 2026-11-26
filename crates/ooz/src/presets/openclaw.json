@@ -1,0 +1,33 @@
+// Written by ooz at every session (built-in harness `openclaw`). Settings of your own: a [harnesses.openclaw] table
+// in ooz.toml with `files` that replace this one (`ooz help harnesses`).
+{
+  // The gateway on localhost only, with a token (made once per machine in /root/.openclaw/ooz-gateway-token), and its
+  // OpenAI-compatible chat endpoint on: the channel ooz delivers messages through.
+  gateway: {
+    mode: "local", bind: "loopback", port: 18789,
+    auth: { mode: "token", token: "${OPENCLAW_GATEWAY_TOKEN}" },
+    http: { endpoints: { chatCompletions: { enabled: true } } },
+  },
+  // The model: the relay as an OpenAI Chat provider; ooz routes every call to the node's model.
+  models: {
+    mode: "replace",
+    providers: {
+      ooz: {
+        baseUrl: "${OPENAI_BASE_URL}", api: "openai-completions",
+        apiKey: { source: "env", provider: "default", id: "OOZ_SESSION_TOKEN" },
+        models: [{ id: "ooz", name: "the node's model (ooz routes it)" }],
+      },
+    },
+  },
+  // No first-run ritual (it asks a person for a name and an avatar); no approvals and no sandbox of its own (its
+  // defaults, pinned): the machine is the sandbox. Approvals back on: tools.exec.mode "ask".
+  agents: { defaults: { model: { primary: "ooz/ooz" }, skipBootstrap: true, sandbox: { mode: "off" } } },
+  tools: { exec: { host: "gateway", mode: "full", strictInlineEval: false } },
+  // Memory search would compute embeddings at OpenAI; the browser needs Chromium, which the image lacks.
+  memory: { search: { provider: "none" } },
+  browser: { enabled: false },
+  // No update checks, statistics or network discovery.
+  update: { checkOnStart: false },
+  telemetry: { enabled: false },
+  discovery: { mdns: { mode: "off" } },
+}

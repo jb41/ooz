@@ -89,6 +89,16 @@ lines between them. The node is what matters most.
   harness (Claude Code) on Claude goes through untouched; a Messages harness on any other model is translated to Chat
   and back, so a cheap model can run under Claude Code. Records stay OpenAI Chat. Anthropic's answers carry tokens by
   kind but no cost, so the cost comes from `[prices]`, with `cache_write` for cache writes (default 1.25 × input).
+- The `openclaw` harness and `wake_at` as built (Michał 2026-11-26): OpenClaw 2026.11.10, not the slower
+  `extended-stable` line agreed first: 2026.10.34 still runs a heartbeat, an agent turn every 30 minutes by default,
+  which would wake a sleeping agent 48 times a day, while 2026.11.10 has none unless its wizard creates it. On the
+  official Node.js 24.22.1 from npm (no standalone binary exists). Left out from its defaults, agreed: the first-run
+  ritual, memory search (embeddings at OpenAI would get the session token), the browser (Chromium), update checks,
+  statistics, discovery; kept: Memory Dreaming at 03:00, for which the agent wakes. Its channel is the gateway's
+  OpenAI-compatible chat endpoint (`user` = the ooz thread). The harness key `wake_at` replaces the daemon's own
+  reading of Hermes's `jobs.json`: each harness prints its scheduled jobs (`TIME [what]` lines), so the daemon has no
+  code for one harness; it runs only when the agent is about to sleep, since OpenClaw's CLI takes a second of CPU
+  that would make every quiet check look busy.
 - `ooz harness test NAME` as built (Michał 2026-11-26): real sessions with one harness, step by step, like
   `ooz provider test` and `ooz backend test`. It runs the ooz commands a person would, so it checks the harness and
   the wiring around it together. Its checks are about ooz, not the model: a file the task's command wrote, the note

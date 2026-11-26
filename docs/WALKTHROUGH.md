@@ -279,6 +279,20 @@ Copies of the same Hermes: with it asleep, `ooz fork hermes-1 -n 2 --label try` 
 (ask about something you told it before the fork). Inside, `ooz-bridge fork -n 2 --label more` copies a running
 Hermes while it goes on: the command prints `the original; copies: …` there and `copy 1 of 2` in a copy.
 
+## Try: OpenClaw, an assistant that keeps running
+
+Like Hermes above (on E2B give machines 4 GiB: `[backends.e2b] memory_mb = 4096`):
+
+```sh
+ooz create --harness openclaw --label oc     # OpenClaw 2026.11.10 on Node.js 24, ~1-2 min
+ooz run oc -d
+ooz post @oc "Schedule a one-time job in 7 minutes that appends the date to /root/ran.txt." --wait
+ooz sleep <session>; ooz wait <session>       # `wakes` = 90 s before the job: its `wake_at` read the job
+```
+
+It wakes by itself before the job, runs it and sleeps again after 5 quiet minutes; `ooz diff` of the two nodes shows
+`/root/ran.txt`.
+
 ## Try: Claude Code, on Claude and on a cheap model
 
 ```sh

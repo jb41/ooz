@@ -114,11 +114,11 @@ commit, into `/root/.hermes`; `git` and `curl` are installed first when the imag
 - approvals: off (`HERMES_YOLO_MODE=1`): the machine is a sandbox and nobody is there to approve, so Hermes runs every
   command it decides on, the ones it calls dangerous too (with approvals on, those wait 5 minutes and are refused);
 - the clock: `HERMES_TIMEZONE=UTC`; set yours with `ooz run -e HERMES_TIMEZONE=Europe/Warsaw`;
-- its scheduled jobs: `~/.hermes/cron/jobs.json` (`hermes cron list`).
+- its scheduled jobs: `~/.hermes/cron/jobs.json` (`hermes cron list`), which its `wake_at` prints for the alarm.
 
 It keeps running, so it sleeps by itself (`sleep_after = "5m"` in the preset): after 5 quiet minutes (below) the
 daemon freezes its disk and memory, and its `--timeout`, its budget or the backend's longest time awake put it to
-sleep instead of stopping it. It wakes 90 s before its next scheduled job (`jobs.json`), so the job runs on time.
+sleep instead of stopping it. It wakes 90 s before its next scheduled job (`wake_at`, below), so the job runs on time.
 
 It needs about 2 GiB of machine memory: on E2B `[backends.e2b] memory_mb = 2048`. A `[harnesses.hermes]` table in
 `ooz.toml` completes the built-in one (the keys it gives win, `env` and `files` merge). Approvals back on (Hermes
@@ -134,6 +134,38 @@ ooz create --harness hermes --label hermes-1   # then: ooz run hermes-1 -d; ooz 
 S=$(ooz run hermes-1 -d -q --timeout 2h -e HERMES_TIMEZONE=Europe/Warsaw)
 ooz sleep $S          # disk and memory freeze into a node; the label moves to it (backends that keep memory)
 ooz run hermes-1 -d   # wakes it: the same Hermes process, its memory and conversations, a new session and token
+```
+
+## Built in: `openclaw`
+
+OpenClaw 2026.11.10 (openclaw/openclaw), a personal assistant that keeps running, a daemon harness like hermes:
+`openclaw gateway run` decides by itself when to call the model, runs its scheduled jobs (automations) and keeps its
+memory. Installed with npm on the official Node.js 24.22.1 (OpenClaw needs 24.16+; about 650 MB, a minute or two),
+pinned; `curl` is installed first when the image lacks it.
+
+- the model: `/root/.openclaw/openclaw.json`, written at every session, makes the relay its OpenAI Chat provider
+  `ooz` (the session token as its key), so it runs on any model;
+- the channel: the gateway's OpenAI-compatible chat endpoint on `127.0.0.1:18789`, with a token made once per machine
+  (`/root/.openclaw/ooz-gateway-token`). `ooz post @openclaw-1 "…"` reaches it through `deliver`: one OpenClaw session
+  per ooz thread, the `ooz-bridge` line as its system message, the answer printed (`--wait`);
+- approvals: off and no sandbox of its own (its defaults, pinned: `tools.exec.mode "full"`); `"ask"` turns them on,
+  and with nobody to ask a command waiting for approval is refused;
+- its scheduled jobs: `openclaw automations list`; by default one, Memory Dreaming at 03:00 (it consolidates its
+  memory with a model call), and the agent wakes for it like for any job (`wake_at`, below);
+- left out from its defaults: the first-run ritual (it asks a person for a name and an avatar), memory search (it
+  computes embeddings at OpenAI), the browser (it needs Chromium), update checks, statistics and network discovery;
+  the session token is kept out of its environment, so its bundled OpenAI and Anthropic features cannot send it
+  anywhere but the relay;
+- started from a node that holds only the disk (a stopped session, the docker backend), it releases the state lock
+  of the gateway that ran when the machine froze (`openclaw gateway recover-lock`) before it starts.
+
+It sleeps after 5 quiet minutes like hermes. It needs about 2 GiB of memory for itself: on E2B
+`[backends.e2b] memory_mb = 4096`. Its config is written at every session; settings of your own go in a
+`[harnesses.openclaw]` table whose `files` replace `/root/.openclaw/openclaw.json`.
+
+```sh
+ooz create --harness openclaw --label openclaw-1      # ~1-2 min
+ooz run openclaw-1 -d; ooz post @openclaw-1 "What can you do?" --wait
 ```
 
 ## Checking a harness: `ooz harness ls`, `ooz harness test`
@@ -230,8 +262,8 @@ so the memory is kept. On a backend without memory snapshots it ends as before. 
 been quiet.
 
 A sleeping agent wakes by itself on its alarm. Just before the freeze the daemon reads the machine's timers: the user
-crontabs (what `crontab -e` writes) and Hermes's scheduled jobs (`/root/.hermes/cron/jobs.json`). It wakes the
-machine 90 s before the earliest job, because cron needs up to a minute after a wake. An agent can also ask to sleep
+crontabs (what `crontab -e` writes) and the harness's own scheduled jobs, which its `wake_at` command prints (below).
+It wakes the machine 90 s before the earliest job, because cron needs up to a minute after a wake. An agent can also ask to sleep
 until a time with `ooz-bridge sleep --until TIME` (`ooz-bridge help sleep`). `ooz ls` shows `asleep: disk+memory,
 wakes in 42m (16:58:30)`. The woken session gets the limits of the session that slept, and the agent's label moves on
 as with `ooz run`. Running the node yourself before then wakes it at once and drops the alarm. An alarm missed while
@@ -256,6 +288,17 @@ command for each message in order, at most 10 minutes each, and the answer comes
 (`ooz post --wait` prints it; `ooz log` shows it), an error as a reply that says so. While it runs, the machine counts
 as busy. An answer through a channel wakes no one, so two agents never answer each other forever. A harness without
 `deliver` reads its messages itself (`ooz-bridge inbox`) and is not woken by them.
+
+A harness with scheduled jobs of its own sets `wake_at`: a shell command, run in the machine just before it sleeps,
+that prints one line per job, `TIME [what]`, the time in RFC 3339, Unix seconds or milliseconds, or a local time
+without a zone (the machine's). The agent wakes 90 s before the earliest; a job up to 2 minutes overdue still counts.
+It runs as root from `/`, without the harness's environment (set what it needs in the command), and only when the
+agent is about to sleep, so it may start a program (the built-in `openclaw` asks its CLI):
+
+```toml
+[harnesses.my-agent]
+wake_at = "my-agent jobs --next --format unix"     # 1795748400 nightly report
+```
 
 A message can also come from outside ooz: `ooz webhook create @my-agent mail` prints a URL, and anything that can make
 an HTTP request rings the agent with `curl -d 'new mail from acme' URL`, as if you had posted the message

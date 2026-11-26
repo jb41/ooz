@@ -1092,6 +1092,11 @@ fn alarm(p: &Project, n0: &str) {
         p.json(&["wait", session]);
     };
 
+    // A node whose harness has scheduled jobs (`wake_at`: the built-in hermes's script).
+    let r = p.json(&["fork", n0, "--harness", "timers", "--task", "true"]);
+    let n0 = r[0]["node"].as_str().expect("a node").to_string();
+    let n0 = n0.as_str();
+
     // A Hermes job 95 s from now: the alarm rings 90 s before it.
     let due = chrono::Utc::now() + chrono::Duration::seconds(95);
     let jobs = format!(
@@ -2304,6 +2309,12 @@ command = 'sh -c "$OOZ_TASK"'
 sleep_after = "2s"
 deliver = 'read -r t; case "$t" in *FAIL*) echo boom >&2; exit 3;; esac; printf "got: %s from %s in %s" "$t" "$OOZ_MSG_FROM" "$OOZ_MSG_THREAD"'
 
+# A harness with scheduled jobs: the built-in hermes's `wake_at` script, reading a jobs.json in the fake machine.
+[harnesses.timers]
+command = 'sh -c "$OOZ_TASK"'
+sleep_after = "1h"
+wake_at = 'python3 {wake} ./root/.hermes/cron/jobs.json'
+
 
 [judges.j]
 files = ["score.sh"]
@@ -2342,7 +2353,8 @@ params = {{ provider = {{ order = ["fakeprov/fp8"], allow_fallbacks = false }} }
 [prices]
 "up/nocost" = {{ input = 20000, output = 40000 }}
 "#,
-            exe = exe.display()
+            exe = exe.display(),
+            wake = concat!(env!("CARGO_MANIFEST_DIR"), "/src/presets/hermes-wake.py"),
         );
         std::fs::write(root.join("ooz.toml"), toml).unwrap();
         std::fs::write(root.join(".env"), "FAKE_UPSTREAM_KEY=fk-test-123\n").unwrap();

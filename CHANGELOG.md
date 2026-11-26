@@ -22,6 +22,10 @@ release, the commit and when it was built. How releases are made: docs/DECISIONS
   approvals or Codex's own sandbox (`[harnesses.codex] env = { CODEX_SANDBOX = "workspace-write" }` turns it on).
 - Built-in harness `pi`: pi 1.6.1 (Mario Zechner's minimal coding agent: four tools, a 2k-token system prompt)
   one-shot (`pi --mode json`) on any model through the proxy's OpenAI Chat endpoint.
+- Built-in harness `openclaw`: OpenClaw 2026.11.10, a personal assistant that keeps running (a daemon harness like
+  hermes): messages through its gateway's chat endpoint, sleep and wake with its memory, its scheduled jobs wake it.
+- Harness key `wake_at`: a command that prints the harness's own scheduled jobs (`TIME [what]` lines) for the alarm;
+  the built-in hermes now reads its `jobs.json` through it instead of the daemon.
 - `ooz harness ls` and `ooz harness test NAME`: the harnesses with their version, kind and API, and a check of one
   with real sessions, step by step (task, file, ooz-bridge, record; for a harness that keeps running also a message,
   sleep, wake and a copy).

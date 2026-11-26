@@ -147,6 +147,11 @@ pub struct Harness {
     /// message to the agent wakes it (M2.md, step 7).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deliver: Option<String>,
+    /// When the harness's own scheduled jobs run: a shell command run in the machine just before it sleeps, printing
+    /// one line per job, `TIME [what]` (RFC 3339, Unix seconds or milliseconds, or a local time without a zone). The
+    /// alarm wakes the agent 90 s before the earliest (M2.md, step 6).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wake_at: Option<String>,
 }
 
 /// `90`, `90s`, `30m`, `1h`, `1h30m` → seconds.

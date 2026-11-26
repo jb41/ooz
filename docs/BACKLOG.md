@@ -75,13 +75,8 @@ on a provider), which keeps their encrypted reasoning between turns; the model's
 
 Two more built-in harnesses after Claude Code and Codex, each as its authors ship it plus the ooz wiring:
 - **pi**: built 2026-11-26 (`ooz help harnesses`; `ooz harness test pi` passes on Docker and E2B).
-- **OpenClaw**: a personal assistant that runs all the time (`openclaw/openclaw`, MIT, Node 22+), a daemon harness
-  like Hermes: a Gateway on `ws://127.0.0.1:18789` with the CLI, WebChat and chat channels (Telegram, Slack, …) as
-  clients. To check: its install without the interactive onboarding, a custom model endpoint (the relay), whether its
-  Gateway or an HTTP API can be its `deliver` channel, and that it sleeps and wakes like Hermes (`sleep_after`, its
-  scheduled jobs for the alarm). Its README warns that the agent has full access to its host: fine in a machine.
-
-Facts from a web search on 2026-11-26 (READMEs of mirrors and npm), not yet checked on an install.
+- **OpenClaw**: built 2026-11-26 (`ooz help harnesses`, DECISIONS.md "The openclaw harness and wake_at"). Later:
+  memory search with embeddings through the proxy (the proxy has no `/v1/embeddings` yet).
 
 ### Every harness tested before it counts as done (agreed 2026-11-26, Michał)
 
