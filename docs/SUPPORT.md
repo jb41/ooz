@@ -47,7 +47,7 @@ row updated here.
 
 ## Backends
 
-Checked on 2026-11-24 and 25. "Conformance" is `ooz backend test`. "Real session": the daemon and a Cloudflare tunnel
+Checked on 2026-11-24, 25 and 26. "Conformance" is `ooz backend test`. "Real session": the daemon and a Cloudflare tunnel
 (`ooz up --tunnel`), `ooz create --backend X --harness ping` (two model calls through the proxy), `ooz run`,
 `ooz fork`, `ooz judge` in a fresh copy. "Memory fork": a counter runs in the background, freeze with memory, two
 copies, the counter keeps going in both.
@@ -64,7 +64,7 @@ copies, the counter keeps going in both.
 | `vercel` | passes, 24 s | passes | no | token, team and project ids; the recipe image in the project's registry (amd64) | a snapshot stops the sandbox; the next call resumes it |
 | `boat` | passes, 169 s (a snapshot takes about 130 s) | passes | no | the $20 plan, past the trial | Docker-in-VM; Docker's data lives in /srv/ooz because boat's snapshots do not keep /var/lib/docker |
 | `instabox` | passes, 208 s | passes, but slowly (below) | no | a paid plan (the free one allows one machine) | Docker-in-VM |
-| `blaxel` | passes up to freeze | – | – | snapshots and fork enabled for the workspace (private preview; asked by email 2026-11-24) | |
+| `blaxel` | passes, 16 s (2026-11-26; a freeze 0.4-0.8 s, two copies that answer commands 2.6-3.2 s) | passes | yes (also sleep and wake, `ooz-bridge fork` from inside) | snapshots and fork enabled for the workspace (a Blaxel preview; asked by email 2026-11-24, enabled 2026-11-26) | a fresh copy once answered 502 to its first command while already `DEPLOYED`; the plugin now waits until a copy runs a command |
 
 ## Bugs the real accounts found (fixed)
 

@@ -184,7 +184,7 @@ is destroyed; the session ends with the reason `sleep`. A sleeping agent costs n
 `ooz run <node>` (or the label that moved to it) wakes it: the machine comes back with its memory, the harness and \
 its processes continue where they stopped (the same process, not a new start), and the new session gets a new \
 token and a new budget; `ooz fork <node> -n N` wakes N copies. `--task` does not apply: the harness already has \
-its task. Only backends whose machines keep memory: e2b, daytona, freestyle, morph, podman (`ooz help backends`); \
+its task. Only backends whose machines keep memory: e2b, daytona, blaxel, freestyle, morph, podman (`ooz help backends`); \
 elsewhere `ooz stop` freezes the disk.\n\n\
 A sleeping agent also wakes by itself 90 s before the next job in its crontab or in Hermes's scheduler; `ooz ls` \
 shows when (`ooz help harnesses`)."

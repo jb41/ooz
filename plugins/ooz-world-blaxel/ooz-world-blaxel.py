@@ -244,6 +244,21 @@ def wait_deployed(name, timeout=300):
         time.sleep(1)
 
 
+def wait_reachable(name, timeout=60):
+    """A fresh fork can be DEPLOYED before its sandbox API answers: the first exec then gets a 502 UPSTREAM_ERROR
+    ("could not proxy the request to the workload"; once in 13 forks on 2026-11-26). Wait until a harmless command
+    runs, so restore hands back only machines that work."""
+    deadline = time.time() + timeout
+    while True:
+        try:
+            sh(SyncSandboxInstance.get(name), "true")
+            return
+        except Exception as e:
+            if time.time() > deadline:
+                raise RpcError(PROVIDER, f"blaxel fork {name} does not answer: {e}")
+            time.sleep(1)
+
+
 def restore(p):
     need_credentials()
     n = int(p.get("n", 1))
@@ -258,6 +273,7 @@ def restore(p):
         name = machine_name(p.get("meta"))
         snap.fork(name)
         wait_deployed(name)
+        wait_reachable(name)
         SyncSandboxInstance.update_ttl(name, ttl(LIFETIME_S))
         return name
 

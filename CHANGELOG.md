@@ -8,6 +8,8 @@ release, the commit and when it was built. How releases are made: docs/DECISIONS
 
 ### Added
 
+- `blaxel` passes the conformance check and a real session (memory forks, sleep and wake, `ooz-bridge fork`) now
+  that Blaxel enabled snapshots and forks for the workspace; its copies are handed back only once they run a command.
 - `ooz-bridge relay`, the model relay: the daemon starts it in every machine before the harness, and `OPENAI_BASE_URL`
   (new variable `OOZ_RELAY_URL`) points at it on localhost. It sends each model call to the proxy with the current
   session's token (read from `/run/ooz/session.json`, which now also holds `proxy_url`), reconnects when a freeze has
@@ -15,8 +17,8 @@ release, the commit and when it was built. How releases are made: docs/DECISIONS
   has no relay (nodes made before this) talk to the proxy directly, as before.
 - `ooz sleep <session>`: the machine's disk and memory freeze into a node (`asleep: disk+memory` in `ooz show` and
   `ooz ls`) and the session ends with the reason `sleep`; `ooz run <node>` wakes it: the same processes continue where
-  they stopped, in a new session with a new token and budget. Backends that keep memory (e2b, daytona, freestyle,
-  morph, podman); elsewhere it answers `unsupported` (exit code 9).
+  they stopped, in a new session with a new token and budget. Backends that keep memory (e2b, daytona, blaxel,
+  freestyle, morph, podman); elsewhere it answers `unsupported` (exit code 9).
 - Forks of a live agent: `ooz fork NODE -n N --label NAME` makes each copy an agent (NAME-1 … NAME-N, like `docker
   compose --scale`); from a sleeping agent the copies continue the same process. `ooz-bridge fork [-n N] [--label
   NAME]` lets the agent copy itself while it runs; the command returns in the original and in each copy (`copy K of
