@@ -2,7 +2,8 @@
 
 A harness is the program that runs the agent loop inside the machine: mini-swe-agent, Claude Code, Hermes, your own
 script. ooz installs it once at `ooz create`, then runs its `command` at every session and waits for it to exit.
-The harness talks to the model through the ooz proxy with plain OpenAI-style calls; it needs no ooz code.
+The harness talks to the model through the ooz proxy with plain OpenAI-style calls, or Anthropic-style ones (Claude
+Code); it needs no ooz code.
 
 ## Built in: `mini-swe-agent`
 
@@ -15,6 +16,36 @@ The default (`defaults.harness`). mini-swe-agent 2.4.6, installed into `/opt/min
 
 A `[harnesses.mini-swe-agent]` table in `ooz.toml` completes the built-in one, like `compose.override.yaml`: the
 keys it gives win, `env` and `files` merge. A harness of your own goes under another name.
+
+## Built in: `claude-code`
+
+Claude Code 2.1.331 (Anthropic), installed with Anthropic's official installer pinned to that version (no Node; `curl`
+is installed first when the image lacks it, on Debian-based images), run one-shot like mini-swe-agent:
+
+- the task comes from `$OOZ_TASK`, else from `/work/TASK.md`; `claude -p` works on it until it answers, then exits;
+- the model: Claude Code speaks Anthropic's Messages API to the proxy (`ANTHROPIC_BASE_URL`, `ANTHROPIC_AUTH_TOKEN`).
+  On a Claude model (`anthropic/claude-…`) the calls go through untouched, with Anthropic's prompt caching; on any
+  other model (`openrouter/deepseek/…`) the proxy translates them, so Claude Code runs on a cheap model too. Every
+  model it asks for, the small one for background work and subagents' too, is the node's model;
+- approvals: off (`CLAUDE_PERMISSION_MODE=bypassPermissions`, passed to `--permission-mode`): the machine is a
+  sandbox and nobody is there to approve, so in `-p` mode any action that asks would be refused;
+- no telemetry, error reports or update checks: the machine talks to the proxy only;
+- its log: the stream-json events on the session's stdout (`ooz cat` of `made_by.stop.data.stdout` in
+  `ooz show <node>`); its transcript stays on the node's disk under `/root/.claude/projects`. The `total_cost_usd`
+  Claude Code prints is at Claude's prices whatever the model; the session's real cost is in `ooz ps`.
+
+Approvals back on (Claude Code's own permission modes; in `-p` mode an action its rules do not allow is refused):
+
+```toml
+[harnesses.claude-code]
+env = { CLAUDE_PERMISSION_MODE = "default" }
+```
+
+```sh
+ooz create --harness claude-code --model anthropic/claude-sonnet-5-5 --label cc   # ~1-2 min
+ooz run cc --task "…"
+ooz fork cc --model openrouter/deepseek/deepseek-v4.1-flash-1017 --task "…"   # the same harness on a cheap model
+```
 
 ## Built in: `hermes`
 
@@ -73,7 +104,7 @@ env = { MY_AGENT_TELEMETRY = "off", MY_AGENT_LOG = "/var/lib/ooz/my-agent-${OOZ_
 | `workdir` | the recipe's | where `command` runs |
 | `env` | `{}` | extra variables for `command`; `${OOZ_…}` inside values is filled; `OOZ_*` names are reserved |
 | `files` | `{}` | `"/path/in/machine" = "local file"`, copied at every session with `${OOZ_…}` filled |
-| `api` | `"openai-chat"` | the format the harness speaks to the proxy; only `openai-chat` today |
+| `api` | `"openai-chat"` | informational: the format the harness speaks, `openai-chat` or `anthropic-messages`; the proxy serves both |
 | `source`, `version` | `""` | informational, kept in the node |
 
 One-off harnesses without a table: `ooz create --install "pip install my-agent" --command "my-agent"`.
@@ -87,6 +118,8 @@ change existing nodes.
   current session's token) and `OPENAI_API_KEY` = this session's token. Any OpenAI SDK, LiteLLM or plain HTTP
   client works without configuration. The model name to send is `$OOZ_MODEL_NAME`; the proxy routes to the node's
   model whatever name the harness sends.
+- `ANTHROPIC_BASE_URL` (the same address without `/v1`) and `ANTHROPIC_AUTH_TOKEN` (the token), for harnesses that
+  speak Anthropic's Messages API: Claude Code and anything on Anthropic's SDKs.
 - `OOZ_TASK`, `OOZ_SESSION_ID`, `OOZ_NODE_ID` and the rest: `ooz help variables`.
 - The node's disk exactly as the previous session left it, plus the harness `files` and the session's
   `--file LOCAL:PATH` files.

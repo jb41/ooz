@@ -16,7 +16,7 @@ World:
       --backend <BACKEND>   Where machines run: a built-in backend or a [backends.NAME] (`ooz backend ls`) [default: defaults.backend]
 
 Harness:
-      --harness <NAME|FILE>  Harness: built-in (mini-swe-agent), [harnesses.NAME] or a TOML file [default: defaults.harness]
+      --harness <NAME|FILE>  Harness: built-in (mini-swe-agent, claude-code, hermes), [harnesses.NAME] or a TOML file [default: defaults.harness]
       --install <CMD>        Install command, instead of --harness
       --command <CMD>        What each session runs, instead of --harness
 

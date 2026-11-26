@@ -281,6 +281,14 @@ One exception to "as their authors ship them" (Michał, 2026-11-26): the `hermes
 5 minutes and refuse the command: the agent would stall on exactly the work it was given. `[harnesses.hermes] env =
 { HERMES_YOLO_MODE = "" }` turns approvals back on.
 
+The same for every built-in harness (Michał, 2026-11-26: "YOLO mode … w każdym harness'ie"): each preset runs without
+approvals, and its help topic shows the one setting that turns them back on. `claude-code` passes
+`CLAUDE_PERMISSION_MODE` (default `bypassPermissions`, with `IS_SANDBOX=1` since machines run as root) to
+`--permission-mode`; `[harnesses.claude-code] env = { CLAUDE_PERMISSION_MODE = "default" }` restores Claude Code's
+own rules. `mini-swe-agent` already runs with `-y`. Claude Code's preset also turns off its telemetry, error reports
+and update checks, so the machine talks to the proxy only, and points every model it asks for (the small one and
+subagents' too) at the node's model.
+
 The `mini-swe-agent` preset is mini as it comes, plus only what connects it to ooz: the proxy address and token, the
 task, mini's own step and cost limits off (ooz's budget and timeout end the session), the `ooz-bridge` lines in the
 system prompt. No tuning for a kind of task (prompt, command timeout, format-error limit), even where the c4 races

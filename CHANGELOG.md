@@ -12,6 +12,10 @@ release, the commit and when it was built. How releases are made: docs/DECISIONS
   caching, thinking; `api = "anthropic-messages"` for any provider), and harnesses that speak Messages (Claude Code)
   call the proxy at `/v1/messages` and `/v1/messages/count_tokens`, on Claude untouched or on any other model
   translated to OpenAI Chat and back. `[prices]` takes `cache_write`.
+- Built-in harness `claude-code`: Claude Code 2.1.331 one-shot (`claude -p`), on Claude with Anthropic's prompt
+  caching or on any other model through the proxy's translation, without approvals
+  (`[harnesses.claude-code] env = { CLAUDE_PERMISSION_MODE = "default" }` turns them back on). Every harness now also
+  gets `ANTHROPIC_BASE_URL` and `ANTHROPIC_AUTH_TOKEN`.
 
 - Graph reads for agents: `ooz-bridge lineage [NODE]`, `children [NODE]`, `leaves`, `verdict NODE` and `cat NODE:PATH`
   show from inside a machine what was tried, by whom, why, at what cost, how it scored and what its agent said last,

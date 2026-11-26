@@ -31,6 +31,11 @@ pub const PRESETS: &[Preset] = &[
         )],
     },
     Preset {
+        name: "claude-code",
+        harness: include_str!("presets/claude-code.toml"),
+        files: &[],
+    },
+    Preset {
         name: "hermes",
         harness: include_str!("presets/hermes.toml"),
         files: &[

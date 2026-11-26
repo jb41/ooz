@@ -1065,7 +1065,13 @@ impl Drop for Inflight {
 impl StreamState {
     fn finish(&mut self, broken: Option<String>) {
         if let Some((p, session, tok, spec, req)) = self.fin.take() {
-            let response = self.acc.response();
+            let mut response = self.acc.response();
+            // Anthropic's stream does not name who served it; OpenRouter's and others' do.
+            if response["provider"].is_null()
+                && matches!(self.conv, Conv::Msgs(_) | Conv::MsgsToChat(_))
+            {
+                response["provider"] = json!("Anthropic");
+            }
             let meta = json!({"latency_ms": self.t0.elapsed().as_millis() as u64, "ttft_ms": self.ttft, "stream": true, "broken": broken});
             tokio::spawn(async move { p.report(session, tok, spec, req, response, meta).await });
         }

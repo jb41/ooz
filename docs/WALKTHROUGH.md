@@ -279,6 +279,20 @@ Copies of the same Hermes: with it asleep, `ooz fork hermes-1 -n 2 --label try` 
 (ask about something you told it before the fork). Inside, `ooz-bridge fork -n 2 --label more` copies a running
 Hermes while it goes on: the command prints `the original; copies: …` there and `copy 1 of 2` in a copy.
 
+## Try: Claude Code, on Claude and on a cheap model
+
+```sh
+ooz create --harness claude-code --model anthropic/claude-haiku-5-5 --label cc   # Claude Code 2.1.331, ~1-2 min
+ooz run cc --task "Create /work/fib.py that prints the 30th Fibonacci number, run it, reply with the number."
+ooz fork cc --model openrouter/deepseek/deepseek-v4.1-flash-1017 --task "Run ooz-bridge whoami and reply with the budget left."
+```
+
+The first needs `ANTHROPIC_API_KEY` in `.env` and the Anthropic prices in `[prices]` (`ooz help providers`: Anthropic's
+answers carry no cost). `ooz logs` shows the calls: on Claude from the second call on most input tokens come from
+Anthropic's cache (`tok in (… cached)`); the fork runs the same Claude Code through the proxy's translation to OpenAI
+Chat. `ooz cat` of the session's stdout (`ooz show <node>`, `made_by.stop.data.stdout`) is Claude Code's stream-json
+log.
+
 ## Try: the proxy is down
 
 Stop T1, start only the daemon (`ooz up daemon`), then `ooz run csv-1`: the daemon refuses at once with

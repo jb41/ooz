@@ -1,0 +1,27 @@
+# Built-in harness `claude-code`: Claude Code 2.1.331 (Anthropic) as a one-shot agent, as Anthropic ships it plus the
+# ooz wiring. The task comes from `ooz run --task` ($OOZ_TASK), else from /work/TASK.md in the machine. Its model calls
+# go to the proxy's Messages endpoint through ANTHROPIC_BASE_URL and ANTHROPIC_AUTH_TOKEN, which the daemon sets for
+# every harness: on Claude they go through untouched, on any other model the proxy translates them.
+# Its log: the stream-json events on stdout (`ooz cat` of the session's stdout); its transcript stays on the node's disk
+# under /root/.claude/projects.
+source = "https://code.claude.com"
+version = "2.1.331"
+api = "anthropic-messages"
+install = '''command -v curl >/dev/null || { apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends curl ca-certificates >/dev/null; }; curl -fsSL https://claude.ai/install.sh | bash -s 2.1.331 > /var/log/claude-install.log 2>&1 || { tail -30 /var/log/claude-install.log; exit 1; }; ln -sf /root/.local/bin/claude /usr/local/bin/claude && claude --version'''
+command = '''T="${OOZ_TASK:-$(cat /work/TASK.md 2>/dev/null)}"; [ -n "$T" ] || { echo "no task: use ooz run --task or put /work/TASK.md in the machine" >&2; exit 2; }; exec claude -p "$T" --permission-mode "${CLAUDE_PERMISSION_MODE:-default}" --output-format stream-json --verbose --append-system-prompt "Other agents work in copies of this machine; run ooz-bridge --skill to learn how to work with them."'''
+
+[env]
+# Every model Claude Code asks for (the main one, the small one for background work, subagents) is the node's model;
+# the proxy sends each call to the node's route whatever name it carries.
+ANTHROPIC_MODEL = "${OOZ_MODEL_NAME}"
+ANTHROPIC_DEFAULT_HAIKU_MODEL = "${OOZ_MODEL_NAME}"
+CLAUDE_CODE_SUBAGENT_MODEL = "${OOZ_MODEL_NAME}"
+# No telemetry, error reports, update checks or feature-flag fetches: the machine talks to the proxy only.
+CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC = "1"
+DISABLE_UPDATES = "1"
+# No approvals: the machine is a sandbox and nobody is there to approve, so in -p mode every action that would ask
+# would be refused. [harnesses.claude-code] env = { CLAUDE_PERMISSION_MODE = "default" } turns approvals back on
+# (Claude Code's own permission modes; actions its rules do not allow are then refused). Machines run as root, where
+# Claude Code skips permissions only when it is told it runs in a sandbox.
+CLAUDE_PERMISSION_MODE = "bypassPermissions"
+IS_SANDBOX = "1"

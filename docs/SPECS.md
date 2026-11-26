@@ -99,7 +99,7 @@ env = {}                              # extra variables; OOZ_* are reserved; may
 files = {}                            # copied at every session; ${OOZ_…} inside is filled
 source = ""                           # informational: where it comes from
 version = ""                          # informational
-api = "openai-chat"                   # the format it speaks to the proxy
+api = "openai-chat"                   # informational: or "anthropic-messages" (Claude Code); the proxy serves both
 # sleep_after = "5m"                  # a harness that keeps running: quiet this long, it sleeps with the machine's memory
 # deliver = "…"                       # its channel: a command that hands one message to the running harness (text on stdin, OOZ_MSG_* set) and prints the answer; with it, messages to the agent wake it
 
@@ -162,6 +162,7 @@ The daemon sets these for every harness process, at the start of each session.
 | `OOZ_SESSION_ID` | ULID of the session | nothing |
 | `OOZ_NODE_ID` | the node the session started from | nothing |
 | `OPENAI_BASE_URL`, `OPENAI_API_KEY` | defaults: `OOZ_RELAY_URL` (else `OOZ_PROXY_URL`) and `OOZ_SESSION_TOKEN` | harness `env` may override them |
+| `ANTHROPIC_BASE_URL`, `ANTHROPIC_AUTH_TOKEN` | the same address without `/v1` and `OOZ_SESSION_TOKEN`, for harnesses on Anthropic's SDKs (Claude Code; the proxy serves `/v1/messages`) | harness `env` may override them |
 | anything else | from `harness.env` and `ooz run -e K=V` | |
 | `OOZ_MSG_ID`, `OOZ_MSG_FROM`, `OOZ_MSG_THREAD` | only for the harness's `deliver` command, per message: the message ID (an idempotency key), who sent it and where the answer goes (`@label`, `session:ID`, `user:NAME`), the first message of its `re` chain | the message |
 

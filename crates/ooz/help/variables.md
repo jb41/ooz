@@ -14,6 +14,7 @@ The daemon sets these for the harness process at the start of every session. `OO
 | `OOZ_SESSION_ID` | ULID of the session | nothing |
 | `OOZ_NODE_ID` | the node the session started from | nothing |
 | `OPENAI_BASE_URL`, `OPENAI_API_KEY` | defaults: `OOZ_RELAY_URL` (else `OOZ_PROXY_URL`) and `OOZ_SESSION_TOKEN` | harness `env` may override them |
+| `ANTHROPIC_BASE_URL`, `ANTHROPIC_AUTH_TOKEN` | the same address without `/v1` (Anthropic's SDKs add `/v1/messages`) and `OOZ_SESSION_TOKEN`, for harnesses that speak Anthropic's Messages API (Claude Code) | harness `env` may override them |
 | anything else | from harness `env` and `ooz run -e K=V` (`-e` wins) | |
 
 ```sh
@@ -32,7 +33,8 @@ deliver`, with the message text on stdin and three more:
 
 ## Filling `${…}`
 
-- In harness `files`: `${OOZ_…}`, `${OPENAI_BASE_URL}` and `${OPENAI_API_KEY}` are filled at every session.
+- In harness `files`: `${OOZ_…}`, `${OPENAI_BASE_URL}`, `${OPENAI_API_KEY}`, `${ANTHROPIC_BASE_URL}` and
+  `${ANTHROPIC_AUTH_TOKEN}` are filled at every session.
 - In harness `env` values: `${OOZ_…}` is filled.
 - Any other `${…}` stays as it is, so shell scripts keep `${HOME}`.
 - In `command`, the shell expands `$OOZ_…` itself.

@@ -955,10 +955,16 @@ async fn launch(
     } else {
         proxy_url.clone()
     };
-    // Defaults most harnesses read; the harness env may override them.
+    // Defaults most harnesses read; the harness env may override them. Anthropic's SDKs (Claude Code) add `/v1/messages`
+    // to their base URL themselves and send the token as `Authorization: Bearer`.
     let mut env = Map::new();
     env.insert("OPENAI_BASE_URL".into(), json!(model_url));
     env.insert("OPENAI_API_KEY".into(), json!(token));
+    env.insert(
+        "ANTHROPIC_BASE_URL".into(),
+        json!(model_url.trim_end_matches('/').trim_end_matches("/v1")),
+    );
+    env.insert("ANTHROPIC_AUTH_TOKEN".into(), json!(token));
     let mut vars = ooz.clone();
     for (k, v) in &node.harness.env {
         env.insert(
@@ -969,7 +975,12 @@ async fn launch(
     for (k, v) in &opts.env {
         env.insert(k.clone(), v.clone());
     }
-    for k in ["OPENAI_BASE_URL", "OPENAI_API_KEY"] {
+    for k in [
+        "OPENAI_BASE_URL",
+        "OPENAI_API_KEY",
+        "ANTHROPIC_BASE_URL",
+        "ANTHROPIC_AUTH_TOKEN",
+    ] {
         if let Some(v) = env.get(k) {
             vars.insert(k.into(), v.clone());
         }

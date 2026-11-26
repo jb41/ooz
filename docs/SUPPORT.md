@@ -34,7 +34,7 @@ from the provider's answer, or from `[prices]` in `ooz.toml`; without either, `o
 | `zai` | `glm-4.7-flash` (free) | passes | passes (3 calls) | `[prices]` | paid GLM models need a balance (429 without) |
 | `gemini` | `gemini-flash-latest` | passes | passes (2 calls) | `[prices]` | the next request must carry Gemini's `thought_signature`; the proxy and LiteLLM keep it |
 | `openai` | `gpt-5-mini` | passes | passes (2 calls) | `[prices]` | |
-| `anthropic` | `claude-haiku-5-5` | passes | passes (3 calls) | `[prices]` | through Anthropic's OpenAI compatibility layer (no prompt caching); native Messages API in the backlog |
+| `anthropic` | `claude-haiku-5-5` | passes | passes (2 calls) | `[prices]` | Anthropic's own Messages API (2026-11-26): the second call read 1503 of 1903 input tokens from the cache |
 | `together` | `openai/gpt-oss-120b` | passes | passes (7 calls) | `[prices]` | |
 | `deepseek` | – | not tested | – | `[prices]` | no key yet |
 | `fireworks` | – | not tested | – | `[prices]` | no key yet |
@@ -83,6 +83,17 @@ copies, the counter keeps going in both.
 - Daytona: a key without delete permissions left machines running; the key needs delete.
 - boat: copies came back with a fresh container; Docker's data moved to /srv/ooz and Docker restarts after a restore,
   once boat has put the kept directories back.
+
+## Harnesses
+
+A harness counts as done when real sessions pass with it (docs/BACKLOG.md). Checked on Docker:
+
+| harness | model | what passed |
+|---|---|---|
+| `mini-swe-agent` | many (table above) | one-shot tasks, judged; the races (examples/c4) |
+| `hermes` | DeepSeek V4.1 Flash (OpenRouter) | runs, sleeps with memory, wakes on alarm, message and webhook, answers, forks (docs/M2.md; also on E2B) |
+| `claude-code` | `anthropic/claude-haiku-5-5` | 2026-11-26: a task with a file and a command (5 calls, $0.0035, 4 of 5 calls read ~18k tokens from the cache; Claude Code's own cost figure matched ooz's to the cent); approvals off writes the file, `CLAUDE_PERMISSION_MODE=default` refuses it |
+| `claude-code` | `openrouter/deepseek/deepseek-v4.1-flash-1017` | 2026-11-26: the same through the proxy's translation, plus `ooz-bridge whoami` and a post to a channel (8 calls, $0.004) |
 
 ## Still open
 
