@@ -30,6 +30,8 @@ pub struct App {
     pub inboxes: Mutex<HashMap<String, crate::doorbell::Inbox>>,
     /// Live webhooks by the sha256 of their token.
     pub hooks: Mutex<HashMap<String, crate::webhooks::Hook>>,
+    /// Forks of live agents (`ooz-bridge fork`) by ID: their state, for the bridge that waits on one.
+    pub forks: Mutex<HashMap<String, Value>>,
     /// Sleeping nodes being woken right now (by an alarm or a message): one live session per agent.
     pub waking: Mutex<std::collections::HashSet<String>>,
     pub project_key: String,
@@ -139,6 +141,8 @@ pub struct Live {
     pub wake_at: Option<chrono::DateTime<chrono::Utc>>,
     /// `ooz-bridge deliver` runs in the machine: a message is being handed to the harness (not quiet).
     pub delivering: u32,
+    /// The harness process the daemon watches (set when watching starts).
+    pub proc: Option<String>,
     pub agent: Option<String>,
     pub posts: Vec<Instant>,
     /// Set when the session's end could not freeze the machine: the machine is kept and the end waits here until

@@ -150,6 +150,13 @@ A message can also come from outside ooz: `ooz webhook create @my-agent mail` pr
 an HTTP request rings the agent with `curl -d 'new mail from acme' URL`, as if you had posted the message
 (`ooz webhook --help`). The agent makes its own with `ooz-bridge webhook create`, for a listener it builds itself.
 
+A sleeping agent can be copied: `ooz fork hermes-1 -n 2 --label try` wakes two copies of the same process, agents
+`try-1` and `try-2`, each with its own token, budget and label; they answer their own messages and diverge from
+there. The agent can copy itself while it runs: `ooz-bridge fork -n 2 --label try` freezes its machine with the memory
+without stopping it and starts the copies from that moment; the command returns in the original (it lists the copies)
+and in each copy (`copy 1 of 2`), so a script branches on it. Copies are whole copies: a Hermes copy keeps Hermes's
+scheduled jobs, so each copy wakes for them and runs them.
+
 A daemon restart does not end a session: `ooz down --force`, Ctrl-C on a foreground `ooz up` or a crash leave the
 machine and its harness running (model calls fail while the proxy is down), and the next `ooz up` re-attaches it with
 its budget, calls and wall-time clock. A harness that ended meanwhile is closed as `exit` with its exit code. A

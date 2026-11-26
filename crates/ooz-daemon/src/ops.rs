@@ -276,6 +276,38 @@ pub struct ForkReq {
     pub why: Option<String>,
     /// Agent label: moved to each new node when its session ends (only sensible with n = 1).
     pub advance: Option<String>,
+    /// `ooz fork --label NAME`: each copy becomes an agent with a new label, NAME (n = 1) or NAME-1 … NAME-n.
+    #[serde(default)]
+    pub label: Option<String>,
+}
+
+/// The labels for n copies made agents: NAME alone, or NAME-1 … NAME-n (as `docker compose --scale` names
+/// containers). Refused when one exists already.
+pub(crate) fn copy_labels(
+    app: &App,
+    label: Option<&str>,
+    n: usize,
+) -> ApiResult<Vec<Option<String>>> {
+    let Some(l) = label else {
+        return Ok(vec![None; n]);
+    };
+    if l.is_empty() || l.contains(char::is_whitespace) || l.starts_with('#') {
+        return Err(ApiError::invalid(format!("{l:?} is not a label name")));
+    }
+    let names: Vec<String> = if n == 1 {
+        vec![l.to_string()]
+    } else {
+        (1..=n).map(|i| format!("{l}-{i}")).collect()
+    };
+    let st = app.store.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(taken) = names.iter().find(|x| st.label(x).is_some()) {
+        return Err(ApiError::new(
+            axum::http::StatusCode::CONFLICT,
+            "conflict",
+            format!("label {taken} exists; pick another --label"),
+        ));
+    }
+    Ok(names.into_iter().map(Some).collect())
 }
 
 /// `OOZ_*` variables come from the daemon only; refuse them from anywhere else so their origin is always known.
@@ -320,6 +352,12 @@ pub async fn fork(app: &Arc<App>, node_id: &str, req: ForkReq) -> ApiResult<Valu
             ));
         }
     }
+    let labels = copy_labels(app, req.label.as_deref(), n)?;
+    if labels[0].is_some() && req.advance.is_some() {
+        return Err(ApiError::invalid(
+            "give --label or a label to move, not both",
+        ));
+    }
     app.check_proxy_up().await?;
     let mut base = parent.clone();
     let mut fork_node = None;
@@ -356,9 +394,13 @@ pub async fn fork(app: &Arc<App>, node_id: &str, req: ForkReq) -> ApiResult<Valu
         fork_node = Some(f.id.clone());
         base = f;
     }
+    // The copies' labels point at their start node from the start, so messages reach them while they run.
+    for l in labels.iter().flatten() {
+        move_label(app, l, Some(&base.id), &app.cfg.user)?;
+    }
     let mut sessions = Vec::new();
     let mut handles = Vec::new();
-    for _ in 0..n {
+    for label in labels {
         let app = app.clone();
         let base = base.clone();
         let opts = SessionOpts {
@@ -367,7 +409,7 @@ pub async fn fork(app: &Arc<App>, node_id: &str, req: ForkReq) -> ApiResult<Valu
             files: req.files.clone(),
             stdin: req.stdin.clone(),
             limits: req.limits.clone().unwrap_or_default(),
-            advance: if n == 1 { req.advance.clone() } else { None },
+            advance: label.or_else(|| if n == 1 { req.advance.clone() } else { None }),
             why: req.why.clone(),
             by: app.cfg.user.clone(),
             trigger: holds_ram(&base).then(|| json!({"kind": "user"})),
@@ -384,6 +426,159 @@ pub async fn fork(app: &Arc<App>, node_id: &str, req: ForkReq) -> ApiResult<Valu
         }
     }
     Ok(json!({"fork_node": fork_node, "sessions": sessions}))
+}
+
+/// A fork from inside a running machine (`ooz-bridge fork`, M2.md step 9): freeze it with its memory while it goes
+/// on, write a node for that moment, and start n copies from it, each a session with its own token. Answers first and
+/// freezes a second later, because the freeze cuts the machine's connections, the call that asked for it too
+/// (DECISIONS.md, "RAM freeze on E2B works").
+pub async fn fork_live(
+    app: &Arc<App>,
+    sid: &str,
+    n: usize,
+    label: Option<String>,
+) -> ApiResult<Value> {
+    if n == 0 || n > 16 {
+        return Err(ApiError::invalid("n must be 1..16"));
+    }
+    let backend = {
+        let live = app.live.lock().unwrap_or_else(|e| e.into_inner());
+        let l = live.get(sid).ok_or_else(ApiError::unauthorized)?;
+        if l.status != "running" || l.stop_requested || l.proc.is_none() {
+            return Err(ApiError::new(
+                axum::http::StatusCode::CONFLICT,
+                "conflict",
+                format!("this session is {}, not running", l.status),
+            ));
+        }
+        l.backend.clone()
+    };
+    let pool = app.pool(&backend)?;
+    if pool.caps().await?["ram_snapshot"] != true {
+        return Err(ApiError::new(
+            axum::http::StatusCode::NOT_IMPLEMENTED,
+            "unsupported",
+            format!(
+                "this machine runs on {backend}, which keeps only the disk: it cannot be copied with its memory"
+            ),
+        ));
+    }
+    let labels = copy_labels(app, label.as_deref(), n)?;
+    app.check_proxy_up().await?;
+    let id = new_id();
+    app.forks.lock().unwrap_or_else(|e| e.into_inner()).insert(
+        id.clone(),
+        json!({"session": sid, "status": "freezing", "n": n, "labels": labels}),
+    );
+    let (app2, sid2, id2) = (app.clone(), sid.to_string(), id.clone());
+    let labels2 = labels.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        let res = copy_live(&app2, &pool, &sid2, labels2).await;
+        let sl = short_id(&sid2);
+        let state = match res {
+            Ok((node, copies)) => {
+                tracing::info!(
+                    "session {sl}: forked into {} copies from node {node} while it runs on",
+                    copies.len()
+                );
+                json!({"session": sid2, "status": "done", "node": node, "copies": copies})
+            }
+            Err(e) => {
+                tracing::warn!("session {sl}: fork failed: {}", e.message);
+                json!({"session": sid2, "status": "failed", "error": e.message})
+            }
+        };
+        app2.forks
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(id2, state);
+    });
+    Ok(json!({"fork": id, "n": n, "labels": labels}))
+}
+
+async fn copy_live(
+    app: &Arc<App>,
+    pool: &Pool,
+    sid: &str,
+    labels: Vec<Option<String>>,
+) -> ApiResult<(String, Vec<Value>)> {
+    let (sandbox, from_id, heads, relay, limits, proc) = {
+        let live = app.live.lock().unwrap_or_else(|e| e.into_inner());
+        let l = live
+            .get(sid)
+            .ok_or_else(|| ApiError::invalid("the session ended"))?;
+        (
+            l.sandbox.clone(),
+            l.node.clone(),
+            l.conv.heads.clone(),
+            l.relay,
+            l.limits.clone(),
+            l.proc.clone(),
+        )
+    };
+    let from = get_node(app, &from_id)?;
+    let world = from
+        .world
+        .clone()
+        .ok_or_else(|| ApiError::invalid("node has no world"))?;
+    let (snapshot, holds) = pool.freeze_opts(&sandbox, &["disk", "ram"], true).await?;
+    if !holds.iter().any(|h| h == "ram") {
+        return Err(ApiError::invalid(
+            "the backend kept only the disk, so there is no process to copy",
+        ));
+    }
+    let n = labels.len();
+    let node = Node {
+        id: new_id(),
+        parents: vec![from.id.clone()],
+        op: NodeOp::Play,
+        by: format!("session:{sid}"),
+        why: Some(format!("ooz-bridge fork: {n} copies while it runs on")),
+        model: from.model.clone(),
+        harness: from.harness.clone(),
+        history: heads,
+        world: Some(WorldRef {
+            backend: world.backend.clone(),
+            snapshot,
+            holds,
+            recipe: world.recipe.clone(),
+        }),
+        data: obj(json!({"proc": proc, "relay": relay, "live_fork": true})),
+    };
+    app.append(Record::Node(Box::new(node.clone())))?;
+    for l in labels.iter().flatten() {
+        move_label(app, l, Some(&node.id), &format!("session:{sid}"))?;
+    }
+    let mut handles = Vec::new();
+    for (i, label) in labels.into_iter().enumerate() {
+        let (app, node) = (app.clone(), node.clone());
+        let opts = SessionOpts {
+            env: Map::new(),
+            task: None,
+            files: Map::new(),
+            stdin: None,
+            limits: limits.clone(),
+            advance: label.clone(),
+            why: Some(format!("copy {} of {n} of session {sid}", i + 1)),
+            by: format!("session:{sid}"),
+            trigger: Some(json!({"kind": "fork", "parent": sid, "index": i + 1, "of": n})),
+        };
+        handles.push(tokio::spawn(async move {
+            start_session(&app, node, opts)
+                .await
+                .map(|s| json!({"session": s, "label": label}))
+        }));
+    }
+    let mut copies = Vec::new();
+    for h in handles {
+        match h.await {
+            Ok(Ok(c)) => copies.push(c),
+            Ok(Err(e)) => return Err(e),
+            Err(e) => return Err(ApiError::internal(e.to_string())),
+        }
+    }
+    Ok((node.id, copies))
 }
 
 /// A node that holds a machine's memory (a sleeping agent): a session from it resumes the processes.
@@ -520,6 +715,7 @@ pub(crate) async fn start_session(
             last_activity: Instant::now(),
             wake_at: None,
             delivering: 0,
+            proc: None,
             agent: opts.advance.clone(),
             posts: Vec::new(),
             pending: None,
@@ -892,6 +1088,14 @@ async fn monitor(
 ) {
     let sl = short_id(&sid);
     let mut errors = 0;
+    if let Some(l) = app
+        .live
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get_mut(&sid)
+    {
+        l.proc = Some(proc.clone());
+    }
     // A harness that keeps running (`sleep_after`) sleeps with its memory when it is quiet, and its time and budget
     // limits put it to sleep instead of stopping it, on backends that keep memory (docs/M2.md, step 5).
     let quiet_after = node.harness.sleep_after_s;
@@ -1818,6 +2022,7 @@ pub async fn rescue_open_sessions(app: Arc<App>) {
                 last_activity: Instant::now(),
                 wake_at: None,
                 delivering: 0,
+                proc: None,
                 agent: advance.clone(),
                 posts: Vec::new(),
                 pending: None,

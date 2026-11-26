@@ -375,7 +375,9 @@ Global options:
 ```text
 Run several sessions from one node, optionally with another model or harness; prints the new nodes when they end.
 
-The sessions run in the daemon; `ooz fork` only watches them, like `ooz wait`. Their IDs print on stderr as soon as they start, with the `ooz wait` command that watches them again. Ctrl-C stops the watching, not the sessions (`ooz stop` stops them). With -d it prints the session IDs and returns at once; with --wait-timeout or --any it returns like `ooz wait --timeout` / `--any` (exit code 124 when the time ran out). Fork never moves a label: every session is a new branch.
+The sessions run in the daemon; `ooz fork` only watches them, like `ooz wait`. Their IDs print on stderr as soon as they start, with the `ooz wait` command that watches them again. Ctrl-C stops the watching, not the sessions (`ooz stop` stops them). With -d it prints the session IDs and returns at once; with --wait-timeout or --any it returns like `ooz wait --timeout` / `--any` (exit code 124 when the time ran out). Fork never moves an existing label: every session is a new branch.
+
+With --label NAME each copy becomes an agent of its own, named like `docker compose --scale` names containers: NAME with -n 1, NAME-1 … NAME-N otherwise. Its label moves with it as `ooz run` moves one, so it can sleep, wake and get messages (`ooz post @NAME-1`). From a sleeping agent's node (one that holds memory) the copies continue the same process, each with its own token.
 
 Usage: ooz fork [OPTIONS] <NODE>
 
@@ -400,6 +402,9 @@ Options:
 
       --any
           Return as soon as one session ends; the others are listed as still running
+
+      --label <NAME>
+          Make each copy an agent with this label (NAME-1 … NAME-N when -n is more than 1), like `docker compose --scale`
 
       --task <TASK>
           Instructions for this session ($OOZ_TASK in the machine)

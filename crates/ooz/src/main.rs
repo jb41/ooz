@@ -146,7 +146,7 @@ keeps running the build it started with: after a new build, `ooz down && ooz up 
     },
     /// Run several sessions from one node, optionally with another model or harness
     #[command(
-        long_about = "Run several sessions from one node, optionally with another model or harness; prints the new nodes when they end.\n\nThe sessions run in the daemon; `ooz fork` only watches them, like `ooz wait`. Their IDs print on stderr as soon as they start, with the `ooz wait` command that watches them again. Ctrl-C stops the watching, not the sessions (`ooz stop` stops them). With -d it prints the session IDs and returns at once; with --wait-timeout or --any it returns like `ooz wait --timeout` / `--any` (exit code 124 when the time ran out). Fork never moves a label: every session is a new branch."
+        long_about = "Run several sessions from one node, optionally with another model or harness; prints the new nodes when they end.\n\nThe sessions run in the daemon; `ooz fork` only watches them, like `ooz wait`. Their IDs print on stderr as soon as they start, with the `ooz wait` command that watches them again. Ctrl-C stops the watching, not the sessions (`ooz stop` stops them). With -d it prints the session IDs and returns at once; with --wait-timeout or --any it returns like `ooz wait --timeout` / `--any` (exit code 124 when the time ran out). Fork never moves an existing label: every session is a new branch.\n\nWith --label NAME each copy becomes an agent of its own, named like `docker compose --scale` names containers: NAME with -n 1, NAME-1 … NAME-N otherwise. Its label moves with it as `ooz run` moves one, so it can sleep, wake and get messages (`ooz post @NAME-1`). From a sleeping agent's node (one that holds memory) the copies continue the same process, each with its own token."
     )]
     Fork {
         /// Node ID, label, or the ID of an ended session (its node)
@@ -166,6 +166,9 @@ keeps running the build it started with: after a new build, `ooz down && ooz up 
         /// Return as soon as one session ends; the others are listed as still running
         #[arg(long, conflicts_with = "detach")]
         any: bool,
+        /// Make each copy an agent with this label (NAME-1 … NAME-N when -n is more than 1), like `docker compose --scale`
+        #[arg(long, value_name = "NAME")]
+        label: Option<String>,
         #[command(flatten)]
         s: SessionArgs,
     },
@@ -1499,6 +1502,7 @@ async fn command(p: &Project, c: &Client, out: &Out, cmd: Cmd) -> Result<()> {
             harness,
             why,
             any,
+            label,
             s,
         } => {
             let id = c.resolve(&node).await?;
@@ -1513,6 +1517,9 @@ async fn command(p: &Project, c: &Client, out: &Out, cmd: Cmd) -> Result<()> {
             }
             b.insert("n".into(), json!(n));
             b.insert("why".into(), json!(why));
+            if let Some(l) = label {
+                b.insert("label".into(), json!(l.trim_start_matches('@')));
+            }
             let mut o = Map::new();
             if let Some(r) = route {
                 o.insert("model".into(), r);

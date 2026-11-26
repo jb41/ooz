@@ -279,6 +279,8 @@ fn run(mut args: Vec<String>) -> Result<(), Fail> {
         opt(&mut rest, "--re");
         opt(&mut rest, "--limit");
         opt(&mut rest, "--expires");
+        opt(&mut rest, "--label");
+        opt(&mut rest, "-n");
         rest.retain(|a| !a.starts_with("--"));
         rest.len()
     };
@@ -445,6 +447,102 @@ fn run(mut args: Vec<String>) -> Result<(), Fail> {
                 println!("{v}")
             } else {
                 print_msgs(&v)
+            }
+        }
+        ["fork", ..] => {
+            let mut rest: Vec<String> = args[1..].to_vec();
+            let n = opt(&mut rest, "-n")
+                .map(|v| v.parse::<usize>())
+                .transpose()
+                .map_err(|_| fail(ErrorKind::Usage, "-n wants a number of copies"))?;
+            let label = opt(&mut rest, "--label");
+            let before = session_file();
+            let v = ctx.call(
+                "POST",
+                "/v1/bridge/fork",
+                Some(json!({"n": n, "label": label})),
+            )?;
+            let id = v["fork"].as_str().unwrap_or("").to_string();
+            let count = v["n"].as_u64().unwrap_or(1);
+            eprintln!("forking into {count} copies; this command returns here and in each copy");
+            // In a copy the daemon rewrites the session file: a new session, and which copy this is.
+            let copied = |now: &Option<Value>| match (&before, now) {
+                (Some(b), Some(n)) if b["session_id"] != n["session_id"] => Some(n.clone()),
+                _ => None,
+            };
+            let t0 = std::time::Instant::now();
+            let state = loop {
+                std::thread::sleep(Duration::from_secs(1));
+                if let Some(me) = copied(&session_file()) {
+                    break Err(me);
+                }
+                // The freeze cuts this connection once: ask again.
+                if let Ok(s) = ctx.call("GET", &format!("/v1/bridge/fork/{}", enc(&id)), None) {
+                    match s["status"].as_str() {
+                        // Every copy's session file is written before "done": look once more.
+                        Some("done") => match copied(&session_file()) {
+                            Some(me) => break Err(me),
+                            None => break Ok(s),
+                        },
+                        Some("failed") => {
+                            return Err(fail(
+                                ErrorKind::Failed,
+                                format!("fork failed: {}", s["error"].as_str().unwrap_or("?")),
+                            ));
+                        }
+                        _ => {}
+                    }
+                }
+                if t0.elapsed() > Duration::from_secs(600) {
+                    return Err(fail(
+                        ErrorKind::Failed,
+                        "the fork did not finish in 10 minutes",
+                    ));
+                }
+            };
+            match state {
+                Err(me) => {
+                    let t = &me["trigger"];
+                    let (k, of) = (
+                        t["index"].as_u64().unwrap_or(0),
+                        t["of"].as_u64().unwrap_or(0),
+                    );
+                    let session = me["session_id"].as_str().unwrap_or("");
+                    if ctx.json {
+                        println!(
+                            "{}",
+                            json!({"copy": k, "of": of, "session": session, "agent": me["agent"], "parent": t["parent"]})
+                        );
+                    } else {
+                        println!(
+                            "copy {k} of {of}: session {session}{} (forked from session {})",
+                            me["agent"]
+                                .as_str()
+                                .map(|a| format!(", agent @{a}"))
+                                .unwrap_or_default(),
+                            t["parent"].as_str().unwrap_or("?")
+                        );
+                    }
+                }
+                Ok(s) => {
+                    if ctx.json {
+                        println!("{}", json!({"copies": s["copies"], "node": s["node"]}));
+                    } else {
+                        let list: Vec<String> = s["copies"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .map(|c| match c["label"].as_str() {
+                                Some(l) => format!(
+                                    "@{l} (session {})",
+                                    c["session"].as_str().unwrap_or("")
+                                ),
+                                None => format!("session {}", c["session"].as_str().unwrap_or("")),
+                            })
+                            .collect();
+                        println!("the original; copies: {}", list.join(", "));
+                    }
+                }
             }
         }
         ["webhook", "create", ..] => {

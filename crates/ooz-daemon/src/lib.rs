@@ -61,6 +61,7 @@ pub async fn serve(
         alarms: Mutex::new(HashMap::new()),
         inboxes: Mutex::new(HashMap::new()),
         hooks: Mutex::new(HashMap::new()),
+        forks: Mutex::new(HashMap::new()),
         waking: Mutex::new(std::collections::HashSet::new()),
         project_key,
         proxy_key,

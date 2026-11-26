@@ -81,6 +81,19 @@ lines between them. The node is what matters most.
 - Doorbell from anywhere (Michał, 2026-11-23, milestone 2): any outside process rings an agent with one HTTP call, with
   a token that can only ring. Listeners (a serverless function, a Kafka or WebSocket consumer, a VM running code) are
   the harness's job: the agent builds them itself; ooz only receives the ring. Details in API.md §6.
+- Forks of a live agent as built (M2 step 9, Michał 2026-11-26):
+  - `ooz fork NODE -n N --label NAME` makes each copy an agent, NAME-1 … NAME-N as `docker compose --scale` names
+    containers (NAME alone with -n 1). The labels exist from the start (on the start node), so messages reach a copy
+    while it runs; without them copies could not be told apart.
+  - The agent copies itself with `ooz-bridge fork`: the daemon answers, then freezes with `keep: true` (the source
+    goes on; on E2B a snapshot pauses it briefly) and starts the copies from that moment. The one command returns in
+    the original and in every copy, which tells them apart by the new session in `/run/ooz/session.json` (written in
+    each copy before the fork counts as done, so a copy never takes itself for the original).
+  - Each copy gets the limits of the session it came from, as a wake does; a budget pool shared with the parent
+    (the older plan above) waits with the budget that follows an agent.
+  - Copies are whole copies, Hermes's scheduled jobs included: each copy wakes for them. Not solved in milestone 2.
+  - The fake world cannot clone a process: its copies after the first start the harness's command again (`respawn`),
+    so the flows check the daemon's side; E2B checked the same process in every copy (one PID, one start time).
 - Webhooks as built (M2 step 8, Michał 2026-11-26): named `webhook` (`ooz webhook create|ls|rm`), as Slack and Discord
   name their incoming webhooks, not "ring" (our word, nobody else's). Both a person (CLI) and the agent itself
   (`ooz-bridge webhook create`, only to itself, at most 5 of its own) make them: without the second an agent cannot

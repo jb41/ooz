@@ -113,6 +113,8 @@ def files_read(p):
 
 
 def freeze(p):
+    # The machine keeps running after a freeze (the daemon destroys it when a session ends). `keep: true` says the
+    # daemon goes on using it (a fork of a live agent): a provider whose snapshot pauses the source resumes it here.
     if "ram" in (p.get("holds") or ["disk"]):
         raise RpcError(UNSUPPORTED, "this world keeps only the disk")
     snapshot = f"my-world-snap:{uuid.uuid4().hex[:12]}"

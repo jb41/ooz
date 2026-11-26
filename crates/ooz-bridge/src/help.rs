@@ -75,6 +75,23 @@ Examples:
   ooz-bridge post '#general' 'dead end: regex split breaks on newlines inside quotes' --json",
     },
     Command {
+        name: "fork",
+        usage: "ooz-bridge fork [-n N] [--label NAME]",
+        summary: "copy yourself, memory and all: each copy goes on from this moment while you go on too",
+        flags: &["-n", "--label"],
+        text: "ooz copies this machine with its memory: N copies (default 1) go on from this very moment, each a \
+session of its own with its own budget, while you go on too. The command returns in every one of them and says \
+which one it is: here it lists the copies; in a copy it prints `copy K of N`, so a script can branch on it (--json: \
+`copy` in a copy, `copies` here). With --label NAME the copies become agents, NAME (-n 1) or NAME-1 … NAME-N: they \
+sleep, wake and get messages (`ooz-bridge post @NAME-1 …`). Use it to try two ideas at once: after the fork each copy \
+takes another path and posts what it found. On a backend that keeps only the disk: unsupported (exit 9).
+
+Examples:
+  ooz-bridge fork
+  ooz-bridge fork -n 2 --label try
+  ooz-bridge fork -n 3 --json",
+    },
+    Command {
         name: "webhook",
         usage: "ooz-bridge webhook create NAME [--expires DURATION] | webhook ls | webhook rm NAME",
         summary: "a URL that rings you from anywhere, for a listener you build (a mail hook, a function)",

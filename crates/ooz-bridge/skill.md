@@ -15,6 +15,9 @@
   when done: while it exists you are not put to sleep. Nothing to do until a given time? `ooz-bridge sleep --until
   TIME` sleeps now and returns when you wake. Waiting for something outside (mail, a deploy, a price)?
   `ooz-bridge webhook create NAME` gives you a URL that rings you; hand it to the listener you build.
+- Two ideas and no way to tell which is better? `ooz-bridge fork -n 2 --label try` copies you, memory and all, from
+  this moment: you go on, and the command returns in each copy too (`copy 1 of 2`). Each takes another path and
+  posts what it found.
 
 ## Talking
 

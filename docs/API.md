@@ -174,7 +174,7 @@ The bridge only connects outward, over HTTPS through the tunnel to the daemon AP
 | `blob_put(path)` / `blob_get(sha, path)` | file exchange | size limit |
 | `sleep [--until TIME]` (built 2026-11-25) | sleep with the memory now; wake at TIME, at the earliest job in the machine, or when woken; returns after the wake | backends that keep memory (else `unsupported`) |
 | `freeze(why)` | save this moment | in milestone 1 only on process exit |
-| `fork_self(n, prompts?, model?, why)` | n copies from my moment, each with its own task; their replies land in my inbox | the children's budget comes out of the parent's budget; n is capped |
+| `fork [-n N] [--label NAME]` (built 2026-11-26; first sketched as `fork_self(n, prompts?, model?, why)`) | n copies of this machine with its memory, from this moment, while I go on; the command returns in each copy too and says which one it is | each copy gets the limits of my session (a pool shared with the parent: later); n at most 16; backends that keep memory |
 | `leaves`, `verdicts` | the frontier and results in the project, read-only | – |
 
 Session token permissions: only these tools, only its own session and its own project. No touching `main`, no judge,
@@ -221,7 +221,7 @@ written to `.ooz/plugins/` at `ooz up`. Protocol details: `ooz help backends`.
 | `proc_status(proc)`, `proc_output(proc)` | state, exit code, stdout and stderr |
 | `exec(live, cmd, timeout)` | `{stdout, stderr, exit}` |
 | `files_write(live, path, bytes)`, `files_read(live, path)` | files |
-| `freeze(live, holds)` | snapshot (`disk` or `disk+ram`) |
+| `freeze(live, holds, keep?)` | snapshot (`disk` or `disk+ram`); the machine keeps running (the daemon destroys it after a stop or a sleep); `keep: true` says the daemon goes on using it (a fork of a live agent), for providers whose snapshot pauses or stops the source |
 | `restore(snapshot, n, meta?)` | n live machines |
 | `screen(live)`, `input(live, events)` | for worlds with windows |
 | `destroy(live)`, `delete_snapshot(snapshot)` | cleanup |

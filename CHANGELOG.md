@@ -17,6 +17,10 @@ release, the commit and when it was built. How releases are made: docs/DECISIONS
   `ooz ls`) and the session ends with the reason `sleep`; `ooz run <node>` wakes it: the same processes continue where
   they stopped, in a new session with a new token and budget. Backends that keep memory (e2b, daytona, freestyle,
   morph, podman); elsewhere it answers `unsupported` (exit code 9).
+- Forks of a live agent: `ooz fork NODE -n N --label NAME` makes each copy an agent (NAME-1 … NAME-N, like `docker
+  compose --scale`); from a sleeping agent the copies continue the same process. `ooz-bridge fork [-n N] [--label
+  NAME]` lets the agent copy itself while it runs; the command returns in the original and in each copy (`copy K of
+  N`). World plugins get `keep: true` on such a freeze.
 - Webhooks: `ooz webhook create @agent NAME` prints a URL that rings the agent from anywhere (`curl -d 'message' URL`,
   text or JSON with `text`, at most 16 KB, 10 calls a minute); the call becomes a message to the agent, delivered by
   the doorbell. `ooz webhook ls`, `ooz webhook rm`, `--expires`. An agent makes its own with `ooz-bridge webhook

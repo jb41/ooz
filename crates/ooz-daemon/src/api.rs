@@ -58,6 +58,8 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/v1/bridge/post", post(bridge_post))
         .route("/v1/bridge/sleep", post(bridge_sleep))
         .route("/v1/bridge/deliver", get(bridge_deliver))
+        .route("/v1/bridge/fork", post(bridge_fork))
+        .route("/v1/bridge/fork/{id}", get(bridge_fork_state))
         .route(
             "/v1/bridge/webhooks",
             post(bridge_webhook_create).get(bridge_webhook_list),
@@ -925,6 +927,40 @@ async fn hook_ring(
         .is_some_and(|v| v.contains("json"));
     let v = crate::webhooks::ring(&app, &token, &b, json_body)?;
     Ok((StatusCode::ACCEPTED, Json(v)))
+}
+
+#[derive(Deserialize)]
+struct ForkSelfReq {
+    n: Option<usize>,
+    label: Option<String>,
+}
+
+/// `ooz-bridge fork`: copies of this running machine, memory and all, while it goes on.
+async fn bridge_fork(State(app): S, h: HeaderMap, b: Bytes) -> ApiResult<Json<Value>> {
+    let sid = app.session_of(&h)?;
+    let req: ForkSelfReq = body(&b)?;
+    let label = req.label.map(|l| l.trim_start_matches('@').to_string());
+    Ok(Json(
+        ops::fork_live(&app, &sid, req.n.unwrap_or(1), label).await?,
+    ))
+}
+
+/// The state of a fork this session asked for.
+async fn bridge_fork_state(
+    State(app): S,
+    h: HeaderMap,
+    Path(id): Path<String>,
+) -> ApiResult<Json<Value>> {
+    let sid = app.session_of(&h)?;
+    let state = app
+        .forks
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(&id)
+        .cloned()
+        .filter(|s| s["session"] == sid.as_str())
+        .ok_or_else(|| ApiError::not_found(format!("no fork {id} of this session")))?;
+    Ok(Json(state))
 }
 
 #[derive(Deserialize)]

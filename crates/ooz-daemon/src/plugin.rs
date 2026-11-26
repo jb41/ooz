@@ -284,9 +284,22 @@ impl Pool {
         live: &str,
         holds: &[&str],
     ) -> Result<(String, Vec<String>), PluginError> {
-        let r = self
-            .call("freeze", json!({"live": live, "holds": holds}))
-            .await?;
+        self.freeze_opts(live, holds, false).await
+    }
+
+    /// `keep`: the daemon goes on using the machine after the freeze (a fork of a live agent), so the plugin leaves
+    /// it running; E2B does anyway.
+    pub async fn freeze_opts(
+        &self,
+        live: &str,
+        holds: &[&str],
+        keep: bool,
+    ) -> Result<(String, Vec<String>), PluginError> {
+        let mut params = json!({"live": live, "holds": holds});
+        if keep {
+            params["keep"] = json!(true);
+        }
+        let r = self.call("freeze", params).await?;
         let holds = r
             .get("holds")
             .and_then(Value::as_array)

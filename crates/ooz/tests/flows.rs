@@ -163,6 +163,7 @@ fn main() {
     alarm(&p, &n0);
     doorbell(&p);
     webhooks(&p);
+    forks(&p);
     concurrency(&p, &n0);
     rejected_field(&p, &up, &n0);
     prices_and_reload(&p, &n0);
@@ -1408,6 +1409,100 @@ fn webhooks(p: &Project) {
     );
 }
 
+/// Forks of a live agent (M2.md, step 9): the agent copies itself from inside (`ooz-bridge fork -n 2 --label self`)
+/// and goes on; `ooz fork <sleeping agent> -n 2 --label hx` makes two agents of the same process. Each copy has its
+/// own label and answers its own messages. (The fake world cannot clone a process: copies after the first start the
+/// harness's command again; E2B copies the process itself.)
+fn forks(p: &Project) {
+    if p.run(&["show", "answerer"]).status.code() != Some(0) {
+        println!("skip forks: no agent with a channel (the doorbell flow did not run)");
+        return;
+    }
+    let ask = |to: &str, text: &str| -> String {
+        let o = p.run(&["post", to, text, "--wait", "--wait-timeout", "30s"]);
+        assert!(
+            o.status.success(),
+            "{to}: {}",
+            String::from_utf8_lossy(&o.stderr)
+        );
+        String::from_utf8_lossy(&o.stdout).trim().to_string()
+    };
+    let machine_dir = |session: &str| -> PathBuf {
+        let m = p.json(&["show", session])["start"]["sandbox"]
+            .as_str()
+            .unwrap_or("")
+            .to_string();
+        p.root.join(".fake-world/machines").join(m)
+    };
+    // From inside: the running agent copies itself and goes on.
+    let task = "mkdir -p ../run/ooz && touch ../run/ooz/stay-awake; \
+                if [ ! -f ../forked ]; then touch ../forked; \
+                ../opt/ooz/bin/ooz-bridge fork -n 2 --label self > ../fork.txt 2> ../fork.err; fi; \
+                while true; do sleep 0.2; done";
+    let s = p.ok(&["run", "answerer", "--task", task, "-d", "-q"]);
+    let s = s.trim().to_string();
+    let out = machine_dir(&s).join("fork.txt");
+    let t0 = Instant::now();
+    while std::fs::metadata(&out).map(|m| m.len()).unwrap_or(0) == 0
+        && t0.elapsed() < Duration::from_secs(20)
+    {
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    let said = std::fs::read_to_string(&out).unwrap_or_default();
+    assert!(
+        said.starts_with("the original; copies: @self-1 (session ")
+            && said.contains("@self-2 (session "),
+        "{said} {}",
+        std::fs::read_to_string(machine_dir(&s).join("fork.err")).unwrap_or_default()
+    );
+    let copy = p.json(&["show", "self-1"]);
+    assert_eq!(copy["record"]["rec"]["data"]["live_fork"], true, "{copy}");
+    let starts = copy["sessions_from"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    assert_eq!(starts.len(), 2);
+    assert_eq!(starts[0]["data"]["trigger"]["kind"], "fork");
+    assert!(ask("@self-1", "a").starts_with("got: a from "));
+    assert!(ask("@self-2", "b").starts_with("got: b from "));
+    assert!(
+        ask("@answerer", "c").starts_with("got: c from "),
+        "the original goes on"
+    );
+    for st in &starts {
+        let id = st["id"].as_str().unwrap();
+        p.ok(&["stop", id]);
+        p.json(&["wait", id]);
+    }
+    // From outside: two agents from the sleeping one.
+    p.ok(&["sleep", &s]);
+    p.json(&["wait", &s]);
+    let ids = p.ok(&["fork", "answerer", "-n", "2", "--label", "hx", "-d", "-q"]);
+    let ids: Vec<String> = ids.split_whitespace().map(String::from).collect();
+    assert_eq!(ids.len(), 2);
+    assert_eq!(
+        p.json(&["show", &ids[1]])["start"]["data"]["advance"],
+        "hx-2"
+    );
+    assert!(ask("@hx-1", "d").starts_with("got: d from "));
+    assert!(ask("@hx-2", "e").starts_with("got: e from "));
+    assert_eq!(
+        p.run(&["fork", "answerer", "--label", "hx-1"])
+            .status
+            .code(),
+        Some(7),
+        "a label is taken"
+    );
+    for id in &ids {
+        p.ok(&["stop", id]);
+        p.json(&["wait", id]);
+    }
+    println!(
+        "ok   forks: the agent copied itself from inside (2 copies, each answers its own messages, the original goes \
+         on); ooz fork of the sleeping agent with --label: hx-1, hx-2 answer; a taken label is refused"
+    );
+}
+
 /// The message posted as a reply to `one` (by `ooz post --re`).
 fn two_id(p: &Project, one: &str) -> String {
     p.json(&["log", "--kind", "note"])
@@ -2357,6 +2452,52 @@ mod fake_world {
         root.join(path.trim_start_matches('/'))
     }
 
+    /// The copy of a "memory" snapshot after the first: a process cannot be cloned here, so each one that was running
+    /// starts again from its recorded command, under the same proc ID (the daemon keeps watching it).
+    fn respawn(root: &Path) {
+        let dir = at(root, "/var/lib/ooz/proc");
+        for e in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+            let pid_file = e.path();
+            if pid_file.extension().is_none_or(|x| x != "pid")
+                || pid_file.with_extension("exit").exists()
+            {
+                continue;
+            }
+            let read = |ext: &str| std::fs::read_to_string(pid_file.with_extension(ext));
+            let (Ok(cmd), Ok(wd)) = (read("cmd"), read("wd")) else {
+                let _ = std::fs::write(pid_file.with_extension("exit"), "137");
+                continue;
+            };
+            let env: Value = read("env")
+                .ok()
+                .and_then(|t| serde_json::from_str(&t).ok())
+                .unwrap_or(Value::Null);
+            let mut c = Command::new("sh");
+            c.arg("-c")
+                .arg(&cmd)
+                .current_dir(at(root, &wd))
+                .env("ROOT", root);
+            for (k, v) in env.as_object().into_iter().flatten() {
+                c.env(k, v.as_str().unwrap_or(""));
+            }
+            match c
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .process_group(0)
+                .spawn()
+            {
+                Ok(mut child) => {
+                    let _ = std::fs::write(&pid_file, child.id().to_string());
+                    std::thread::spawn(move || child.wait());
+                }
+                Err(_) => {
+                    let _ = std::fs::write(pid_file.with_extension("exit"), "137");
+                }
+            }
+        }
+    }
+
     /// Process groups of a machine's spawned processes.
     fn pids(root: &Path) -> Vec<i32> {
         std::fs::read_dir(at(root, "/var/lib/ooz/proc"))
@@ -2482,6 +2623,10 @@ mod fake_world {
                     .spawn()
                     .map_err(|e| (-32003, e.to_string()))?;
                 std::fs::write(f("pid"), child.id().to_string()).unwrap();
+                // What started it, so a copy from a "memory" snapshot can start it again (see `respawn`).
+                std::fs::write(f("cmd"), &wrapper).unwrap();
+                std::fs::write(f("wd"), p["workdir"].as_str().unwrap_or("/")).unwrap();
+                std::fs::write(f("env"), p["env"].to_string()).unwrap();
                 std::thread::spawn(move || child.wait());
                 Ok(json!({"proc": proc}))
             }
@@ -2545,6 +2690,11 @@ mod fake_world {
                 if !ram {
                     return Ok(json!({"snapshot": snap, "holds": ["disk"]}));
                 }
+                std::fs::write(base.join("snapshots").join(format!("{snap}.mem")), "").unwrap();
+                // A fork of a live agent: the machine goes on; its copies start its processes again.
+                if p["keep"] == true {
+                    return Ok(json!({"snapshot": snap, "holds": ["disk", "ram"]}));
+                }
                 // "Memory": the machine's processes are stopped and the machine is handed to the snapshot; destroy
                 // leaves it alone, and the first restore moves it under the new name and lets the processes go on.
                 for pid in pids(&root) {
@@ -2573,10 +2723,14 @@ mod fake_world {
                 for i in 0..p["n"].as_u64().unwrap_or(1) {
                     let live = new_id("m");
                     let dest = base.join("machines").join(&live);
+                    // The first copy of a "memory" snapshot is the held machine itself, processes and all; restores
+                    // run side by side, so the one whose rename succeeds takes it.
+                    let took = match &held {
+                        Some(h) if i == 0 => std::fs::rename(h, &dest).is_ok(),
+                        _ => false,
+                    };
                     match &held {
-                        // The first copy of a "memory" snapshot is the held machine itself, processes and all.
-                        Some(h) if i == 0 && h.is_dir() => {
-                            std::fs::rename(h, &dest).map_err(|e| (-32003, e.to_string()))?;
+                        Some(_) if took => {
                             let _ = std::fs::remove_file(dest.join(".fake-held"));
                             let _ = std::fs::remove_file(&ram);
                             for pid in pids(&dest) {
@@ -2585,22 +2739,12 @@ mod fake_world {
                                 }
                             }
                         }
-                        // Further copies get the disk; a process cannot be copied here, so theirs count as killed.
-                        Some(_) => {
+                        // Further copies, and copies of a live fork: the disk, and the processes started again.
+                        _ if snap.with_extension("mem").exists() => {
                             copy(&snap, &dest)?;
-                            for e in std::fs::read_dir(dest.join("var/lib/ooz/proc"))
-                                .into_iter()
-                                .flatten()
-                                .flatten()
-                            {
-                                if e.path().extension().is_some_and(|x| x == "pid")
-                                    && !e.path().with_extension("exit").exists()
-                                {
-                                    let _ = std::fs::write(e.path().with_extension("exit"), "137");
-                                }
-                            }
+                            respawn(&dest);
                         }
-                        None => copy(&snap, &dest)?,
+                        _ => copy(&snap, &dest)?,
                     }
                     lives.push(live);
                 }
