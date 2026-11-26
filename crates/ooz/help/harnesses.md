@@ -13,7 +13,8 @@ The default (`defaults.harness`). mini-swe-agent 2.4.6, installed into `/opt/min
 - it runs shell commands in the workdir until it answers, then exits;
 - its trajectory is written to `/var/lib/ooz/trajectory-$OOZ_SESSION_ID.json` and stays on the node's disk.
 
-A `[harnesses.mini-swe-agent]` table in `ooz.toml` replaces the built-in one.
+A `[harnesses.mini-swe-agent]` table in `ooz.toml` completes the built-in one, like `compose.override.yaml`: the
+keys it gives win, `env` and `files` merge. A harness of your own goes under another name.
 
 ## Built in: `hermes`
 
@@ -27,7 +28,8 @@ commit, into `/root/.hermes`; `git` and `curl` are installed first when the imag
 - the channel: Hermes's API server on `127.0.0.1:8642` inside the machine, with a key made once per machine in
   `/root/.hermes/.env` (`API_SERVER_KEY`). `ooz post @hermes-1 "…"` reaches it through `deliver` (below), which
   starts a run (`POST /v1/runs`, one Hermes conversation per ooz thread) and returns its answer; `--wait` prints it.
-  A command Hermes wants a person to approve waits 5 minutes and is refused (Hermes's default for unattended runs);
+  A command Hermes wants a person to approve waits 5 minutes and is refused (Hermes's default for unattended runs;
+  `HERMES_YOLO_MODE=1` below lets it run everything);
 - the clock: `HERMES_TIMEZONE=UTC`; set yours with `ooz run -e HERMES_TIMEZONE=Europe/Warsaw`;
 - its scheduled jobs: `~/.hermes/cron/jobs.json` (`hermes cron list`).
 
@@ -36,7 +38,13 @@ daemon freezes its disk and memory, and its `--timeout`, its budget or the backe
 sleep instead of stopping it. It wakes 90 s before its next scheduled job (`jobs.json`), so the job runs on time.
 
 It needs about 2 GiB of machine memory: on E2B `[backends.e2b] memory_mb = 2048`. A `[harnesses.hermes]` table in
-`ooz.toml` replaces the built-in one.
+`ooz.toml` completes the built-in one (the keys it gives win, `env` and `files` merge). Hermes running every command
+without asking (its "yolo" mode, read once when it starts):
+
+```toml
+[harnesses.hermes]
+env = { HERMES_YOLO_MODE = "1" }
+```
 
 ```sh
 ooz create --harness hermes --label hermes-1   # then: ooz run hermes-1 -d; ooz post @hermes-1 "…" --wait

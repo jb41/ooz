@@ -88,7 +88,7 @@ setup = []                            # commands run once while building, as roo
 env = {}                              # environment of the setup commands
 files = {}                            # "/path/in/machine" = "local file" (relative to ooz.toml), or { path = "…", mode = "755" }
 
-[harnesses.NAME]                      # the agent program
+[harnesses.NAME]                      # the agent program; named like a built-in (hermes), it completes it: given keys win, env and files merge
 install = ""                          # once, the last step of create
 command = "…"                         # required: what each session runs (sh -c)
 # workdir = "…"                       # default: the recipe's workdir

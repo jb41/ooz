@@ -229,6 +229,12 @@ Like a commit moves a git branch: `ooz run <label>` moves that label to the new 
 
 ## Built-in harness presets stay as their authors ship them (Michał, 2026-11-23)
 
+Settings on top of a built-in preset (Michał, 2026-11-26): a `[harnesses.NAME]` table with a built-in's name completes
+the preset instead of replacing it, like `compose.override.yaml` over `compose.yaml`: the keys it gives win, `env` and
+`files` merge. So `[harnesses.hermes] env = { HERMES_YOLO_MODE = "1" }` turns off Hermes's approvals without a copy
+of the preset or a new ooz; the preset itself stays as Hermes ships it. A harness of one's own goes under another
+name.
+
 The `mini-swe-agent` preset is mini as it comes, plus only what connects it to ooz: the proxy address and token, the
 task, mini's own step and cost limits off (ooz's budget and timeout end the session), the `ooz-bridge` lines in the
 system prompt. No tuning for a kind of task (prompt, command timeout, format-error limit), even where the c4 races

@@ -41,6 +41,9 @@ release, the commit and when it was built. How releases are made: docs/DECISIONS
 
 ### Changed
 
+- A `[harnesses.NAME]` table named like a built-in harness completes it instead of replacing it (like
+  `compose.override.yaml`): the keys it gives win, `env` and `files` merge. E.g. `[harnesses.hermes] env = {
+  HERMES_YOLO_MODE = "1" }` lets Hermes run every command without asking.
 - A file copied into a machine (`--file`, `files` in `ooz.toml`) keeps its executable bit, like `docker cp`.
 
 ## 0.2.0 (2026-11-25)

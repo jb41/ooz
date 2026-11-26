@@ -328,6 +328,26 @@ fn read_file(base: &Path, src: &FileSrc, machine_path: &str) -> Result<FileSpec>
     })
 }
 
+/// A built-in preset completed by an `ooz.toml` table of the same name: what the table gives wins; env merges (the
+/// table's values win). Files are merged by the caller, which reads them.
+fn merge_harness(base: HarnessCfg, over: HarnessCfg) -> HarnessCfg {
+    let text = |o: String, b: String| if o.is_empty() { b } else { o };
+    let mut env = base.env;
+    env.extend(over.env);
+    HarnessCfg {
+        source: text(over.source, base.source),
+        version: text(over.version, base.version),
+        api: over.api.or(base.api),
+        install: text(over.install, base.install),
+        command: over.command.or(base.command),
+        workdir: over.workdir.or(base.workdir),
+        env,
+        files: BTreeMap::new(),
+        sleep_after: over.sleep_after.or(base.sleep_after),
+        deliver: over.deliver.or(base.deliver),
+    }
+}
+
 /// Parse `30m`, `90s`, `1h`, `1h30m` or a plain number of seconds.
 pub fn parse_duration(s: &str) -> Result<u64> {
     let s = s.trim();
@@ -739,10 +759,10 @@ impl Project {
         });
         let (h, files, label) = match name.as_deref() {
             None => (HarnessCfg::default(), Vec::new(), "flags".to_string()),
-            Some(n) if !self.cfg.harnesses.contains_key(n) && preset(n).is_some() => {
+            Some(n) if preset(n).is_some() => {
                 let pr = preset(n).expect("checked");
-                let h: HarnessCfg = toml::from_str(pr.harness).expect("built-in preset parses");
-                let files = pr
+                let mut h: HarnessCfg = toml::from_str(pr.harness).expect("built-in preset parses");
+                let mut files: Vec<FileSpec> = pr
                     .files
                     .iter()
                     .map(|(path, text)| FileSpec {
@@ -751,6 +771,16 @@ impl Project {
                         mode: None,
                     })
                     .collect();
+                // A [harnesses.NAME] table with a built-in's name completes it, like compose.override.yaml: the keys
+                // it gives win, env and files merge.
+                if let Some(over) = self.cfg.harnesses.get(n) {
+                    for (mp, src) in &over.files {
+                        let f = read_file(&self.root, src, mp)?;
+                        files.retain(|x| x.path != f.path);
+                        files.push(f);
+                    }
+                    h = merge_harness(h, over.clone());
+                }
                 (
                     HarnessCfg {
                         files: BTreeMap::new(),
@@ -959,6 +989,44 @@ mod tests {
             Ok(_) => panic!("expected an error"),
             Err(e) => format!("{e:#}"),
         }
+    }
+
+    /// A table named like a built-in preset completes it: given keys win, env merges, the preset's files stay.
+    #[test]
+    fn a_table_completes_a_built_in_preset() {
+        let mut p = project();
+        p.cfg = toml::from_str(
+            r#"
+[harnesses.hermes]
+env = { HERMES_YOLO_MODE = "1" }
+sleep_after = "10m"
+"#,
+        )
+        .unwrap();
+        let h = p.harness(Some("hermes"), None, None, true).unwrap();
+        assert_eq!(h.name, "hermes");
+        assert_eq!(
+            h.command, "sh /opt/ooz/hermes-start.sh",
+            "the preset's command"
+        );
+        assert!(h.install.contains("install.sh"), "the preset's install");
+        assert!(
+            h.deliver
+                .as_deref()
+                .is_some_and(|d| d.contains("hermes-deliver.py"))
+        );
+        assert_eq!(h.sleep_after_s, Some(600), "the table's value wins");
+        assert_eq!(h.env.get("HERMES_YOLO_MODE").map(String::as_str), Some("1"));
+        assert_eq!(
+            h.env.get("HERMES_TIMEZONE").map(String::as_str),
+            Some("UTC"),
+            "env merges"
+        );
+        let paths: Vec<&str> = h.files.iter().map(|f| f.path.as_str()).collect();
+        assert_eq!(
+            paths,
+            ["/opt/ooz/hermes-start.sh", "/opt/ooz/hermes-deliver.py"]
+        );
     }
 
     /// Errors about something missing end with the help topic to read.

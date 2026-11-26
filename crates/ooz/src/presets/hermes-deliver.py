@@ -7,7 +7,7 @@
 #  - POST /v1/runs on 127.0.0.1:8642 with the API server key from /root/.hermes/.env, then GET /v1/runs/{id} until the
 #    run ends; its output is the answer (stdout); a failed run exits 1 with what Hermes said (stderr).
 # A command Hermes wants a person to approve waits for its approvals.timeout (5 minutes) and is then refused: that is
-# Hermes's default for unattended runs.
+# Hermes's default for unattended runs (`env = { HERMES_YOLO_MODE = "1" }` in [harnesses.hermes] lets it run all).
 import json
 import os
 import sys
