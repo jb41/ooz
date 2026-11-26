@@ -23,7 +23,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio_stream::wrappers::BroadcastStream;
 
-type S = State<Arc<App>>;
+pub(crate) type S = State<Arc<App>>;
 
 pub fn router(app: Arc<App>) -> Router {
     Router::new()
@@ -75,8 +75,19 @@ pub fn router(app: Arc<App>) -> Router {
         // Public: the token in the path is the only key.
         .route("/v1/hooks/{token}", post(hook_ring))
         .route("/v1/bridge/deliver/{id}", post(bridge_answer))
+        .route("/mcp", post(crate::mcp::handle))
+        .fallback(not_found)
         .layer(axum::extract::DefaultBodyLimit::max(256 * 1024 * 1024))
         .with_state(app)
+}
+
+/// Any other path: logged, so a client that asks for something the daemon does not serve shows in its log.
+async fn not_found(method: axum::http::Method, uri: axum::http::Uri) -> ApiError {
+    tracing::info!("no such endpoint: {method} {uri}");
+    ApiError::not_found(format!(
+        "no endpoint {method} {} (`ooz schema` lists them)",
+        uri.path()
+    ))
 }
 
 fn body<T: for<'de> Deserialize<'de>>(bytes: &Bytes) -> ApiResult<T> {
@@ -884,7 +895,11 @@ fn session_agent(app: &App, sid: &str) -> ApiResult<String> {
         })
 }
 
-async fn bridge_webhook_create(State(app): S, h: HeaderMap, b: Bytes) -> ApiResult<Json<Value>> {
+pub(crate) async fn bridge_webhook_create(
+    State(app): S,
+    h: HeaderMap,
+    b: Bytes,
+) -> ApiResult<Json<Value>> {
     let sid = app.session_of(&h)?;
     let req: WebhookReq = body(&b)?;
     let agent = session_agent(&app, &sid)?;
@@ -898,13 +913,13 @@ async fn bridge_webhook_create(State(app): S, h: HeaderMap, b: Bytes) -> ApiResu
     )?))
 }
 
-async fn bridge_webhook_list(State(app): S, h: HeaderMap) -> ApiResult<Json<Value>> {
+pub(crate) async fn bridge_webhook_list(State(app): S, h: HeaderMap) -> ApiResult<Json<Value>> {
     let sid = app.session_of(&h)?;
     let agent = session_agent(&app, &sid)?;
     Ok(Json(crate::webhooks::list(&app, Some(&agent))))
 }
 
-async fn bridge_webhook_rm(
+pub(crate) async fn bridge_webhook_rm(
     State(app): S,
     h: HeaderMap,
     Path(name): Path<String>,
@@ -935,14 +950,14 @@ async fn hook_ring(
 }
 
 #[derive(Deserialize)]
-struct NodeQ {
+pub(crate) struct NodeQ {
     node: Option<String>,
     limit: Option<usize>,
     path: Option<String>,
 }
 
 /// Graph reads for the agent: the same questions a person asks with `ooz lineage` and `ooz ls`, read only.
-async fn bridge_lineage(
+pub(crate) async fn bridge_lineage(
     State(app): S,
     h: HeaderMap,
     Query(q): Query<NodeQ>,
@@ -951,7 +966,7 @@ async fn bridge_lineage(
     Ok(Json(crate::graph::lineage(&app, &sid, q.node.as_deref())?))
 }
 
-async fn bridge_children(
+pub(crate) async fn bridge_children(
     State(app): S,
     h: HeaderMap,
     Query(q): Query<NodeQ>,
@@ -960,7 +975,7 @@ async fn bridge_children(
     Ok(Json(crate::graph::children(&app, &sid, q.node.as_deref())?))
 }
 
-async fn bridge_leaves(
+pub(crate) async fn bridge_leaves(
     State(app): S,
     h: HeaderMap,
     Query(q): Query<NodeQ>,
@@ -972,7 +987,7 @@ async fn bridge_leaves(
     )))
 }
 
-async fn bridge_verdict(
+pub(crate) async fn bridge_verdict(
     State(app): S,
     h: HeaderMap,
     Query(q): Query<NodeQ>,
@@ -981,7 +996,11 @@ async fn bridge_verdict(
     Ok(Json(crate::graph::verdicts(&app, &sid, q.node.as_deref())?))
 }
 
-async fn bridge_cat(State(app): S, h: HeaderMap, Query(q): Query<NodeQ>) -> ApiResult<Json<Value>> {
+pub(crate) async fn bridge_cat(
+    State(app): S,
+    h: HeaderMap,
+    Query(q): Query<NodeQ>,
+) -> ApiResult<Json<Value>> {
     let sid = app.session_of(&h)?;
     let (node, path) = match (q.node, q.path) {
         (Some(n), Some(p)) => (n, p),
@@ -1158,7 +1177,7 @@ async fn bridge_sleep(State(app): S, h: HeaderMap, b: Bytes) -> ApiResult<Json<V
     })))
 }
 
-async fn bridge_whoami(State(app): S, h: HeaderMap) -> ApiResult<Json<Value>> {
+pub(crate) async fn bridge_whoami(State(app): S, h: HeaderMap) -> ApiResult<Json<Value>> {
     let sid = app.session_of(&h)?;
     let live = app.live.lock().unwrap_or_else(|e| e.into_inner());
     let l = live.get(&sid).ok_or_else(ApiError::unauthorized)?;
@@ -1180,7 +1199,7 @@ async fn bridge_whoami(State(app): S, h: HeaderMap) -> ApiResult<Json<Value>> {
     })))
 }
 
-async fn bridge_channels(State(app): S, h: HeaderMap) -> ApiResult<Json<Value>> {
+pub(crate) async fn bridge_channels(State(app): S, h: HeaderMap) -> ApiResult<Json<Value>> {
     app.session_of(&h)?;
     let st = app.store.lock().unwrap_or_else(|e| e.into_inner());
     let mut chans: BTreeMap<String, (usize, String)> = BTreeMap::new();
@@ -1205,34 +1224,51 @@ async fn bridge_channels(State(app): S, h: HeaderMap) -> ApiResult<Json<Value>> 
 }
 
 #[derive(Deserialize)]
-struct ReadQ {
+pub(crate) struct ReadQ {
     to: String,
     after: Option<String>,
     limit: Option<usize>,
+    /// Only the newest N (for a reader without a cursor).
+    last: Option<usize>,
 }
 
-async fn bridge_read(
+pub(crate) async fn bridge_read(
     State(app): S,
     h: HeaderMap,
     Query(q): Query<ReadQ>,
 ) -> ApiResult<Json<Value>> {
     app.session_of(&h)?;
     let st = app.store.lock().unwrap_or_else(|e| e.into_inner());
-    let out: Vec<Value> = msg_notes(&st, q.after.as_deref())
-        .filter(|n| n.data.get("to").and_then(Value::as_str) == Some(q.to.as_str()))
-        .take(q.limit.unwrap_or(50).min(200))
-        .map(note_view)
-        .collect();
+    let all = msg_notes(&st, q.after.as_deref())
+        .filter(|n| n.data.get("to").and_then(Value::as_str) == Some(q.to.as_str()));
+    let out: Vec<Value> = match q.last {
+        Some(n) => newest(all.map(note_view).collect(), n),
+        None => all
+            .take(q.limit.unwrap_or(50).min(200))
+            .map(note_view)
+            .collect(),
+    };
     Ok(Json(Value::Array(out)))
 }
 
+/// The last `n` of a list, oldest first (at most 200).
+fn newest(mut v: Vec<Value>, n: usize) -> Vec<Value> {
+    let keep = n.min(200);
+    if v.len() > keep {
+        v.drain(..v.len() - keep);
+    }
+    v
+}
+
 #[derive(Deserialize)]
-struct InboxQ {
+pub(crate) struct InboxQ {
     after: Option<String>,
+    /// Only the newest N (for a reader without a cursor).
+    last: Option<usize>,
 }
 
 /// Messages to this session, to its agent label, and replies to its own messages.
-async fn bridge_inbox(
+pub(crate) async fn bridge_inbox(
     State(app): S,
     h: HeaderMap,
     Query(q): Query<InboxQ>,
@@ -1260,7 +1296,10 @@ async fn bridge_inbox(
         })
         .map(note_view)
         .collect();
-    Ok(Json(Value::Array(out)))
+    Ok(Json(Value::Array(match q.last {
+        Some(n) => newest(out, n),
+        None => out,
+    })))
 }
 
 #[derive(Deserialize)]
@@ -1271,7 +1310,7 @@ struct PostReq {
     via: Option<String>,
 }
 
-async fn bridge_post(State(app): S, h: HeaderMap, b: Bytes) -> ApiResult<Json<Value>> {
+pub(crate) async fn bridge_post(State(app): S, h: HeaderMap, b: Bytes) -> ApiResult<Json<Value>> {
     let sid = app.session_of(&h)?;
     let req: PostReq = body(&b)?;
     if req.text.len() > 2048 {

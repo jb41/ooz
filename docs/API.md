@@ -143,6 +143,7 @@ operations with an MCP tool are what an agent gets from `POST /mcp` with its ses
 | DELETE | `/v1/webhooks/{which}` | project key | Remove a webhook by name or ID (`ooz webhook rm`) |  |
 | POST | `/v1/hooks/{token}` | token in the path | Ring an agent: the body (text, or JSON with text, 16 KB) becomes a message to it (202) |  |
 | POST | `/v1/bridge/deliver/{id}` | session token | The harness's answer to a delivered message (`ooz-bridge deliver`) |  |
+| POST | `/mcp` | session token | The agent's MCP endpoint (Streamable HTTP, JSON-RPC 2.0, stateless): initialize, tools/list, tools/call with the operations marked x-mcp-tool (`ooz help mcp`) |  |
 <!-- ooz schema: end -->
 
 ### CLI

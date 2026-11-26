@@ -152,6 +152,9 @@ pub struct Harness {
     /// alarm wakes the agent 90 s before the earliest (M2.md, step 6).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wake_at: Option<String>,
+    /// Give the harness the daemon's MCP endpoint (`OOZ_MCP_URL`): the agent's reads and posts as MCP tools.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub mcp: bool,
 }
 
 /// `90`, `90s`, `30m`, `1h`, `1h30m` → seconds.

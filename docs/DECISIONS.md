@@ -89,6 +89,17 @@ lines between them. The node is what matters most.
   harness (Claude Code) on Claude goes through untouched; a Messages harness on any other model is translated to Chat
   and back, so a cheap model can run under Claude Code. Records stay OpenAI Chat. Anthropic's answers carry tokens by
   kind but no cost, so the cost comes from `[prices]`, with `cache_write` for cache writes (default 1.25 × input).
+- Remote MCP as built (Michał 2026-11-19 and 26): `POST /mcp` on the daemon with the session token, MCP over
+  Streamable HTTP, stateless, JSON answers. Its tools are the agent's reads and posts (whoami, channels, read, inbox,
+  post, lineage, children, leaves, verdict, cat, webhooks), run by the very handlers of `/v1/bridge/*`; `fork` and
+  `sleep` stay in `ooz-bridge` (a memory copy breaks an open call, a sleep freezes it). The address comes as
+  `OOZ_MCP_URL` only for a harness with `mcp = true`, through the relay (which puts the current token on every call, so
+  it survives a wake), and built-in presets leave it off: they have a shell and the skill, and tool definitions ride
+  with every call. Two fixes it needed: Codex wraps MCP tools in `namespace` tools, which the Responses translation now
+  flattens (`NS__name`) and maps back (`namespace` on the call); and a machine keeps the bridge it was created with, so
+  a session now updates `ooz-bridge` in the machine when its hash differs from the daemon's (the relay learned `/mcp`).
+  The first Codex run looked like a pass but its model had called `/mcp` with curl; the check is the harness's own MCP
+  tool calls in its log.
 - The daemon's API described once (Michał 2026-11-24 and 26): OpenAPI 3.1, not OpenRPC, since the daemon speaks
   REST and REST client generators read OpenAPI (both use JSON Schema). Written as a table in Rust
   (`crates/ooz-daemon/src/schema.rs`), shorter than 48 operations of hand-written JSON and checked by the compiler; the

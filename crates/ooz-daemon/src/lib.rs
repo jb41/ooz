@@ -7,6 +7,7 @@ mod app;
 mod conv;
 mod doorbell;
 mod graph;
+mod mcp;
 mod ops;
 mod plugin;
 pub mod schema;

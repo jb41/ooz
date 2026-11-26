@@ -10,6 +10,14 @@ release, the commit and when it was built. How releases are made: docs/DECISIONS
 
 - `ooz schema`: the daemon's HTTP API as an OpenAPI 3.1 document, like `hc schema`; docs/API.md's HTTP reference is
   generated from the same description.
+- Remote MCP: the daemon serves the agent's reads and posts as MCP tools at `/mcp` (`ooz help mcp`). A harness with
+  `mcp = true` gets `OOZ_MCP_URL` (through the relay); the built-in claude-code, codex and hermes connect to it then.
+
+### Changed
+
+- A session updates `ooz-bridge` in its machine when the machine has another build than the daemon's.
+- The Responses translation passes Codex's `namespace` tools (its MCP tools) as function tools and maps their calls
+  back.
 
 ## 0.4.0 (2026-11-26)
 

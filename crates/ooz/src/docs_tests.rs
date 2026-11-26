@@ -531,7 +531,12 @@ fn api_md_reference_is_current() {
     let (Some(i), Some(j)) = (have.find(start), have.find(end)) else {
         panic!("docs/API.md lacks the markers {start:?} and {end:?}");
     };
-    let want = format!("{}{start}{}{}", &have[..i], ooz_daemon::schema::markdown(), &have[j..]);
+    let want = format!(
+        "{}{start}{}{}",
+        &have[..i],
+        ooz_daemon::schema::markdown(),
+        &have[j..]
+    );
     if std::env::var("OOZ_UPDATE_SNAPSHOTS").is_ok_and(|v| v == "1") {
         std::fs::write(&file, &want).unwrap();
         return;

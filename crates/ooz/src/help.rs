@@ -36,6 +36,11 @@ pub const TOPICS: &[Topic] = &[
         text: include_str!("../help/harnesses.md"),
     },
     Topic {
+        name: "mcp",
+        summary: "the agent's tools over MCP from the daemon (/mcp), turning them on for a harness (mcp = true)",
+        text: include_str!("../help/mcp.md"),
+    },
+    Topic {
         name: "judges",
         summary: "scoring nodes with a test command ([judges.NAME]), the verdict",
         text: include_str!("../help/judges.md"),

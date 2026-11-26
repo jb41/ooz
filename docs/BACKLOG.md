@@ -6,7 +6,8 @@ ideas that are not agreed work, kept so they are not lost.
 
 Order (Michał, 2026-11-26; milestone 2 done, release 0.3.0): the Swarm group first, then the Claude Code group in full
 (the Messages API in the proxy, Claude Code, Codex CLI, the remote MCP), then pi and OpenClaw; every harness tested on
-real sessions before it counts as done. The items marked "c4 races" come from the Connect Four races of
+real sessions before it counts as done. All of it is done by 2026-11-26 (0.4.0, then the remote MCP; DECISIONS.md
+has each as built). The items marked "c4 races" come from the Connect Four races of
 2026-11-19..23; the numbers behind them are in examples/c4/README.md ("Results so far").
 
 Moved out on 2026-11-25: "A failed freeze destroys the machine" is step 1 of M2.md and "Fork self" its step 9; the
@@ -69,7 +70,7 @@ it: a run on E2B and the Opus test on a harder task.
 Built 2026-11-26 (`ooz help harnesses`, DECISIONS.md "OpenAI's Responses API in the proxy and the codex harness").
 Later, when someone needs them: a passthrough to OpenAI's own Responses API for GPT models (`api = "openai-responses"`
 on a provider), which keeps their encrypted reasoning between turns; the model's context window for Codex (it assumes
-272k tokens for a model it does not know); MCP tools (Codex's `namespace` tools are left out today).
+272k tokens for a model it does not know).
 
 ### Then pi and OpenClaw (agreed 2026-11-26, Michał)
 
@@ -93,17 +94,6 @@ processes, messages to `@hermes-1` reach one of them, and whichever ends last mo
 found it (a leftover session took the next run's messages). Proposal: `ooz run LABEL` refuses while a session that
 advances LABEL runs, naming it and `ooz stop` / `ooz sleep`, like `git worktree add` refuses a branch checked out
 elsewhere; `ooz fork` is unaffected (copies are new branches).
-
-### Remote MCP on the daemon (agreed 2026-11-19)
-
-`https://<daemon>/mcp` with the session token in the header: the same tools as `ooz-bridge mcp`, served by the
-daemon process, nothing of ours running in the machine. For harnesses that speak MCP over HTTP.
-
-The description is built (`ooz schema`, OpenAPI 3.1, 2026-11-26). When building it (noted 2026-11-24, Michał):
-describe the daemon's API once in a form programs read, like
-herdr-core's `hc schema` (OpenRPC with JSON Schema: every request, its parameters, what it returns, its errors), and
-generate from it both the MCP tools' input schemas and `docs/API.md`, instead of two descriptions kept by hand. It
-also lets others write their own clients (e.g. a race script talking to the daemon instead of parsing CLI output).
 
 ## Harness versions (later; Michał 2026-11-25)
 

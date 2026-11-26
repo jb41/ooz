@@ -849,6 +849,56 @@ const RELAY_URL: &str = "http://127.0.0.1:7779/v1";
 
 /// Start the relay and wait until it listens. A machine whose bridge has no relay (a node made before it, or no
 /// bridge at all) runs without one: the harness then talks to the proxy directly, as before.
+/// A machine keeps the `ooz-bridge` it was created with; a session started from an older node gets this daemon's, so
+/// the relay and the commands inside match the daemon (the relay learned `/mcp` in 0.5.0). One hash check, and the
+/// upload only when it differs.
+async fn refresh_bridge(app: &App, pool: &Pool, sandbox: &str, sid: &str) {
+    use sha2::{Digest, Sha256};
+    let Ok(caps) = pool.caps().await else { return };
+    let arch = caps.get("arch").and_then(Value::as_str).unwrap_or("x86_64");
+    let Ok(bytes) = std::fs::read(app.cfg.bridge_dir.join(arch).join("ooz-bridge")) else {
+        return;
+    };
+    let want = hex::encode(Sha256::digest(&bytes));
+    let have = pool
+        .exec(
+            sandbox,
+            &format!(
+                "sha256sum {BRIDGE_PATH} 2>/dev/null || shasum -a 256 {BRIDGE_PATH} 2>/dev/null"
+            ),
+            &json!({}),
+            Some("/"),
+            30,
+        )
+        .await
+        .map(|r| r.stdout)
+        .unwrap_or_default();
+    if have.starts_with(&want) {
+        return;
+    }
+    match pool.write(sandbox, BRIDGE_PATH, &bytes, Some("755")).await {
+        Ok(()) => {
+            let _ = pool
+                .exec(
+                    sandbox,
+                    &format!("ln -sf {BRIDGE_PATH} /usr/local/bin/ooz-bridge 2>/dev/null || true"),
+                    &json!({}),
+                    None,
+                    30,
+                )
+                .await;
+            tracing::info!(
+                "session {}: ooz-bridge in the machine updated to this daemon's",
+                short_id(sid)
+            );
+        }
+        Err(e) => tracing::warn!(
+            "session {}: cannot update ooz-bridge in the machine: {e}",
+            short_id(sid)
+        ),
+    }
+}
+
 async fn start_relay(pool: &Pool, sandbox: &str, sid: &str) -> bool {
     let sl = short_id(sid);
     let no_env = json!({});
@@ -941,7 +991,19 @@ async fn launch(
         Some("644"),
     )
     .await?;
-    let model_url = if start_relay(pool, sandbox, sid).await {
+    refresh_bridge(app, pool, sandbox, sid).await;
+    let relay = start_relay(pool, sandbox, sid).await;
+    // The daemon's MCP endpoint, for a harness that asks for it: through the relay (it puts the current token on every
+    // call, so it survives a wake), else the daemon itself with the token in the harness's own header.
+    if node.harness.mcp {
+        let url = if relay {
+            format!("{}/mcp", RELAY_URL.trim_end_matches("/v1"))
+        } else {
+            format!("{}/mcp", daemon_url.trim_end_matches('/'))
+        };
+        ooz.insert("OOZ_MCP_URL".into(), json!(url));
+    }
+    let model_url = if relay {
         ooz.insert("OOZ_RELAY_URL".into(), json!(RELAY_URL));
         if let Some(l) = app
             .live

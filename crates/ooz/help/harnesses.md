@@ -215,6 +215,7 @@ env = { MY_AGENT_TELEMETRY = "off", MY_AGENT_LOG = "/var/lib/ooz/my-agent-${OOZ_
 | `env` | `{}` | extra variables for `command`; `${OOZ_…}` inside values is filled; `OOZ_*` names are reserved |
 | `files` | `{}` | `"/path/in/machine" = "local file"`, copied at every session with `${OOZ_…}` filled |
 | `api` | `"openai-chat"` | informational: the format the harness speaks, `openai-chat`, `anthropic-messages` or `openai-responses`; the proxy serves all three |
+| `mcp` | `false` | give the harness the daemon's MCP tools: `OOZ_MCP_URL` (`ooz help mcp`); the built-in claude-code, codex and hermes connect to it then |
 | `source`, `version` | `""` | informational, kept in the node |
 
 One-off harnesses without a table: `ooz create --install "pip install my-agent" --command "my-agent"`.

@@ -10,6 +10,12 @@ export PATH=/root/.local/bin:$PATH HOME=/root
 hermes config set model.provider custom >/dev/null
 hermes config set model.base_url "$OPENAI_BASE_URL" >/dev/null
 hermes config set model.default "$OOZ_MODEL_NAME" >/dev/null
+# The daemon's MCP tools, when the harness asks for them (`mcp = true` in [harnesses.hermes]; `ooz help mcp`). Through
+# the relay the token in the header is replaced by the current one on every call, so it survives a wake.
+if [ -n "$OOZ_MCP_URL" ]; then
+  hermes config set mcp_servers.ooz.url "$OOZ_MCP_URL" >/dev/null
+  hermes config set mcp_servers.ooz.headers.Authorization "Bearer $OOZ_SESSION_TOKEN" >/dev/null
+fi
 grep -q '^API_SERVER_KEY=' /root/.hermes/.env 2>/dev/null ||
   echo "API_SERVER_KEY=$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n')" >> /root/.hermes/.env
 cd /root

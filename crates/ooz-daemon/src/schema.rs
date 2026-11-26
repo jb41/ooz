@@ -345,11 +345,15 @@ pub fn ops() -> Vec<Op> {
                 query_req("to", "string", "#channel or @agent"),
                 query("after", "string", "only messages after this ID (the last one you saw)"),
                 query("limit", "integer", "at most this many (50, at most 200)"),
+                query("last", "integer", "only the newest N, for a reader without a cursor"),
             ])
             .returns("[{id, by, to, text, re}]")
             .tool("read"),
         op("GET", "/v1/bridge/inbox", "bridge_inbox", Session, "Messages to you (your session or your @agent) and replies to your messages")
-            .params(vec![query("after", "string", "only messages after this ID (the last one you saw)")])
+            .params(vec![
+                query("after", "string", "only messages after this ID (the last one you saw)"),
+                query("last", "integer", "only the newest N, for a reader without a cursor"),
+            ])
             .returns("[{id, by, to, text, re}]")
             .tool("inbox"),
         op("POST", "/v1/bridge/post", "bridge_post", Session, "Post a short message to #channel, @agent or session:ID (2 KB, 10 a minute)")
@@ -431,6 +435,9 @@ pub fn ops() -> Vec<Op> {
             .params(vec![path("id", "message ID")])
             .body(object(&[("reply", s("the answer"), false), ("error", s("what went wrong"), false)]))
             .returns("the reply note"),
+        op("POST", "/mcp", "mcp", Session, "The agent's MCP endpoint (Streamable HTTP, JSON-RPC 2.0, stateless): initialize, tools/list, tools/call with the operations marked x-mcp-tool (`ooz help mcp`)")
+            .body(free("a JSON-RPC 2.0 request or notification, or an array of them"))
+            .returns("the JSON-RPC answer (202 with no body for notifications only)"),
     ]
 }
 

@@ -286,6 +286,8 @@ pub struct HarnessCfg {
     pub deliver: Option<String>,
     /// A shell command that prints the harness's scheduled jobs, one `TIME [what]` line each, for the alarm.
     pub wake_at: Option<String>,
+    /// Give the harness the daemon's MCP endpoint (`OOZ_MCP_URL`).
+    pub mcp: Option<bool>,
 }
 
 #[derive(Deserialize, Clone)]
@@ -328,6 +330,7 @@ pub struct HarnessSpec {
     pub sleep_after_s: Option<u64>,
     pub deliver: Option<String>,
     pub wake_at: Option<String>,
+    pub mcp: bool,
 }
 
 pub struct JudgeSpec {
@@ -396,6 +399,7 @@ fn merge_harness(base: HarnessCfg, over: HarnessCfg) -> HarnessCfg {
         sleep_after: over.sleep_after.or(base.sleep_after),
         deliver: over.deliver.or(base.deliver),
         wake_at: over.wake_at.or(base.wake_at),
+        mcp: over.mcp.or(base.mcp),
     }
 }
 
@@ -929,6 +933,7 @@ impl Project {
             sleep_after_s,
             deliver: h.deliver.filter(|d| !d.trim().is_empty()),
             wake_at: h.wake_at.filter(|d| !d.trim().is_empty()),
+            mcp: h.mcp.unwrap_or(false),
             name: label,
             source: h.source,
             version: h.version,

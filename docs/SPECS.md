@@ -103,6 +103,7 @@ api = "openai-chat"                   # informational: or "anthropic-messages" (
 # sleep_after = "5m"                  # a harness that keeps running: quiet this long, it sleeps with the machine's memory
 # deliver = "…"                       # its channel: a command that hands one message to the running harness (text on stdin, OOZ_MSG_* set) and prints the answer; with it, messages to the agent wake it
 # wake_at = "…"                       # its own scheduled jobs: a command run just before it sleeps, one `TIME [what]` line per job; the alarm wakes it 90 s before the earliest
+# mcp = true                          # give it the daemon's MCP tools (OOZ_MCP_URL; ooz help mcp)
 
 [prices]                              # USD per 1M tokens, by provider/model as in --model (ooz help providers); a model
                                       # with no cost in its answers and no price needs `ooz run/fork --no-budget`
@@ -157,6 +158,7 @@ The daemon sets these for every harness process, at the start of each session.
 | `OOZ_PROXY_URL` | the proxy as seen from the machine, ends in `/v1` | `[proxy]` listen / public_url, or the tunnel |
 | `OOZ_URL` | the daemon as seen from the machine | `[daemon]` listen / public_url, or the tunnel |
 | `OOZ_RELAY_URL` | `http://127.0.0.1:7779/v1`: `ooz-bridge relay`, the model relay in the machine; unset in a machine whose bridge has none (a node made before 0.3) | nothing |
+| `OOZ_MCP_URL` | the daemon's MCP endpoint, only for a harness with `mcp = true`: `http://127.0.0.1:7779/mcp` through the relay, else the daemon's address + `/mcp` | harness `mcp` |
 | `OOZ_MODEL_NAME` | the node's model name | `--model` at create, `fork --model` |
 | `OOZ_TASK` | instructions for this session | `ooz run --task` / `--task-file` |
 | `OOZ_SESSION_TOKEN` | this session's token, dead after the stop | nothing: made by the daemon |

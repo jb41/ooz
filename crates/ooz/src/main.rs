@@ -128,11 +128,13 @@ keeps running the build it started with: after a new build, `ooz down && ooz up 
     )]
     Version,
     /// Print the daemon's HTTP API as OpenAPI 3.1 JSON, like `hc schema`
-    #[command(long_about = "Print the daemon's HTTP API as an OpenAPI 3.1 document (JSON on stdout), like herdr-core's \
+    #[command(
+        long_about = "Print the daemon's HTTP API as an OpenAPI 3.1 document (JSON on stdout), like herdr-core's \
 `hc schema`: every request, its parameters and body, the key it needs (project key, session token, proxy key) and what \
 it returns. For clients of your own (a script that talks to the daemon instead of parsing CLI output) and for code \
 generators. The operations marked `x-mcp-tool` are the tools an agent gets from the daemon's MCP endpoint \
-(`ooz help mcp`). docs/API.md has the same list as a table.")]
+(`ooz help mcp`). docs/API.md has the same list as a table."
+    )]
     Schema,
 
     /// Build a machine, install a harness, freeze it into a node
@@ -710,6 +712,9 @@ impl Client {
         }
         if let Some(w) = h.wake_at {
             v["wake_at"] = json!(w);
+        }
+        if h.mcp {
+            v["mcp"] = json!(true);
         }
         Ok(v)
     }

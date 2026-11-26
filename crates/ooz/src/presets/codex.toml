@@ -8,7 +8,8 @@ source = "https://github.com/openai/codex"
 version = "0.172.0"
 api = "openai-responses"
 install = '''command -v curl >/dev/null || { apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends curl ca-certificates >/dev/null; }; case "$(uname -m)" in x86_64|amd64) A=x86_64;; aarch64|arm64) A=aarch64;; *) echo "codex has no build for $(uname -m)" >&2; exit 1;; esac; curl -fsSL "https://github.com/openai/codex/releases/download/rust-v0.172.0/codex-$A-unknown-linux-musl.tar.gz" | tar -xz -C /tmp && mv "/tmp/codex-$A-unknown-linux-musl" /usr/local/bin/codex && chmod 755 /usr/local/bin/codex && codex --version'''
-command = '''T="${OOZ_TASK:-$(cat /work/TASK.md 2>/dev/null)}"; [ -n "$T" ] || { echo "no task: use ooz run --task or put /work/TASK.md in the machine" >&2; exit 2; }; exec codex exec --json --skip-git-repo-check --sandbox "${CODEX_SANDBOX:-workspace-write}" "$T" </dev/null'''
+command = '''T="${OOZ_TASK:-$(cat /work/TASK.md 2>/dev/null)}"; [ -n "$T" ] || { echo "no task: use ooz run --task or put /work/TASK.md in the machine" >&2; exit 2; }; exec codex exec --json --skip-git-repo-check --sandbox "${CODEX_SANDBOX:-workspace-write}" ${OOZ_MCP_URL:+-c "mcp_servers.ooz.url=\"$OOZ_MCP_URL\"" -c 'mcp_servers.ooz.bearer_token_env_var="OOZ_SESSION_TOKEN"'} "$T" </dev/null'''
+# With `mcp = true` in [harnesses.codex] (`ooz help mcp`) it also gets the daemon's MCP tools.
 
 [env]
 # No sandbox of Codex's own and no approvals (`codex exec` never asks): the machine is the sandbox and nobody is there

@@ -8,7 +8,8 @@ source = "https://code.claude.com"
 version = "2.1.331"
 api = "anthropic-messages"
 install = '''command -v curl >/dev/null || { apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends curl ca-certificates >/dev/null; }; curl -fsSL https://claude.ai/install.sh | bash -s 2.1.331 > /var/log/claude-install.log 2>&1 || { tail -30 /var/log/claude-install.log; exit 1; }; ln -sf /root/.local/bin/claude /usr/local/bin/claude && claude --version'''
-command = '''T="${OOZ_TASK:-$(cat /work/TASK.md 2>/dev/null)}"; [ -n "$T" ] || { echo "no task: use ooz run --task or put /work/TASK.md in the machine" >&2; exit 2; }; exec claude -p "$T" --permission-mode "${CLAUDE_PERMISSION_MODE:-default}" --output-format stream-json --verbose --append-system-prompt "Other agents work in copies of this machine; run ooz-bridge --skill to learn how to work with them."'''
+command = '''T="${OOZ_TASK:-$(cat /work/TASK.md 2>/dev/null)}"; [ -n "$T" ] || { echo "no task: use ooz run --task or put /work/TASK.md in the machine" >&2; exit 2; }; exec claude -p "$T" --permission-mode "${CLAUDE_PERMISSION_MODE:-default}" --output-format stream-json --verbose --append-system-prompt "Other agents work in copies of this machine; run ooz-bridge --skill to learn how to work with them." ${OOZ_MCP_URL:+--mcp-config "{\"mcpServers\":{\"ooz\":{\"type\":\"http\",\"url\":\"$OOZ_MCP_URL\",\"headers\":{\"Authorization\":\"Bearer $OOZ_SESSION_TOKEN\"}}}}"}'''
+# With `mcp = true` in [harnesses.claude-code] (`ooz help mcp`) it also gets the daemon's MCP tools (mcp__ooz__*).
 
 [env]
 # Every model Claude Code asks for (the main one, the small one for background work, subagents) is the node's model;

@@ -8,6 +8,7 @@ The daemon sets these for the harness process at the start of every session. `OO
 | `OOZ_PROXY_URL` | the proxy as seen from the machine, ends in `/v1` | `[proxy]` listen / public_url, or the tunnel |
 | `OOZ_URL` | the daemon as seen from the machine | `[daemon]` listen / public_url, or the tunnel |
 | `OOZ_RELAY_URL` | `http://127.0.0.1:7779/v1`: `ooz-bridge relay`, the model relay in the machine; unset in a machine whose bridge has none (a node made before 0.3) | nothing |
+| `OOZ_MCP_URL` | the daemon's MCP endpoint, only for a harness with `mcp = true`: `http://127.0.0.1:7779/mcp` through the relay, else the daemon's address + `/mcp` (`ooz help mcp`) | harness `mcp` |
 | `OOZ_MODEL_NAME` | the node's model name (without the provider) | `--model` at create, `fork --model` |
 | `OOZ_TASK` | instructions for this session; unset without `--task` | `ooz run --task` / `--task-file` |
 | `OOZ_SESSION_TOKEN` | this session's token, dead after the stop | nothing: made by the daemon |
@@ -69,8 +70,9 @@ its first session's) uses the new session's token without knowing it.
 | 5 | world plugin → provider API | Docker socket; E2B's API | Docker: none; E2B: `E2B_API_KEY` |
 | 6 | harness in the machine → `ooz-bridge relay` → proxy | `OOZ_RELAY_URL` (= `OPENAI_BASE_URL`) on localhost; the relay sends to `OOZ_PROXY_URL` | the relay puts the current session's token (from `/run/ooz/session.json`) on every call |
 | 7 | `ooz-bridge` in the machine → daemon | `OOZ_URL` | `OOZ_SESSION_TOKEN` |
+| 8 | harness with `mcp = true` → `ooz-bridge relay` → daemon's `/mcp` | `OOZ_MCP_URL` on localhost; the relay sends `/mcp` to `OOZ_URL` | the relay puts the current session's token on every call |
 
-The machine knows only 6 and 7 and holds one secret, its session token. Before a session starts, the daemon checks
+The machine knows only 6, 7 and 8 and holds one secret, its session token. Before a session starts, the daemon checks
 the proxy's `/health` and refuses with a clear error when the proxy is down.
 
 On your computer, `OOZ_URL` and `OOZ_KEY` point the CLI at another daemon (row 1), e.g. one on a server.

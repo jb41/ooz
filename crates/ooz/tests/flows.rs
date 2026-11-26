@@ -156,6 +156,7 @@ fn main() {
     stop_reasons_and_proxy(&p, &up, &n0);
     messages_api(&p, &n0);
     responses_api(&p, &n0);
+    mcp_endpoint(&p, &n0);
     fork_judge_label(&p);
     watching(&p, &n0);
     error_kinds(&p, &n0);
@@ -243,6 +244,91 @@ fn messages_api(p: &Project, n0: &str) {
     );
     println!(
         "ok   /v1/messages on an OpenAI Chat route: an answer and a stream in Messages' shape, the call recorded"
+    );
+}
+
+/// The daemon's MCP endpoint: a harness with `mcp = true` gets OOZ_MCP_URL; initialize, tools/list and tools/call run
+/// the agent's reads and posts with its session token; a missing token is 401; a harness without `mcp` has no URL.
+fn mcp_endpoint(p: &Project, n0: &str) {
+    let call = |body: &str| {
+        format!(
+            r#"curl -s "$OOZ_MCP_URL" -H "Authorization: Bearer $OOZ_SESSION_TOKEN" -H 'content-type: application/json' -H 'accept: application/json, text/event-stream' -d '{body}'"#
+        )
+    };
+    let steps = [
+        call(r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"flows","version":"1"}}}"#),
+        call(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#).replace("curl -s", "curl -s -o /dev/null -w '%{http_code}'"),
+        call(r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#),
+        call(r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"whoami","arguments":{}}}"#),
+        call(r##"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"post","arguments":{"to":"#mcp","text":"hello over mcp"}}}"##),
+        call(r##"{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"read","arguments":{"to":"#mcp"}}}"##),
+        call(r#"{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"fork","arguments":{}}}"#),
+        r#"curl -s -o /dev/null -w '%{http_code}' "$OOZ_MCP_URL" -H 'content-type: application/json' -d '{"jsonrpc":"2.0","id":7,"method":"ping"}'"#.to_string(),
+        r#"printf '%s' "$OOZ_MCP_URL""#.to_string(),
+    ];
+    let task = steps.join("; echo; echo ====; ");
+    let r = p.json(&["fork", n0, "--harness", "mcp", "--task", &task]);
+    let node = r[0]["node"].as_str().expect("a node").to_string();
+    let show = p.json(&["show", &node]);
+    let out = p.ok(&[
+        "cat",
+        show["made_by"]["stop"]["data"]["stdout"]
+            .as_str()
+            .unwrap_or(""),
+    ]);
+    let parts: Vec<&str> = out.split("====").map(str::trim).collect();
+    assert_eq!(parts.len(), steps.len(), "{out}");
+    let j = |i: usize| -> Value {
+        serde_json::from_str(parts[i]).unwrap_or_else(|e| panic!("{e}: {}", parts[i]))
+    };
+    let text = |v: &Value| {
+        v["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap_or("")
+            .to_string()
+    };
+    let init = j(0);
+    assert!(
+        init["result"]["protocolVersion"] == "2025-06-18"
+            && init["result"]["serverInfo"]["name"] == "ooz",
+        "{init}"
+    );
+    assert_eq!(parts[1], "202", "a notification gets 202 and no body");
+    assert_eq!(j(2)["result"]["tools"].as_array().map(Vec::len), Some(13));
+    let who = j(3);
+    assert!(
+        who["result"]["isError"] == false && text(&who).contains("\"left_usd\""),
+        "{who}"
+    );
+    let post = j(4);
+    assert!(
+        post["result"]["isError"] == false && text(&post).contains("hello over mcp"),
+        "{post}"
+    );
+    assert!(text(&j(5)).contains("hello over mcp"), "{}", parts[5]);
+    assert_eq!(j(6)["error"]["code"], -32602, "fork is not an MCP tool");
+    assert_eq!(parts[7], "401", "no token");
+    assert!(parts[8].ends_with("/mcp"), "OOZ_MCP_URL = {}", parts[8]);
+    let notes = p.json(&["log", "--kind", "note"]);
+    assert!(
+        notes
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|n| n["rec"]["data"]["via"] == "mcp"),
+        "the post is recorded with via: mcp"
+    );
+    let r = p.json(&["fork", n0, "--task", r#"printf '[%s]' "$OOZ_MCP_URL""#]);
+    let show = p.json(&["show", r[0]["node"].as_str().unwrap()]);
+    let out = p.ok(&[
+        "cat",
+        show["made_by"]["stop"]["data"]["stdout"]
+            .as_str()
+            .unwrap_or(""),
+    ]);
+    assert_eq!(out, "[]", "a harness without mcp has no OOZ_MCP_URL");
+    println!(
+        "ok   MCP: OOZ_MCP_URL only with mcp = true; initialize, tools/list (13), whoami, post (via mcp), read; fork refused; 401 without a token"
     );
 }
 
@@ -2308,6 +2394,11 @@ sleep_after = "2s"
 command = 'sh -c "$OOZ_TASK"'
 sleep_after = "2s"
 deliver = 'read -r t; case "$t" in *FAIL*) echo boom >&2; exit 3;; esac; printf "got: %s from %s in %s" "$t" "$OOZ_MSG_FROM" "$OOZ_MSG_THREAD"'
+
+# A harness that asks for the daemon's MCP endpoint (OOZ_MCP_URL).
+[harnesses.mcp]
+command = 'sh -c "$OOZ_TASK"'
+mcp = true
 
 # A harness with scheduled jobs: the built-in hermes's `wake_at` script, reading a jobs.json in the fake machine.
 [harnesses.timers]

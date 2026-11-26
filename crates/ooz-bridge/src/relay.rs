@@ -119,20 +119,32 @@ fn read_request(r: &mut BufReader<TcpStream>, w: &mut TcpStream) -> Result<Reque
     })
 }
 
-/// The proxy's address and the session token, as the daemon wrote them for this session.
-fn session(file: &str) -> Result<(String, String), String> {
+/// Where the relay sends a request (the proxy's address, or the daemon's for `/mcp`) and the session token, as the
+/// daemon wrote them for this session.
+fn session(file: &str, path: &str) -> Result<(String, String), String> {
     let text = std::fs::read_to_string(file).map_err(|e| format!("cannot read {file}: {e}"))?;
     let v: serde_json::Value =
         serde_json::from_str(&text).map_err(|e| format!("bad {file}: {e}"))?;
-    match (v["proxy_url"].as_str(), v["session_token"].as_str()) {
+    let key = if is_mcp(path) {
+        "daemon_url"
+    } else {
+        "proxy_url"
+    };
+    match (v[key].as_str(), v["session_token"].as_str()) {
         (Some(p), Some(t)) => Ok((p.to_string(), t.to_string())),
-        _ => Err(format!("{file} lacks proxy_url or session_token")),
+        _ => Err(format!("{file} lacks {key} or session_token")),
     }
 }
 
-/// `/v1/chat/completions` on the relay → the same path on the proxy (`proxy_url` ends in `/v1`).
-fn target(proxy_url: &str, path: &str) -> String {
-    let base = proxy_url.trim_end_matches('/').trim_end_matches("/v1");
+/// The daemon's MCP endpoint (`OOZ_MCP_URL` points at the relay when it runs); everything else is a model call.
+fn is_mcp(path: &str) -> bool {
+    path == "/mcp" || path.starts_with("/mcp?") || path.starts_with("/mcp/")
+}
+
+/// `/v1/chat/completions` on the relay → the same path on the proxy (`proxy_url` ends in `/v1`); `/mcp` → the same
+/// path on the daemon.
+fn target(base_url: &str, path: &str) -> String {
+    let base = base_url.trim_end_matches('/').trim_end_matches("/v1");
     format!("{base}{path}")
 }
 
@@ -166,7 +178,7 @@ fn handle(stream: TcpStream, agent: &ureq::Agent, file: &str) -> Result<(), Stri
         if attempt > 0 {
             std::thread::sleep(Duration::from_millis(500 << (attempt - 1)));
         }
-        let (proxy, token) = match session(file) {
+        let (proxy, token) = match session(file, &req.path) {
             Ok(v) => v,
             Err(e) => {
                 last_err = e;
@@ -189,7 +201,7 @@ fn handle(stream: TcpStream, agent: &ureq::Agent, file: &str) -> Result<(), Stri
             Ok(resp)
                 if resp.status() == 401
                     && attempt < 3
-                    && session(file).is_ok_and(|(_, t)| t != token) =>
+                    && session(file, &req.path).is_ok_and(|(_, t)| t != token) =>
             {
                 last_err = "the token changed".into();
             }
@@ -255,5 +267,15 @@ mod tests {
             "https://x.trycloudflare.com/v1/models"
         );
         assert!(hop("Authorization") && hop("content-length") && !hop("content-type"));
+        assert!(
+            is_mcp("/mcp")
+                && is_mcp("/mcp?x=1")
+                && !is_mcp("/mcpx")
+                && !is_mcp("/v1/chat/completions")
+        );
+        assert_eq!(
+            target("http://host.docker.internal:7777", "/mcp"),
+            "http://host.docker.internal:7777/mcp"
+        );
     }
 }

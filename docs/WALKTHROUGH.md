@@ -331,6 +331,22 @@ Each step prints as it ends (`create`, `task`, `file`, `bridge`, `record`; for h
 `fork`), then `ok` or the steps that failed. The labels `harness-test-NAME` point at its nodes: `ooz history
 harness-test-claude-code` shows what the agent did.
 
+## Try: the agent's tools over MCP
+
+```toml
+[harnesses.claude-code]     # in ooz.toml; codex and hermes take it too
+mcp = true
+```
+
+```sh
+ooz create --harness claude-code --model anthropic/claude-haiku-5-5 --label cc-mcp
+ooz run cc-mcp --task "Use your ooz MCP tools: call whoami, then post 'hello' to #mcp-test."
+ooz log --kind note --json | jq '.[] | .rec | select(.data.to == "#mcp-test") | .data'   # via: "mcp"
+```
+
+Claude Code lists the tools as `mcp__ooz__whoami` and so on (`ooz help mcp`); its stream-json log's first event shows
+the server `ooz` as `connected`.
+
 ## Try: talk to the daemon without the CLI
 
 ```sh

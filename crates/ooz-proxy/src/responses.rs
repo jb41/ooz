@@ -5,7 +5,9 @@
 //! Stateless: the harness sends the whole conversation every time (`store: false`), as Codex does over HTTP; a request
 //! that points at a stored one (`previous_response_id`) is refused. Reasoning items from earlier turns are left out
 //! (their encrypted content is for OpenAI's servers only), and so are tools the proxy cannot run anywhere (hosted web
-//! search, tool search). Freeform (`custom`) tools become function tools with one string argument, `input`.
+//! search, tool search). Freeform (`custom`) tools become function tools with one string argument, `input`. A
+//! `namespace` tool (Codex wraps each MCP server's tools in one) becomes its function tools named `NS__name`, and a
+//! call to one goes back as a `function_call` with `namespace` set, as Codex routes it.
 
 use crate::anthropic::{Sse, event};
 use serde_json::{Value, json};
@@ -15,16 +17,58 @@ use serde_json::{Value, json};
 #[derive(Clone, Default)]
 pub struct Ctx {
     pub model: String,
+    /// Freeform tools, by their name in the Chat request.
     pub custom: Vec<String>,
+    /// Tools inside a namespace: (name in the Chat request, namespace, name).
+    pub namespaced: Vec<(String, String, String)>,
+}
+
+/// A namespaced tool's name in the Chat request: `mcp__ooz__` + `whoami` → `mcp__ooz__whoami`, `ns` + `x` → `ns__x`.
+fn flat(ns: &str, name: &str) -> String {
+    if ns.ends_with('_') {
+        format!("{ns}{name}")
+    } else {
+        format!("{ns}__{name}")
+    }
+}
+
+/// Every tool as (its name in the Chat request, the tool, its namespace if it is in one).
+fn flat_tools(req: &Value) -> Vec<(String, Value, Option<String>)> {
+    let mut out = Vec::new();
+    for t in tools_of(req) {
+        if t["type"] == "namespace" {
+            let ns = t["name"].as_str().unwrap_or("").to_string();
+            for inner in t["tools"].as_array().into_iter().flatten() {
+                let name = inner["name"].as_str().unwrap_or("");
+                let mut tool = inner.clone();
+                let about = t["description"].as_str().unwrap_or("").trim();
+                if !about.is_empty() {
+                    let own = inner["description"].as_str().unwrap_or("");
+                    tool["description"] = json!(format!("{about} {own}").trim().to_string());
+                }
+                out.push((flat(&ns, name), tool, Some(ns.clone())));
+            }
+        } else {
+            out.push((t["name"].as_str().unwrap_or("").to_string(), t, None));
+        }
+    }
+    out
 }
 
 pub fn ctx_of(req: &Value) -> Ctx {
+    let tools = flat_tools(req);
     Ctx {
         model: req["model"].as_str().unwrap_or("").to_string(),
-        custom: tools_of(req)
+        custom: tools
             .iter()
-            .filter(|t| t["type"] == "custom")
-            .filter_map(|t| t["name"].as_str().map(String::from))
+            .filter(|(_, t, _)| t["type"] == "custom")
+            .map(|(n, _, _)| n.clone())
+            .collect(),
+        namespaced: tools
+            .iter()
+            .filter_map(|(n, t, ns)| {
+                Some((n.clone(), ns.clone()?, t["name"].as_str()?.to_string()))
+            })
             .collect(),
     }
 }
@@ -103,10 +147,10 @@ fn push_system(msgs: &mut Vec<Value>, text: String) {
     msgs.push(json!({"role": "system", "content": text}));
 }
 
-fn tool_to_chat(t: &Value) -> Option<Value> {
+fn tool_to_chat(name: &str, t: &Value) -> Option<Value> {
     match t["type"].as_str() {
         Some("function") => Some(json!({"type": "function", "function": {
-            "name": t["name"], "description": t["description"].as_str().unwrap_or(""),
+            "name": name, "description": t["description"].as_str().unwrap_or(""),
             "parameters": t.get("parameters").filter(|p| !p.is_null()).cloned()
                 .unwrap_or(json!({"type": "object", "properties": {}})),
         }})),
@@ -121,7 +165,7 @@ fn tool_to_chat(t: &Value) -> Option<Value> {
                 );
             }
             Some(json!({"type": "function", "function": {
-                "name": t["name"], "description": desc,
+                "name": name, "description": desc,
                 "parameters": {"type": "object", "properties": {"input": {"type": "string", "description": "the freeform input"}},
                                "required": ["input"]},
             }}))
@@ -161,7 +205,10 @@ pub fn responses_to_chat(req: &Value) -> Value {
             "function_call" => push_tool_call(
                 &mut msgs,
                 &it["call_id"],
-                &it["name"],
+                &match it["namespace"].as_str() {
+                    Some(ns) => json!(flat(ns, it["name"].as_str().unwrap_or(""))),
+                    None => it["name"].clone(),
+                },
                 it["arguments"].as_str().unwrap_or("{}").to_string(),
             ),
             "custom_tool_call" => push_tool_call(
@@ -184,7 +231,10 @@ pub fn responses_to_chat(req: &Value) -> Value {
         }
     }
     let mut out = json!({"model": req["model"], "messages": msgs});
-    let tools: Vec<Value> = tools_of(req).iter().filter_map(tool_to_chat).collect();
+    let tools: Vec<Value> = flat_tools(req)
+        .iter()
+        .filter_map(|(n, t, _)| tool_to_chat(n, t))
+        .collect();
     if !tools.is_empty() {
         out["tools"] = json!(tools);
         if let Some(p) = req.get("parallel_tool_calls").filter(|p| p.is_boolean()) {
@@ -264,8 +314,17 @@ fn tool_item(ctx: &Ctx, id: String, call_id: &Value, name: &Value, args: &str) -
         return json!({"type": "custom_tool_call", "id": id, "call_id": call_id, "name": name, "input": input,
                       "status": "completed"});
     }
-    json!({"type": "function_call", "id": id, "call_id": call_id, "name": name,
-           "arguments": if args.is_empty() { "{}" } else { args }, "status": "completed"})
+    let mut item = json!({"type": "function_call", "id": id, "call_id": call_id, "name": name,
+           "arguments": if args.is_empty() { "{}" } else { args }, "status": "completed"});
+    if let Some((_, ns, inner)) = ctx
+        .namespaced
+        .iter()
+        .find(|(f, _, _)| Some(f.as_str()) == name.as_str())
+    {
+        item["name"] = json!(inner);
+        item["namespace"] = json!(ns);
+    }
+    item
 }
 
 fn status_of(finish: &str) -> (&'static str, Value) {
@@ -663,10 +722,50 @@ mod tests {
     }
 
     #[test]
+    fn namespaced_tools() {
+        let req = json!({"model": "ooz", "tools": [
+            {"type": "function", "name": "exec_command", "parameters": {"type": "object"}},
+            {"type": "namespace", "name": "mcp__ooz__", "description": "Tools of ooz.",
+             "tools": [{"type": "function", "name": "whoami", "description": "Budget.", "parameters": {"type": "object"}}]},
+        ], "input": [
+            {"type": "function_call", "call_id": "c1", "name": "whoami", "namespace": "mcp__ooz__", "arguments": "{}"},
+            {"type": "function_call_output", "call_id": "c1", "output": "ok"},
+        ]});
+        let c = responses_to_chat(&req);
+        let names: Vec<&str> = c["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|t| t["function"]["name"].as_str())
+            .collect();
+        assert_eq!(names, ["exec_command", "mcp__ooz__whoami"]);
+        assert_eq!(
+            c["tools"][1]["function"]["description"],
+            "Tools of ooz. Budget."
+        );
+        assert_eq!(
+            c["messages"][0]["tool_calls"][0]["function"]["name"],
+            "mcp__ooz__whoami"
+        );
+        let ctx = ctx_of(&req);
+        let chat = json!({"id": "g", "choices": [{"finish_reason": "tool_calls", "message": {"role": "assistant",
+            "tool_calls": [{"id": "c2", "type": "function", "function": {"name": "mcp__ooz__whoami", "arguments": "{}"}}]}}]});
+        let r = chat_to_response(&chat, &ctx);
+        assert_eq!(
+            (
+                r["output"][0]["name"].as_str(),
+                r["output"][0]["namespace"].as_str()
+            ),
+            (Some("whoami"), Some("mcp__ooz__"))
+        );
+    }
+
+    #[test]
     fn chat_answer_to_response() {
         let ctx = Ctx {
             model: "ooz".into(),
             custom: vec!["apply_patch".into()],
+            namespaced: vec![],
         };
         let chat = json!({"id": "gen-1", "choices": [{"finish_reason": "tool_calls", "message": {
             "role": "assistant", "content": "Patching.", "reasoning_content": "think",
@@ -698,6 +797,7 @@ mod tests {
         let ctx = Ctx {
             model: "ooz".into(),
             custom: vec![],
+            namespaced: vec![],
         };
         let mut t = ChatToResponses::new(ctx);
         let chunks = [
