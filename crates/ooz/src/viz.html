@@ -293,7 +293,7 @@ function diffParts(n, p){
 }
 function chain(id){ const out=[]; while(id){ const e=byId.get(id); if(!e) break; out.push(e); id=e.rec.prev; } return out.reverse(); }
 function blobRefs(b){ const u='blob:sha256:'+b.id; return R.filter(x=>vis(x)&&x.type!=='blob'&&JSON.stringify(x.rec).includes(u)); }
-function triggerTxt(s){ const t=s.rec.data&&s.rec.data.trigger; return !t ? '' : t.kind==='alarm' ? ' (alarm)' : t.kind==='msg' ? ' (doorbell)' : ''; }
+function triggerTxt(s){ const t=s.rec.data&&s.rec.data.trigger; return !t ? '' : t.kind==='alarm' ? ' (alarm)' : t.kind==='msg' ? ' (doorbell)' : t.kind==='fork' ? ` (copy ${t.index}/${t.of})` : ''; }
 
 /* ---------- step bar ---------- */
 function renderStep(){

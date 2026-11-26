@@ -271,6 +271,9 @@ From outside ooz: `ooz webhook create @hermes-1 test` prints a URL on the tunnel
 is 6 times 7?' URL` from any computer answers `202` with the message ID, and Hermes's answer appears as a reply in
 `ooz log --kind note` (sleeping, it wakes for it after 30 s). `ooz webhook rm test` ends the URL.
 
+`demo/m2.sh` runs the Hermes steps of this section on E2B in one go, from a fresh project: about 12 minutes and
+under a cent of model calls.
+
 Copies of the same Hermes: with it asleep, `ooz fork hermes-1 -n 2 --label try` wakes two copies, `try-1` and
 `try-2`; `ooz post @try-1 "…" --wait` and `ooz post @try-2 "…" --wait` get different answers from the same memory
 (ask about something you told it before the fork). Inside, `ooz-bridge fork -n 2 --label more` copies a running

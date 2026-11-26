@@ -17,7 +17,7 @@
 - Check before committing: `cargo fmt && cargo clippy --all-targets && cargo test` (includes the daemon flows without
   Docker); for daemon or plugin changes also `cargo test -p ooz -- --ignored` (Docker, free) and
   `ooz backend test <name>` (the plugin conformance check); end to end: `demo/m1.sh docker` (costs cents of model
-  calls).
+  calls); for sleep, wake, messages and forks also `demo/m2.sh` (E2B, about 12 minutes, under a cent).
 - Secrets only in `.env` next to `ooz.toml` (never printed, logged or committed).
 - Versions (docs/DECISIONS.md "Versions"): a change people or agents notice goes under `## Unreleased` in CHANGELOG.md
   in the same commit; at a checkpoint bump `version` in Cargo.toml's `[workspace.package]` (minor for a group of

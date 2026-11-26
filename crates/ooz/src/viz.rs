@@ -79,18 +79,57 @@ fn describe(c: &Ctx, kind: &str, rec: &Value) -> String {
                 s(rec, "/model/name"),
                 c.a(s(rec, "/id"))
             ),
+            _ if rec.pointer("/data/live_fork") == Some(&Value::Bool(true)) => format!(
+                "Session {} copies itself while it runs on: node {} holds its disk and memory at that moment.",
+                c.by(s(rec, "/by")),
+                c.a(s(rec, "/id"))
+            ),
+            _ if rec
+                .pointer("/world/holds")
+                .and_then(Value::as_array)
+                .is_some_and(|h| h.iter().any(|x| x == "ram")) =>
+            {
+                format!(
+                    "Session {} goes to sleep: node {} holds its disk and memory, the harness process stopped where it was.",
+                    c.by(s(rec, "/by")),
+                    c.a(s(rec, "/id"))
+                )
+            }
             _ => format!(
                 "Session {} writes node {}: the disk snapshot taken after the harness exited.",
                 c.by(s(rec, "/by")),
                 c.a(s(rec, "/id"))
             ),
         },
-        "session" if s(rec, "/kind") == "start" => format!(
-            "Session {} starts from node {}: machine {} restored from the snapshot, harness started with a session token.",
-            c.a(s(rec, "/id")),
-            c.a(s(rec, "/from")),
-            short(s(rec, "/sandbox"), 14)
-        ),
+        "session" if s(rec, "/kind") == "start" => {
+            let t = &rec["data"]["trigger"];
+            let how = match t["kind"].as_str() {
+                Some("alarm") => format!(
+                    " Woken by its alarm ({}).",
+                    short(t["why"].as_str().unwrap_or(""), 100)
+                ),
+                Some("msg") => format!(
+                    " Woken by {} message(s).",
+                    t["notes"].as_array().map(Vec::len).unwrap_or(0)
+                ),
+                Some("fork") => format!(
+                    " Copy {} of {} of session {}, the same process.",
+                    t["index"],
+                    t["of"],
+                    c.a(t["parent"].as_str().unwrap_or(""))
+                ),
+                Some(_) if rec["data"]["resume"] == true => {
+                    " The harness process goes on where it stopped.".into()
+                }
+                _ => String::new(),
+            };
+            format!(
+                "Session {} starts from node {}: machine {} restored from the snapshot, with a session token.{how}",
+                c.a(s(rec, "/id")),
+                c.a(s(rec, "/from")),
+                short(s(rec, "/sandbox"), 14)
+            )
+        }
         "session" => {
             let d = &rec["data"];
             let mut t = format!(
@@ -117,11 +156,34 @@ fn describe(c: &Ctx, kind: &str, rec: &Value) -> String {
                     .map(|v| v.to_string())
                     .unwrap_or_default()
             ),
+            "msg" if s(rec, "/data/via") == "channel" => format!(
+                "{} answers {} through its harness's channel: \"{}\".",
+                c.by(s(rec, "/by")),
+                s(rec, "/data/to"),
+                short(s(rec, "/data/text"), 160)
+            ),
             "msg" => format!(
                 "{} writes to {}: \"{}\".",
                 c.by(s(rec, "/by")),
                 s(rec, "/data/to"),
                 short(s(rec, "/data/text"), 160)
+            ),
+            "wake" => format!(
+                "The daemon sets an alarm for sleeping node {} at {} ({}).",
+                c.a(s(rec, "/node")),
+                s(rec, "/data/at"),
+                short(s(rec, "/data/why"), 100)
+            ),
+            "webhook" => format!(
+                "{} makes webhook {}, a URL that rings @{}.",
+                c.by(s(rec, "/by")),
+                s(rec, "/data/name"),
+                s(rec, "/data/agent")
+            ),
+            "webhook_rm" => format!(
+                "{} removes webhook {}.",
+                c.by(s(rec, "/by")),
+                s(rec, "/data/name")
             ),
             k => format!("{} adds a {k} note.", c.by(s(rec, "/by"))),
         },

@@ -65,6 +65,8 @@ ooz backend test docker                                   # world plugin protoco
                                                           # any backend: ooz backend test e2b, …
 examples/csvsum/check-tests.sh                            # the task's hidden tests: naive 3/8, reference 8/8
 demo/m1.sh docker                                         # end to end with real models: ~15 min, ~$0.20
+demo/m2.sh                                                # milestone 2 on E2B: Hermes sleeps, wakes, answers, forks;
+                                                          # ~12 min, under a cent
 ```
 
 `--help` text is kept in `crates/ooz/tests/help-snapshots/`: after a deliberate change to a command or flag,
@@ -85,3 +87,4 @@ builds the static `ooz-bridge` binaries the daemon uploads into machines (in Doc
 | `plugins/` | world plugins in Python on official SDKs (`ooz-world-docker`, `ooz-world-e2b`, `ooz-world-daytona`, `ooz-world-modal`, `ooz-world-vercel`, `ooz-world-blaxel`, `ooz-world-freestyle`, `ooz-world-morph`, `ooz-world-instabox`, `ooz-world-boat`, `ooz-world-podman`), embedded in `ooz`; conformance check |
 | `examples/csvsum/` | a ready project: `ooz.toml`, the task, hidden-test judge (tests live only here), the `ping` harness |
 | `demo/m1.sh` | milestone 1 "done" as one script |
+| `demo/m2.sh` | milestone 2 "done" as one script (E2B: an agent that sleeps with its memory, wakes, answers, forks) |

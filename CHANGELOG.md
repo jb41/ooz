@@ -8,6 +8,11 @@ release, the commit and when it was built. How releases are made: docs/DECISIONS
 
 ### Added
 
+- `demo/m2.sh`: milestone 2 end to end on E2B (Hermes created, a job it schedules itself, sleep, the alarm, a
+  message, a webhook, a fork into two copies), about 12 minutes and under a cent.
+- `ooz viz` tells sleeps, forks of a live agent, what woke a session (its alarm, messages, a fork), answers through a
+  harness's channel, alarms and webhooks.
+
 - `blaxel` passes the conformance check and a real session (memory forks, sleep and wake, `ooz-bridge fork`) now
   that Blaxel enabled snapshots and forks for the workspace; its copies are handed back only once they run a command.
 - `ooz-bridge relay`, the model relay: the daemon starts it in every machine before the harness, and `OPENAI_BASE_URL`
