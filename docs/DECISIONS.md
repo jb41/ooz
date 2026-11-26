@@ -81,6 +81,13 @@ lines between them. The node is what matters most.
 - Doorbell from anywhere (Michał, 2026-11-23, milestone 2): any outside process rings an agent with one HTTP call, with
   a token that can only ring. Listeners (a serverless function, a Kafka or WebSocket consumer, a VM running code) are
   the harness's job: the agent builds them itself; ooz only receives the ring. Details in API.md §6.
+- Webhooks as built (M2 step 8, Michał 2026-11-26): named `webhook` (`ooz webhook create|ls|rm`), as Slack and Discord
+  name their incoming webhooks, not "ring" (our word, nobody else's). Both a person (CLI) and the agent itself
+  (`ooz-bridge webhook create`, only to itself, at most 5 of its own) make them: without the second an agent cannot
+  build its own listener. The token is shown once and the store keeps its sha256 only (like GitHub's tokens). A call
+  is a message to the agent by `webhook:NAME`, so everything about messages (the doorbell, the merge window, the
+  inbox) holds without a second path. 10 calls a minute and 16 KB (more than the 2 KB between agents: mail and events
+  run longer). The public path is `/v1/hooks/<token>`, apart from the managing endpoints under `/v1/webhooks`.
 - A session woken by a message replies without any model on our side: through an explicit `post` by the agent, through
   a channel adapter (daemon harnesses) or through the final output of a one-shot harness.
 - Messages to a daemon harness (Michał, 2026-11-24, milestone 2): the ooz store is the agent's mailbox, so a message

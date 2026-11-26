@@ -28,6 +28,8 @@ pub struct App {
     pub alarms: Mutex<HashMap<String, crate::alarm::Alarm>>,
     /// Messages waiting for agents with a channel: label → its inbox (the doorbell).
     pub inboxes: Mutex<HashMap<String, crate::doorbell::Inbox>>,
+    /// Live webhooks by the sha256 of their token.
+    pub hooks: Mutex<HashMap<String, crate::webhooks::Hook>>,
     /// Sleeping nodes being woken right now (by an alarm or a message): one live session per agent.
     pub waking: Mutex<std::collections::HashSet<String>>,
     pub project_key: String,

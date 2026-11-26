@@ -367,6 +367,7 @@ pub fn parse_duration(s: &str) -> Result<u64> {
             's' => 1,
             'm' => 60,
             'h' => 3600,
+            'd' => 86400,
             _ => fail!(Invalid, "bad duration {s:?} (use 90s, 30m, 1h)"),
         };
         num.clear();

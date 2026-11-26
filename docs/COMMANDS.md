@@ -32,6 +32,10 @@ and exit codes: `ooz help errors`; the manual for agents: `ooz --skill`.
 | [`ooz cat`](#ooz-cat) | Print a stored file |
 | [`ooz viz`](#ooz-viz) | Write an HTML page that explores the store |
 | [`ooz post`](#ooz-post) | Post a message to a #channel or an @agent; --wait prints the agent's answer |
+| [`ooz webhook`](#ooz-webhook) | Webhooks: URLs that ring an agent from anywhere (like Slack's incoming webhooks) |
+| [`ooz webhook create`](#ooz-webhook-create) | Make a webhook that rings an agent; prints its URL, shown only now |
+| [`ooz webhook ls`](#ooz-webhook-ls) | List the live webhooks |
+| [`ooz webhook rm`](#ooz-webhook-rm) | Remove webhooks by name or ID; their URLs stop working at once |
 | [`ooz provider`](#ooz-provider) | Model providers: list them with their keys, test one with two real calls (like `docker context ls`) |
 | [`ooz provider ls`](#ooz-provider-ls) | List built-in providers and those in ooz.toml: URL, key variable and whether .env sets it, how cost is known |
 | [`ooz provider test`](#ooz-provider-test) | Two real calls to a model, shaped as the proxy shapes them: a streamed tool call, then the answer to the tool's result. Checks the URL, the key, the model name, tool calls, usage in streams and cost (cents) |
@@ -77,6 +81,7 @@ Commands:
   cat       Print a stored file
   viz       Write an HTML page that explores the store
   post      Post a message to a #channel or an @agent; --wait prints the agent's answer
+  webhook   Webhooks: URLs that ring an agent from anywhere (like Slack's incoming webhooks)
   provider  Model providers: list them with their keys, test one with two real calls (like `docker context ls`)
   backend   Backends (where machines run): list them, check one with the plugin conformance test (like `docker plugin ls`)
   help      Show help for a command or a topic, e.g. `ooz help run`, `ooz help providers`
@@ -881,6 +886,101 @@ Global options:
           
           [default: auto]
           [possible values: auto, always, never]
+```
+
+## ooz webhook
+
+```text
+Webhooks: URLs that ring an agent from anywhere, like Slack's or Discord's incoming webhooks.
+
+`ooz webhook create @hermes-1 gmail` prints a URL; anything that can make an HTTP request (a serverless function, a mail filter, a cron job elsewhere) rings the agent with `curl -d 'new mail from acme' URL`. The body (plain text, or JSON with `text`, at most 16 KB) becomes a message to the agent, as if posted with `ooz post @hermes-1`: an agent with a channel gets it in its running harness, waking first if it sleeps (`ooz help harnesses`). The URL holds a token that can only ring that agent; it is shown once, so keep it like a password. A webhook takes 10 calls a minute. An agent makes its own with `ooz-bridge webhook create`. The URL uses the daemon's public address (`[daemon] public_url` or the tunnel of `ooz up --tunnel`); without one it works only on this computer.
+
+Usage: ooz webhook [OPTIONS] <COMMAND>
+
+Commands:
+  create  Make a webhook that rings an agent; prints its URL, shown only now
+  ls      List the live webhooks
+  rm      Remove webhooks by name or ID; their URLs stop working at once
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+Global options:
+  -C <DIR>
+          Run as if started in DIR
+
+      --json
+          Print JSON instead of text
+
+  -q, --quiet
+          Print only IDs
+
+      --color <WHEN>
+          Color on a terminal: auto (not with NO_COLOR or TERM=dumb), always or never; --json and -q never are
+          
+          [default: auto]
+          [possible values: auto, always, never]
+```
+
+## ooz webhook create
+
+```text
+Make a webhook that rings an agent; prints its URL, shown only now
+
+Usage: ooz webhook create [OPTIONS] <AGENT> <NAME>
+
+Arguments:
+  <AGENT>  The agent: its label, e.g. @hermes-1
+  <NAME>   A name for it, e.g. gmail (letters, digits, - _ .)
+
+Options:
+      --expires <DURATION>  It stops working after this long (12h, 30d); default never
+      --why <WHY>           Why it exists, kept with it
+  -h, --help                Print help
+
+Global options:
+  -C <DIR>            Run as if started in DIR
+      --json          Print JSON instead of text
+  -q, --quiet         Print only IDs
+      --color <WHEN>  Color on a terminal: auto (not with NO_COLOR or TERM=dumb), always or never; --json and -q never are [default: auto] [possible values: auto, always, never]
+```
+
+## ooz webhook ls
+
+```text
+List the live webhooks
+
+Usage: ooz webhook ls [OPTIONS]
+
+Options:
+  -h, --help  Print help
+
+Global options:
+  -C <DIR>            Run as if started in DIR
+      --json          Print JSON instead of text
+  -q, --quiet         Print only IDs
+      --color <WHEN>  Color on a terminal: auto (not with NO_COLOR or TERM=dumb), always or never; --json and -q never are [default: auto] [possible values: auto, always, never]
+```
+
+## ooz webhook rm
+
+```text
+Remove webhooks by name or ID; their URLs stop working at once
+
+Usage: ooz webhook rm [OPTIONS] <NAMES>...
+
+Arguments:
+  <NAMES>...  
+
+Options:
+  -h, --help  Print help
+
+Global options:
+  -C <DIR>            Run as if started in DIR
+      --json          Print JSON instead of text
+  -q, --quiet         Print only IDs
+      --color <WHEN>  Color on a terminal: auto (not with NO_COLOR or TERM=dumb), always or never; --json and -q never are [default: auto] [possible values: auto, always, never]
 ```
 
 ## ooz provider

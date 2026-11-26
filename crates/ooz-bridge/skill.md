@@ -13,7 +13,8 @@
   the same process: 90 s before its next scheduled job (crontab, Hermes's scheduler), or when someone runs it. Waiting
   for something slow without calling the model (a download, a long build)? Create `/run/ooz/stay-awake` and remove it
   when done: while it exists you are not put to sleep. Nothing to do until a given time? `ooz-bridge sleep --until
-  TIME` sleeps now and returns when you wake.
+  TIME` sleeps now and returns when you wake. Waiting for something outside (mail, a deploy, a price)?
+  `ooz-bridge webhook create NAME` gives you a URL that rings you; hand it to the listener you build.
 
 ## Talking
 

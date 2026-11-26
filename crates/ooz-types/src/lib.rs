@@ -166,6 +166,7 @@ pub fn parse_secs(s: &str) -> Option<u64> {
             's' => 1,
             'm' => 60,
             'h' => 3600,
+            'd' => 86400,
             _ => return None,
         };
         num.clear();

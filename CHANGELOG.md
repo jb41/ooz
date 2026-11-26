@@ -17,6 +17,10 @@ release, the commit and when it was built. How releases are made: docs/DECISIONS
   `ooz ls`) and the session ends with the reason `sleep`; `ooz run <node>` wakes it: the same processes continue where
   they stopped, in a new session with a new token and budget. Backends that keep memory (e2b, daytona, freestyle,
   morph, podman); elsewhere it answers `unsupported` (exit code 9).
+- Webhooks: `ooz webhook create @agent NAME` prints a URL that rings the agent from anywhere (`curl -d 'message' URL`,
+  text or JSON with `text`, at most 16 KB, 10 calls a minute); the call becomes a message to the agent, delivered by
+  the doorbell. `ooz webhook ls`, `ooz webhook rm`, `--expires`. An agent makes its own with `ooz-bridge webhook
+  create|ls|rm` (at most 5). The token is shown once; the store keeps its sha256.
 - The doorbell: a harness key `deliver` (a shell command that hands one message to the running harness and prints its
   answer) gives an agent a channel; the built-in `hermes` has one (its API server). A message to such an agent
   (`ooz post @agent "…"`, `ooz-bridge post`) reaches it at once when it is awake; a sleeping agent wakes 30 s after

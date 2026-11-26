@@ -354,6 +354,21 @@ a channel reads its messages itself (`ooz-bridge inbox`); nothing answers for it
         wait_timeout: Option<String>,
     },
 
+    /// Webhooks: URLs that ring an agent from anywhere (like Slack's incoming webhooks)
+    #[command(
+        long_about = "Webhooks: URLs that ring an agent from anywhere, like Slack's or Discord's incoming webhooks.\n\n\
+`ooz webhook create @hermes-1 gmail` prints a URL; anything that can make an HTTP request (a serverless function, a \
+mail filter, a cron job elsewhere) rings the agent with `curl -d 'new mail from acme' URL`. The body (plain text, or \
+JSON with `text`, at most 16 KB) becomes a message to the agent, as if posted with `ooz post @hermes-1`: an agent \
+with a channel gets it in its running harness, waking first if it sleeps (`ooz help harnesses`). The URL holds a token \
+that can only ring that agent; it is shown once, so keep it like a password. A webhook takes 10 calls a minute. \
+An agent makes its own with `ooz-bridge webhook create`. The URL uses the daemon's public address (`[daemon] \
+public_url` or the tunnel of `ooz up --tunnel`); without one it works only on this computer."
+    )]
+    Webhook {
+        #[command(subcommand)]
+        cmd: WebhookCmd,
+    },
     /// Model providers: list them with their keys, test one with two real calls (like `docker context ls`)
     Provider {
         #[command(subcommand)]
@@ -386,6 +401,30 @@ pub fn cli_command() -> clap::Command {
         .after_help(format!("{FLOW}\n\n{}", help::topic_list().trim_end()))
         .styles(clap::builder::Styles::styled())
         .color(choice)
+}
+
+#[derive(Subcommand)]
+enum WebhookCmd {
+    /// Make a webhook that rings an agent; prints its URL, shown only now
+    Create {
+        /// The agent: its label, e.g. @hermes-1
+        agent: String,
+        /// A name for it, e.g. gmail (letters, digits, - _ .)
+        name: String,
+        /// It stops working after this long (12h, 30d); default never
+        #[arg(long, value_name = "DURATION")]
+        expires: Option<String>,
+        /// Why it exists, kept with it
+        #[arg(long)]
+        why: Option<String>,
+    },
+    /// List the live webhooks
+    Ls,
+    /// Remove webhooks by name or ID; their URLs stop working at once
+    Rm {
+        #[arg(required = true)]
+        names: Vec<String>,
+    },
 }
 
 #[derive(Subcommand)]
@@ -542,6 +581,10 @@ impl Client {
     }
     async fn put(&self, path: &str, body: Value) -> Result<Value> {
         self.send(self.http.put(format!("{}{path}", self.url)).json(&body))
+            .await
+    }
+    async fn delete(&self, path: &str) -> Result<Value> {
+        self.send(self.http.delete(format!("{}{path}", self.url)))
             .await
     }
     /// A node ID from an ID or a label.
@@ -1804,6 +1847,84 @@ a wake its model calls carry the old token and fail"
                 let _ = std::process::Command::new("open").arg(&path).status();
             }
         }
+        Cmd::Webhook { cmd } => match cmd {
+            WebhookCmd::Create {
+                agent,
+                name,
+                expires,
+                why,
+            } => {
+                let agent = agent.trim_start_matches('@').to_string();
+                let v = c
+                    .post(
+                        "/v1/webhooks",
+                        json!({"agent": agent, "name": name, "expires": expires, "why": why}),
+                    )
+                    .await?;
+                out.show(
+                    &v,
+                    |v| ids_of(v, "/url"),
+                    |v| {
+                        println!(
+                            "webhook {} rings {}{}",
+                            pretty::s(v, "/name"),
+                            pretty::s(v, "/agent"),
+                            v["expires"]
+                                .as_str()
+                                .map(|e| format!(" until {e}"))
+                                .unwrap_or_default()
+                        );
+                        println!("{}", pretty::s(v, "/url"));
+                        println!(
+                            "Shown only now: keep it like a password. Ring it: curl -d 'your message' {}",
+                            pretty::s(v, "/url")
+                        );
+                        if v["public"] != true {
+                            println!(
+                                "This address works only on this computer; for callers elsewhere set [daemon] \
+                                 public_url or start with `ooz up --tunnel`."
+                            );
+                        }
+                    },
+                );
+            }
+            WebhookCmd::Ls => {
+                let v = c.get("/v1/webhooks").await?;
+                out.show(
+                    &v,
+                    |v| ids_of(v, "/name"),
+                    |v| {
+                        let rows = v.as_array().cloned().unwrap_or_default();
+                        if rows.is_empty() {
+                            println!("no webhooks (ooz webhook create @AGENT NAME)");
+                            return;
+                        }
+                        println!(
+                            "{:<20} {:<20} {:<38} {:<21} ID",
+                            "NAME", "AGENT", "BY", "EXPIRES"
+                        );
+                        for r in rows {
+                            println!(
+                                "{:<20} {:<20} {:<38} {:<21} {}",
+                                pretty::s(&r, "/name"),
+                                pretty::s(&r, "/agent"),
+                                pretty::s(&r, "/by"),
+                                r["expires"].as_str().unwrap_or("never"),
+                                pretty::s(&r, "/id")
+                            );
+                        }
+                    },
+                );
+            }
+            WebhookCmd::Rm { names } => {
+                for n in names {
+                    let v = c.delete(&format!("/v1/webhooks/{}", enc(&n))).await?;
+                    if !out.quiet {
+                        println!("removed webhook {}", pretty::s(&v, "/name"));
+                    }
+                }
+            }
+        },
         Cmd::Post {
             to,
             text,

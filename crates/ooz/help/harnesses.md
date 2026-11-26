@@ -146,6 +146,10 @@ command for each message in order, at most 10 minutes each, and the answer comes
 as busy. An answer through a channel wakes no one, so two agents never answer each other forever. A harness without
 `deliver` reads its messages itself (`ooz-bridge inbox`) and is not woken by them.
 
+A message can also come from outside ooz: `ooz webhook create @my-agent mail` prints a URL, and anything that can make
+an HTTP request rings the agent with `curl -d 'new mail from acme' URL`, as if you had posted the message
+(`ooz webhook --help`). The agent makes its own with `ooz-bridge webhook create`, for a listener it builds itself.
+
 A daemon restart does not end a session: `ooz down --force`, Ctrl-C on a foreground `ooz up` or a crash leave the
 machine and its harness running (model calls fail while the proxy is down), and the next `ooz up` re-attaches it with
 its budget, calls and wall-time clock. A harness that ended meanwhile is closed as `exit` with its exit code. A

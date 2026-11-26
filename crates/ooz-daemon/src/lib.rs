@@ -8,6 +8,7 @@ mod conv;
 mod doorbell;
 mod ops;
 mod plugin;
+mod webhooks;
 
 pub use app::{DaemonConfig, Limits, PluginsReload};
 
@@ -59,6 +60,7 @@ pub async fn serve(
         tokens: Mutex::new(HashMap::new()),
         alarms: Mutex::new(HashMap::new()),
         inboxes: Mutex::new(HashMap::new()),
+        hooks: Mutex::new(HashMap::new()),
         waking: Mutex::new(std::collections::HashSet::new()),
         project_key,
         proxy_key,
@@ -72,6 +74,7 @@ pub async fn serve(
     tokio::spawn(alarm::run(app.clone()));
     // Messages to agents with a channel reach them; a sleeping agent wakes for them.
     doorbell::load(&app);
+    webhooks::load(&app);
     tokio::spawn(doorbell::run(app.clone()));
     let listener = tokio::net::TcpListener::bind(&listen)
         .await

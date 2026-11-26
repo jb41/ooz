@@ -93,6 +93,11 @@ impl Ctx {
                 .header("Content-Type", "application/json")
                 .send(b.to_string()),
             None if method == "GET" => self.agent.get(&url).header("Authorization", &auth).call(),
+            None if method == "DELETE" => self
+                .agent
+                .delete(&url)
+                .header("Authorization", &auth)
+                .call(),
             None => return Err("bad call".into()),
         };
         let mut resp =
@@ -277,6 +282,7 @@ fn run(mut args: Vec<String>) -> Result<(), Fail> {
         let mut rest: Vec<String> = args[1..].to_vec();
         opt(&mut rest, "--re");
         opt(&mut rest, "--limit");
+        opt(&mut rest, "--expires");
         rest.retain(|a| !a.starts_with("--"));
         rest.len()
     };
@@ -292,9 +298,24 @@ fn run(mut args: Vec<String>) -> Result<(), Fail> {
             ),
         ));
     }
-    let needed = match c.name {
-        "post" => 2,
-        "read" => 1,
+    if c.name == "webhook"
+        && args
+            .get(1)
+            .is_some_and(|a| !matches!(a.as_str(), "create" | "ls" | "rm"))
+    {
+        return Err(fail(
+            ErrorKind::Usage,
+            format!(
+                "webhook takes create, ls or rm; usage: {}\n→ ooz-bridge help webhook",
+                c.usage
+            ),
+        ));
+    }
+    let needed = match (c.name, args.get(1).map(String::as_str)) {
+        ("webhook", Some("create" | "rm")) => 2,
+        ("webhook", _) => 1,
+        ("post", _) => 2,
+        ("read", _) => 1,
         _ => 0,
     };
     if positional < needed {
@@ -428,6 +449,66 @@ fn run(mut args: Vec<String>) -> Result<(), Fail> {
                 println!("{v}")
             } else {
                 print_msgs(&v)
+            }
+        }
+        ["webhook", "create", ..] => {
+            let mut rest: Vec<String> = args[2..].to_vec();
+            let expires = opt(&mut rest, "--expires");
+            let name = rest.first().cloned().unwrap_or_default();
+            let v = ctx.call(
+                "POST",
+                "/v1/bridge/webhooks",
+                Some(json!({"name": name, "expires": expires})),
+            )?;
+            if ctx.json {
+                println!("{v}");
+            } else {
+                println!(
+                    "webhook {} rings {}{}\n{}\nShown only now: give it to the listener that calls it (curl -d 'message' URL).",
+                    v["name"].as_str().unwrap_or(""),
+                    v["agent"].as_str().unwrap_or(""),
+                    v["expires"]
+                        .as_str()
+                        .map(|e| format!(" until {e}"))
+                        .unwrap_or_default(),
+                    v["url"].as_str().unwrap_or("")
+                );
+                if v["public"] != true {
+                    println!(
+                        "(this address works only on the daemon's computer: ooz has no public address)"
+                    );
+                }
+            }
+        }
+        ["webhook", "ls"] => {
+            let v = ctx.call("GET", "/v1/bridge/webhooks", None)?;
+            if ctx.json {
+                println!("{v}");
+            } else {
+                let rows = v.as_array().cloned().unwrap_or_default();
+                if rows.is_empty() {
+                    println!("(no webhooks)");
+                }
+                for r in rows {
+                    println!(
+                        "{}  by {}  expires {}",
+                        r["name"].as_str().unwrap_or(""),
+                        r["by"].as_str().unwrap_or(""),
+                        r["expires"].as_str().unwrap_or("never")
+                    );
+                }
+            }
+        }
+        ["webhook", "rm", name, ..] => {
+            let v = ctx.call(
+                "DELETE",
+                &format!("/v1/bridge/webhooks/{}", enc(name)),
+                None,
+            )?;
+            if ctx.json {
+                println!("{v}");
+            } else {
+                println!("removed webhook {}", v["name"].as_str().unwrap_or(""));
             }
         }
         ["sleep", ..] => {

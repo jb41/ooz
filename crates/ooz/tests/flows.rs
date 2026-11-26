@@ -162,6 +162,7 @@ fn main() {
     quiet_sleep(&p, &n0);
     alarm(&p, &n0);
     doorbell(&p);
+    webhooks(&p);
     concurrency(&p, &n0);
     rejected_field(&p, &up, &n0);
     prices_and_reload(&p, &n0);
@@ -1241,6 +1242,169 @@ fn doorbell(p: &Project) {
     println!(
         "ok   doorbell: awake: answered at once; a failure comes back as the error (exit 8); asleep: one wake for two \
          messages of one thread 30 s after the first; a restart delivers what waited; no channel: --wait refuses"
+    );
+}
+
+/// POST a body to a URL with curl: (HTTP status, response body).
+fn curl(url: &str, body: &str, json_type: bool) -> (u16, Value) {
+    let mut c = Command::new("curl");
+    c.args([
+        "-s",
+        "-w",
+        "\n%{http_code}",
+        "-X",
+        "POST",
+        "--data-binary",
+        "@-",
+        url,
+    ]);
+    if json_type {
+        c.args(["-H", "Content-Type: application/json"]);
+    }
+    let mut child = c
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("curl");
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(body.as_bytes())
+        .unwrap();
+    let out = String::from_utf8_lossy(&child.wait_with_output().unwrap().stdout).to_string();
+    let (resp, code) = out.trim_end().rsplit_once('\n').unwrap_or(("", out.trim()));
+    (
+        code.trim().parse().unwrap_or(0),
+        serde_json::from_str(resp).unwrap_or(Value::Null),
+    )
+}
+
+/// Webhooks (M2.md, step 8): a URL rings an agent like `ooz post`; a person makes one with `ooz webhook create`, the
+/// agent its own with `ooz-bridge webhook create`; limits, removal, expiry and a restart.
+fn webhooks(p: &Project) {
+    if p.run(&["show", "answerer"]).status.code() != Some(0) {
+        println!("skip webhooks: no agent with a channel (the doorbell flow did not run)");
+        return;
+    }
+    let answer_to = |id: &str| -> Value {
+        let t0 = Instant::now();
+        loop {
+            let recs = p.json(&["log", "--kind", "note"]);
+            if let Some(a) = recs
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|r| r["rec"]["data"]["re"] == id && r["rec"]["data"]["via"] == "channel")
+            {
+                return a["rec"].clone();
+            }
+            assert!(t0.elapsed() < Duration::from_secs(30), "no answer to {id}");
+            std::thread::sleep(Duration::from_millis(300));
+        }
+    };
+    let made = p.json(&[
+        "webhook",
+        "create",
+        "@answerer",
+        "mailbox",
+        "--why",
+        "mail hook",
+    ]);
+    let url = made["url"].as_str().expect("a url").to_string();
+    assert!(
+        url.contains("/v1/hooks/ooz_w_") && made["public"] == false,
+        "{made}"
+    );
+    // The agent, awake, makes its own from inside its machine.
+    let task = "mkdir -p ../run/ooz && touch ../run/ooz/stay-awake && \
+                ../opt/ooz/bin/ooz-bridge webhook create inside --json > ../hook.json; \
+                while true; do sleep 0.2; done";
+    let s = p.ok(&["run", "answerer", "--task", task, "-d", "-q"]);
+    let s = s.trim().to_string();
+    let m = p.json(&["show", &s])["start"]["sandbox"]
+        .as_str()
+        .unwrap_or("")
+        .to_string();
+    let hook = p
+        .root
+        .join(".fake-world/machines")
+        .join(&m)
+        .join("hook.json");
+    let t0 = Instant::now();
+    while std::fs::metadata(&hook).map(|m| m.len()).unwrap_or(0) == 0
+        && t0.elapsed() < Duration::from_secs(10)
+    {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let inside: Value =
+        serde_json::from_str(&std::fs::read_to_string(&hook).unwrap()).expect("hook.json");
+    let url2 = inside["url"].as_str().expect("its url").to_string();
+    // A plain-text body and a JSON one: messages to the agent, answered through its channel.
+    let (code, r) = curl(&url, "new mail from acme", false);
+    assert!(code == 202 && r["delivery"] == "channel", "{code} {r}");
+    let id = r["id"].as_str().unwrap();
+    assert_eq!(
+        answer_to(id)["data"]["text"],
+        format!("got: new mail from acme from webhook:mailbox in {id}")
+    );
+    let (code, r) = curl(&url2, r#"{"text": "from inside"}"#, true);
+    assert_eq!(code, 202, "{r}");
+    let id = r["id"].as_str().unwrap();
+    assert_eq!(
+        answer_to(id)["data"]["text"],
+        format!("got: from inside from webhook:inside in {id}")
+    );
+    let ls = p.json(&["webhook", "ls"]);
+    assert!(
+        ls.as_array().is_some_and(|a| a.len() == 2
+            && a[1]["by"]
+                .as_str()
+                .is_some_and(|b| b.starts_with("session:"))),
+        "{ls}"
+    );
+    assert_eq!(
+        p.run(&["webhook", "create", "answerer", "mailbox"])
+            .status
+            .code(),
+        Some(7),
+        "a name is taken"
+    );
+    // Limits: 10 calls a minute (to an agent without a channel: nothing to deliver), 16 KB.
+    let flood = p.json(&["webhook", "create", "@base", "flood"])["url"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let codes: Vec<u16> = (0..11)
+        .map(|i| curl(&flood, &format!("m{i}"), false).0)
+        .collect();
+    assert_eq!(codes, [vec![202; 10], vec![429]].concat());
+    let brief = p.json(&["webhook", "create", "@base", "brief", "--expires", "1s"])["url"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert_eq!(curl(&brief, &"x".repeat(17 * 1024), false).0, 413);
+    std::thread::sleep(Duration::from_millis(1500));
+    assert_eq!(curl(&brief, "late", false).0, 404, "expired");
+    p.ok(&["webhook", "rm", "mailbox", "flood"]);
+    assert_eq!(curl(&url, "gone?", false).0, 404, "removed");
+    // A restart keeps the rest.
+    p.ok(&["stop", &s]);
+    p.json(&["wait", &s]);
+    p.ok(&["down"]);
+    p.ok(&["up", "-d"]);
+    assert_eq!(curl(&url2, "after a restart", false).0, 202);
+    let left: Vec<String> = p
+        .json(&["webhook", "ls"])
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|h| h["name"].as_str().map(String::from))
+        .collect();
+    assert_eq!(left, ["inside"]);
+    println!(
+        "ok   webhooks: a URL rings the agent (text or JSON) and it answers; the agent makes its own from inside; \
+         10 a minute, 16 KB, a taken name, expiry, removal, a restart"
     );
 }
 

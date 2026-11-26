@@ -11,7 +11,7 @@ use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post, put};
+use axum::routing::{delete, get, post, put};
 use axum::{Json, Router};
 use futures_util::stream::{self, Stream, StreamExt};
 use ooz_types::{Data, Kind, Note, Record, Session, new_id};
@@ -58,6 +58,15 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/v1/bridge/post", post(bridge_post))
         .route("/v1/bridge/sleep", post(bridge_sleep))
         .route("/v1/bridge/deliver", get(bridge_deliver))
+        .route(
+            "/v1/bridge/webhooks",
+            post(bridge_webhook_create).get(bridge_webhook_list),
+        )
+        .route("/v1/bridge/webhooks/{name}", delete(bridge_webhook_rm))
+        .route("/v1/webhooks", post(webhook_create).get(webhook_list))
+        .route("/v1/webhooks/{which}", delete(webhook_rm))
+        // Public: the token in the path is the only key.
+        .route("/v1/hooks/{token}", post(hook_ring))
         .route("/v1/bridge/deliver/{id}", post(bridge_answer))
         .layer(axum::extract::DefaultBodyLimit::max(256 * 1024 * 1024))
         .with_state(app)
@@ -806,6 +815,116 @@ fn msg_notes<'a>(
 
 fn note_view(n: &Note) -> Value {
     json!({"id": n.id, "by": n.by, "to": n.data.get("to"), "text": n.data.get("text"), "re": n.data.get("re")})
+}
+
+#[derive(Deserialize)]
+struct WebhookReq {
+    #[serde(default)]
+    agent: Option<String>,
+    name: String,
+    expires: Option<String>,
+    why: Option<String>,
+}
+
+async fn webhook_create(State(app): S, h: HeaderMap, b: Bytes) -> ApiResult<Json<Value>> {
+    app.check_project(&h)?;
+    let req: WebhookReq = body(&b)?;
+    let agent = req
+        .agent
+        .ok_or_else(|| ApiError::invalid("which agent: give its label"))?;
+    Ok(Json(crate::webhooks::create(
+        &app,
+        &agent,
+        &req.name,
+        req.expires.as_deref(),
+        req.why.as_deref(),
+        &app.cfg.user,
+    )?))
+}
+
+async fn webhook_list(State(app): S, h: HeaderMap) -> ApiResult<Json<Value>> {
+    app.check_project(&h)?;
+    Ok(Json(crate::webhooks::list(&app, None)))
+}
+
+async fn webhook_rm(
+    State(app): S,
+    h: HeaderMap,
+    Path(which): Path<String>,
+) -> ApiResult<Json<Value>> {
+    app.check_project(&h)?;
+    Ok(Json(crate::webhooks::remove(
+        &app,
+        &which,
+        None,
+        &app.cfg.user,
+    )?))
+}
+
+/// The agent of a bridge session: webhooks from inside ring only the agent itself.
+fn session_agent(app: &App, sid: &str) -> ApiResult<String> {
+    app.live
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(sid)
+        .ok_or_else(ApiError::unauthorized)?
+        .agent
+        .clone()
+        .ok_or_else(|| {
+            ApiError::invalid(
+                "this session has no agent label: a webhook rings an agent by its label (run from a label)",
+            )
+        })
+}
+
+async fn bridge_webhook_create(State(app): S, h: HeaderMap, b: Bytes) -> ApiResult<Json<Value>> {
+    let sid = app.session_of(&h)?;
+    let req: WebhookReq = body(&b)?;
+    let agent = session_agent(&app, &sid)?;
+    Ok(Json(crate::webhooks::create(
+        &app,
+        &agent,
+        &req.name,
+        req.expires.as_deref(),
+        req.why.as_deref(),
+        &format!("session:{sid}"),
+    )?))
+}
+
+async fn bridge_webhook_list(State(app): S, h: HeaderMap) -> ApiResult<Json<Value>> {
+    let sid = app.session_of(&h)?;
+    let agent = session_agent(&app, &sid)?;
+    Ok(Json(crate::webhooks::list(&app, Some(&agent))))
+}
+
+async fn bridge_webhook_rm(
+    State(app): S,
+    h: HeaderMap,
+    Path(name): Path<String>,
+) -> ApiResult<Json<Value>> {
+    let sid = app.session_of(&h)?;
+    let agent = session_agent(&app, &sid)?;
+    Ok(Json(crate::webhooks::remove(
+        &app,
+        &name,
+        Some(&agent),
+        &format!("session:{sid}"),
+    )?))
+}
+
+/// `POST /v1/hooks/<token>`: anyone holding the URL rings its agent; the answer is 202 with the message ID.
+async fn hook_ring(
+    State(app): S,
+    h: HeaderMap,
+    Path(token): Path<String>,
+    b: Bytes,
+) -> ApiResult<(StatusCode, Json<Value>)> {
+    let json_body = h
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.contains("json"));
+    let v = crate::webhooks::ring(&app, &token, &b, json_body)?;
+    Ok((StatusCode::ACCEPTED, Json(v)))
 }
 
 #[derive(Deserialize)]

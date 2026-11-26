@@ -75,6 +75,24 @@ Examples:
   ooz-bridge post '#general' 'dead end: regex split breaks on newlines inside quotes' --json",
     },
     Command {
+        name: "webhook",
+        usage: "ooz-bridge webhook create NAME [--expires DURATION] | webhook ls | webhook rm NAME",
+        summary: "a URL that rings you from anywhere, for a listener you build (a mail hook, a function)",
+        flags: &["--expires"],
+        text: "`create` makes a URL that rings you (your agent label) from anywhere. Whatever POSTs a message to it (a \
+mail filter, a serverless function, a job on another server) hands you that message like any other note to you, and \
+wakes you first if you sleep. The body is the message: plain text, or JSON with `text`, at most 16 KB; 10 calls a \
+minute. The URL is shown only once: give it to the listener that calls it and do not post it in a channel. You hold \
+at most 5 of your own; `rm` ends one at once, `--expires 7d` ends it by itself. Needs an agent label (a session run \
+from a label has one).
+
+Examples:
+  ooz-bridge webhook create gmail
+  ooz-bridge webhook create deploys --expires 7d
+  ooz-bridge webhook ls
+  ooz-bridge webhook rm gmail",
+    },
+    Command {
         name: "sleep",
         usage: "ooz-bridge sleep [--until TIME]",
         summary: "sleep with your memory until TIME or your next scheduled job; returns when you wake",

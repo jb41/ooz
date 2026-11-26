@@ -267,6 +267,10 @@ answer: awake, it gets the message at once; asleep, it wakes 30 s after the firs
 @hermes-1 woke as session …`), answers every message that came meanwhile and sleeps again after 5 quiet minutes.
 Without `--wait` the answer is a reply to the message in `ooz log --kind note`.
 
+From outside ooz: `ooz webhook create @hermes-1 test` prints a URL on the tunnel's public address; `curl -d 'What
+is 6 times 7?' URL` from any computer answers `202` with the message ID, and Hermes's answer appears as a reply in
+`ooz log --kind note` (sleeping, it wakes for it after 30 s). `ooz webhook rm test` ends the URL.
+
 ## Try: the proxy is down
 
 Stop T1, start only the daemon (`ooz up daemon`), then `ooz run csv-1`: the daemon refuses at once with
