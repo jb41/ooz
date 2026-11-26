@@ -15,6 +15,11 @@ release, the commit and when it was built. How releases are made: docs/DECISIONS
 
 ### Changed
 
+- `examples/c4`, the kit for the next race: a judge with 16 fixed openings, four opponents (minimax-6 added), games
+  side by side, `noise` and `lost` in every verdict; a referee with its noise; `TASK.md` in `/work/c4` too, pointing to
+  the graph reads instead of a report passed by hand; `board.sh --parents` (within the noise, no clones); pinned
+  providers. `ooz-bridge verdict` without NODE reads the node the session started from and prints lists the judge
+  reported one item per line; `ooz judge` shows them by their length.
 - The built-in `hermes` runs without approvals (`HERMES_YOLO_MODE=1`): in a sandbox nobody approves, so a command
   Hermes called dangerous only waited 5 minutes and was refused. `[harnesses.hermes] env = { HERMES_YOLO_MODE = "" }`
   turns approvals back on.

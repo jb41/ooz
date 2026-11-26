@@ -15,7 +15,7 @@ commands: [COMMANDS.md](COMMANDS.md).
 | [`ooz-bridge lineage`](#ooz-bridge-lineage) | the path to NODE (default: where you started): who made each step, why, cost, score, last words |
 | [`ooz-bridge children`](#ooz-bridge-children) | what was made from NODE (default: where you started), running sessions too: did someone try X already |
 | [`ooz-bridge leaves`](#ooz-bridge-leaves) | the tips of the whole tree, best score first: where to work next |
-| [`ooz-bridge verdict`](#ooz-bridge-verdict) | the judge's verdicts on a node: its score and everything else the judge reported |
+| [`ooz-bridge verdict`](#ooz-bridge-verdict) | the judge's verdicts on a node (default: where you started): its score and all the judge reported |
 | [`ooz-bridge cat`](#ooz-bridge-cat) | a text file from another node's disk, e.g. a sibling's bot.py |
 | [`ooz-bridge fork`](#ooz-bridge-fork) | copy yourself, memory and all: each copy goes on from this moment while you go on too |
 | [`ooz-bridge webhook`](#ooz-bridge-webhook) | a URL that rings you from anywhere, for a listener you build (a mail hook, a function) |
@@ -41,7 +41,7 @@ Commands:
   lineage   the path to NODE (default: where you started): who made each step, why, cost, score, last words
   children  what was made from NODE (default: where you started), running sessions too: did someone try X already
   leaves    the tips of the whole tree, best score first: where to work next
-  verdict   the judge's verdicts on a node: its score and everything else the judge reported
+  verdict   the judge's verdicts on a node (default: where you started): its score and all the judge reported
   cat       a text file from another node's disk, e.g. a sibling's bot.py
   fork      copy yourself, memory and all: each copy goes on from this moment while you go on too
   webhook   a URL that rings you from anywhere, for a listener you build (a mail hook, a function)
@@ -199,18 +199,19 @@ Examples:
 ## ooz-bridge verdict
 
 ```text
-Usage: ooz-bridge verdict NODE [--json]
+Usage: ooz-bridge verdict [NODE] [--json]
 
-The judge's verdicts on a node: its score and everything else the judge reported.
+The judge's verdicts on a node (default: where you started): its score and all the judge reported.
 
-Every verdict on NODE (a node ID or a label), the latest first: the judge, the score and the rest of what the
-judge printed (in Connect Four, the result against each opponent). Read your parent's and the leader's to see
-where they lose.
+Every verdict on NODE (a node ID or a label; default: the node this session started from, your parent's work),
+the latest first: the judge, the score and the rest of what the judge printed (in Connect Four, the result
+against each opponent, the noise of the score and a few lost games with their moves). Read your parent's and
+the leader's to see where they lose.
 
 Examples:
-  ooz-bridge verdict 01JABCDEF
+  ooz-bridge verdict
   ooz-bridge verdict main
-  ooz-bridge verdict main --json
+  ooz-bridge verdict 01JABCDEF --json
 ```
 
 ## ooz-bridge cat

@@ -284,7 +284,11 @@ pub fn verdicts(v: &Value) {
             .map(|o| {
                 o.iter()
                     .filter(|(k, _)| *k != "score")
-                    .map(|(k, v)| format!("{k} {v}"))
+                    // A list the judge reported (e.g. lost games) shows as its length; `ooz show NODE` has it all.
+                    .map(|(k, v)| match v.as_array() {
+                        Some(a) => format!("{k}: {} (ooz show)", a.len()),
+                        None => format!("{k} {v}"),
+                    })
                     .collect::<Vec<_>>()
                     .join(", ")
             })

@@ -184,8 +184,8 @@ pub fn leaves(app: &App, limit: usize) -> Value {
 }
 
 /// `ooz-bridge verdict NODE`: every verdict on a node, the latest first.
-pub fn verdicts(app: &App, sid: &str, node: &str) -> ApiResult<Value> {
-    let id = node_arg(app, sid, Some(node))?;
+pub fn verdicts(app: &App, sid: &str, node: Option<&str>) -> ApiResult<Value> {
+    let id = node_arg(app, sid, node)?;
     let st = app.store.lock().unwrap_or_else(|e| e.into_inner());
     let v: Vec<Value> = st
         .notes_of(&id)

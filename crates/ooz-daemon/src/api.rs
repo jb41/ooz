@@ -62,7 +62,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/v1/bridge/lineage", get(bridge_lineage))
         .route("/v1/bridge/children", get(bridge_children))
         .route("/v1/bridge/leaves", get(bridge_leaves))
-        .route("/v1/bridge/verdict/{node}", get(bridge_verdict))
+        .route("/v1/bridge/verdict", get(bridge_verdict))
         .route("/v1/bridge/cat", get(bridge_cat))
         .route("/v1/bridge/fork/{id}", get(bridge_fork_state))
         .route(
@@ -975,10 +975,10 @@ async fn bridge_leaves(
 async fn bridge_verdict(
     State(app): S,
     h: HeaderMap,
-    Path(node): Path<String>,
+    Query(q): Query<NodeQ>,
 ) -> ApiResult<Json<Value>> {
     let sid = app.session_of(&h)?;
-    Ok(Json(crate::graph::verdicts(&app, &sid, &node)?))
+    Ok(Json(crate::graph::verdicts(&app, &sid, q.node.as_deref())?))
 }
 
 async fn bridge_cat(State(app): S, h: HeaderMap, Query(q): Query<NodeQ>) -> ApiResult<Json<Value>> {

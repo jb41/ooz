@@ -19,9 +19,10 @@ default (cheapest) provider sends broken tool calls, so it runs pinned to DeepIn
 
 ## Results so far
 
-Scores are the judge's (0..1). For bots that search until their time runs out the judge has noise of about ±0.03
-(the same bot scored 0.6958 and 0.6625), and with 6 openings one game is 0.04 per opponent, so small differences mean
-little (docs/BACKLOG.md, "c4 kit for the next race").
+Scores are the judge's (0..1). The races below used the first judge: 6 random openings (one of them twice), three
+opponents; for bots that search until their time runs out it had noise of about ±0.03 (the same bot scored 0.6958 and
+0.6625), and one game was 0.04 per opponent, so small differences meant little. The kit for the next race has a new
+judge with a noise figure in every verdict ("Kit for race 3" below); its scores do not compare with these.
 
 | run | setup | best | cost |
 |---|---|---|---|
@@ -40,6 +41,22 @@ What the runs showed:
   `RepeatedFormatError`, 4 on Groq 400s.
 - Opus measured the run-to-run noise by itself and kept the original bot in 2 of 4 round-2 sessions: "none of the
   changes I tried beat the original by more than run-to-run noise".
+
+## Kit for race 3 (2026-11-26): what changed after the races so far
+
+| change | why |
+|---|---|
+| the judge plays 16 fixed, different two-move openings from both sides against four opponents (greedy, minimax 2, 4 and 6; weights 0.1 / 0.2 / 0.3 / 0.4), 128 games side by side on every core (1-2 minutes on Docker) | 6 openings, one twice, decided more than the bots did: on 50 fresh games the race-2 champion and its child scored 0.66 and 0.64, the judge said 0.875 and 0.542 |
+| every verdict has `noise` (one standard error over the openings, about ±0.05 for a middling bot) and `lost` (a few lost games with their moves) | two bots closer than about twice the noise are not told apart; the agents read where their parent loses with `ooz-bridge verdict` |
+| `referee.py` plays its games side by side, 16 by default, and prints its noise; its openings come from the same 49 as the judge's, not the judge's own 16 | a local signal that fits the harness's command limit and says when a difference is real |
+| `TASK.md` also in `/work/c4`, without budget numbers (`ooz-bridge whoami` instead), and points to `ooz-bridge verdict`, `leaves`, `children` and `cat` | 4 of 31 children found `/work/TASK.md`; TASK.md said $0.25 while sessions had $10; the judge's report reached children only through a person (`feedback.py`, `--file`) |
+| `board.sh` shows the noise and minimax-6; `board.sh --parents` picks the next parents: the best and those within twice its noise, without clones of their parent (`ooz diff -q`); `evolve.sh` uses it and no longer passes `REPORT.md` | parents were picked by rank among scores the judge could not tell apart, and 6 of 30 race-2 children were byte-identical to their parent |
+| pinned providers in `ooz.toml`: `or-oss` (gpt-oss-120b anywhere but AkashML, the default model), `or-pinned` (gpt-oss on DeepInfra only, no Groq), `or-ds` (DeepSeek V4.1 Flash on DeepInfra fp8, Relace fp4 as the fallback) | broken tool calls and 400s from some hosts in the races; each pin passed `ooz provider test` on 2026-11-26 (BaseTen, DeepInfra, DeepInfra) |
+
+Calibration of the new judge (`check-judge.sh`, 2026-11-26): random 0.00, greedy 0.11 ±0.03, minimax-2 0.56 ±0.05,
+minimax-4 0.54 ±0.05. Minimax-6 as a bot needs more than 500 ms a move and loses on time. As an opponent it is not
+much harder than minimax-4 for these simple bots (minimax-4 scores 0.50 against minimax-4 and 0.53 against
+minimax-6); whether it leaves room above 0.9 for strong bots, the next race will show.
 
 ## Race 2 (2026-11-20): what changed after race 1
 

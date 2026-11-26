@@ -311,7 +311,7 @@ fn run(mut args: Vec<String>) -> Result<(), Fail> {
         ));
     }
     let needed = match (c.name, args.get(1).map(String::as_str)) {
-        ("verdict" | "cat", _) => 1,
+        ("cat", _) => 1,
         ("webhook", Some("create" | "rm")) => 2,
         ("webhook", _) => 1,
         ("post", _) => 2,
@@ -488,21 +488,31 @@ fn run(mut args: Vec<String>) -> Result<(), Fail> {
                 }
             }
         }
-        ["verdict", node, ..] => {
-            let v = ctx.call("GET", &format!("/v1/bridge/verdict/{}", enc(node)), None)?;
+        ["verdict", ..] => {
+            // No NODE: the node this session started from (your parent's work).
+            let node = args.get(1).filter(|a| !a.starts_with("--"));
+            let path = format!(
+                "/v1/bridge/verdict{}",
+                node.map(|n| format!("?node={}", enc(n)))
+                    .unwrap_or_default()
+            );
+            let v = ctx.call("GET", &path, None)?;
             if ctx.json {
                 println!("{v}");
             } else {
                 let rows = v.as_array().cloned().unwrap_or_default();
                 if rows.is_empty() {
-                    println!("(no verdict on {node} yet)");
+                    println!(
+                        "(no verdict on {} yet)",
+                        node.map(String::as_str)
+                            .unwrap_or("the node you started from")
+                    );
                 }
                 for r in rows {
-                    let extra: Vec<String> = r["result"]
-                        .as_object()
-                        .into_iter()
-                        .flatten()
-                        .filter(|(k, _)| *k != "score")
+                    let fields = r["result"].as_object().cloned().unwrap_or_default();
+                    let extra: Vec<String> = fields
+                        .iter()
+                        .filter(|(k, v)| *k != "score" && !v.is_array() && !v.is_object())
                         .map(|(k, v)| format!("{k} {v}"))
                         .collect();
                     println!(
@@ -519,6 +529,18 @@ fn run(mut args: Vec<String>) -> Result<(), Fail> {
                             .map(|e| format!("  error: {e}"))
                             .unwrap_or_default()
                     );
+                    // Lists the judge reported (e.g. the games it lost): one item per line.
+                    for (k, v) in fields.iter().filter(|(_, v)| v.is_array()) {
+                        println!("  {k}:");
+                        for item in v.as_array().into_iter().flatten() {
+                            println!(
+                                "    {}",
+                                item.as_str()
+                                    .map(String::from)
+                                    .unwrap_or_else(|| item.to_string())
+                            );
+                        }
+                    }
                 }
             }
         }

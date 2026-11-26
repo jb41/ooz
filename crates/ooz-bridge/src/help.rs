@@ -118,17 +118,18 @@ Examples:
     },
     Command {
         name: "verdict",
-        usage: "ooz-bridge verdict NODE",
-        summary: "the judge's verdicts on a node: its score and everything else the judge reported",
+        usage: "ooz-bridge verdict [NODE]",
+        summary: "the judge's verdicts on a node (default: where you started): its score and all the judge reported",
         flags: &[],
-        text: "Every verdict on NODE (a node ID or a label), the latest first: the judge, the score and the rest of \
-what the judge printed (in Connect Four, the result against each opponent). Read your parent's and the leader's to \
-see where they lose.
+        text: "Every verdict on NODE (a node ID or a label; default: the node this session started from, your \
+parent's work), the latest first: the judge, the score and the rest of what the judge printed (in Connect Four, the \
+result against each opponent, the noise of the score and a few lost games with their moves). Read your parent's and \
+the leader's to see where they lose.
 
 Examples:
-  ooz-bridge verdict 01JABCDEF
+  ooz-bridge verdict
   ooz-bridge verdict main
-  ooz-bridge verdict main --json",
+  ooz-bridge verdict 01JABCDEF --json",
     },
     Command {
         name: "cat",

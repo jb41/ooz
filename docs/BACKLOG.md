@@ -12,23 +12,9 @@ real sessions before it counts as done. The items marked "c4 races" come from th
 Moved out on 2026-11-25: "A failed freeze destroys the machine" is step 1 of M2.md and "Fork self" its step 9; the
 provider and backend checklists live in SUPPORT.md (what passed, what waits for a key, a balance or a preview).
 Done on 2026-11-26: "Graph reads for agents in `ooz-bridge`" (`ooz-bridge lineage`, `children`, `leaves`, `verdict`,
-`cat`; CHANGELOG.md and DECISIONS.md).
+`cat`; CHANGELOG.md and DECISIONS.md) and "c4 kit for the next race" (examples/c4/README.md, "Kit for race 3").
 
 ## Swarm: agents that share what they learn (after milestone 2, or before the next race)
-
-### c4 kit for the next race (agreed 2026-11-23, c4 races)
-
-- **Judge:** 6 openings, one of them twice (`[4,4]`): one game is 0.04 per opponent, and the openings decide more than
-  the bot (see "What the runs showed"). Use more openings without duplicates, print a noise band, and add a stronger
-  opponent (minimax-6 or a solver) so progress above 0.9 is visible.
-- **Referee:** must fit the harness's command limit (play games in parallel) with a sample big enough to tell two
-  bots apart; same opening distribution as the judge, other openings.
-- **TASK.md:** also copy it to `/work/c4` (only 4 of 31 children found `/work/TASK.md`, they looked in the workdir);
-  do not write the budget into it, point to `ooz-bridge whoami` (TASK.md said $0.25 while sessions had $10).
-- **board.sh:** drop clones (`ooz diff -q PARENT CHILD /work/c4/bot.py` exits 0 for an unchanged bot); pick parents by
-  a margin over the noise, not by rank.
-- **ooz.toml:** pin gpt-oss-120b away from AkashML, `or-pinned` without Groq, DeepSeek on the `deepinfra/fp8` +
-  `relace/fp4` pair.
 
 ### Shared filesystem for a swarm, with the history of every file (agreed 2026-11-23, Michał)
 

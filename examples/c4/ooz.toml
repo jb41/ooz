@@ -3,7 +3,7 @@
 
 [defaults]
 backend = "docker"
-model = "openrouter/openai/gpt-oss-120b"
+model = "or-oss/openai/gpt-oss-120b"
 harness = "mini-swe-agent"
 recipe = "c4"
 judge = "c4"
@@ -18,20 +18,35 @@ listen = "127.0.0.1:7787"
 [proxy]
 listen = "127.0.0.1:7788"
 
-# OpenRouter pinned to providers whose tool calls work for gpt-oss (by default OpenRouter picks the cheapest, which
-# sent broken tool calls in the trial). Use as --model or-pinned/openai/gpt-oss-20b.
+# Pins from the races (examples/c4/README.md): OpenRouter picks the cheapest host by default, and some broke the runs.
+# gpt-oss-120b anywhere but AkashML.
+[providers.or-oss]
+url = "https://openrouter.ai/api/v1"
+key_env = "OPENROUTER_API_KEY"
+params = { provider = { ignore = ["akashml"] } }
+
+# gpt-oss on DeepInfra only (its tool calls work; Groq answered 400s). Use as --model or-pinned/openai/gpt-oss-20b.
 [providers.or-pinned]
 url = "https://openrouter.ai/api/v1"
 key_env = "OPENROUTER_API_KEY"
-params = { provider = { order = ["deepinfra", "groq"], allow_fallbacks = false } }
+params = { provider = { order = ["deepinfra"], allow_fallbacks = false } }
+
+# DeepSeek V4.1 Flash: DeepInfra fp8 first, Relace fp4 if it is down, nobody else.
+# Use as --model or-ds/deepseek/deepseek-v4.1-flash-1017.
+[providers.or-ds]
+url = "https://openrouter.ai/api/v1"
+key_env = "OPENROUTER_API_KEY"
+params = { provider = { order = ["deepinfra/fp8", "relace/fp4"], only = ["deepinfra/fp8", "relace/fp4"], allow_fallbacks = false } }
 
 [recipes.c4]
 image = "python:3.12-slim-bookworm"
 workdir = "/work/c4"
-files = { "/work/TASK.md" = "TASK.md", "/work/c4/README.md" = "kit/README.md", "/work/c4/game.py" = "kit/game.py", "/work/c4/referee.py" = "kit/referee.py", "/work/c4/bot.py" = "kit/bot.py", "/work/c4/bots/random_bot.py" = "kit/bots/random_bot.py", "/work/c4/bots/greedy_bot.py" = "kit/bots/greedy_bot.py", "/work/c4/bots/minimax2_bot.py" = "kit/bots/minimax2_bot.py" }
+files = { "/work/TASK.md" = "TASK.md", "/work/c4/TASK.md" = "TASK.md", "/work/c4/README.md" = "kit/README.md", "/work/c4/game.py" = "kit/game.py", "/work/c4/referee.py" = "kit/referee.py", "/work/c4/bot.py" = "kit/bot.py", "/work/c4/bots/random_bot.py" = "kit/bots/random_bot.py", "/work/c4/bots/greedy_bot.py" = "kit/bots/greedy_bot.py", "/work/c4/bots/minimax2_bot.py" = "kit/bots/minimax2_bot.py" }
 
-# 36 games against greedy, minimax depth 2 and depth 4 (weights 0.2 / 0.3 / 0.5). Calibration: random 0.02,
-# greedy 0.13, minimax-2 0.50, minimax-4 0.65 (check-judge.sh).
+# 128 games: greedy and minimax at depths 2, 4 and 6 (weights 0.1 / 0.2 / 0.3 / 0.4), 16 fixed openings from both
+# sides, side by side on every core (1-2 minutes on Docker). The verdict has `noise` (one standard error, about 0.05
+# for a middling bot) and `lost` (a few lost games). Calibration on 2026-11-26: random 0.00, greedy 0.11, minimax-2
+# 0.56, minimax-4 0.54 (check-judge.sh).
 [judges.c4]
 files = ["judge/judge.py", "kit/game.py"]
 command = "python3 /judge/judge.py /work/c4/bot.py"
