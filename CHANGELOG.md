@@ -11,6 +11,8 @@ release, the commit and when it was built. How releases are made: docs/DECISIONS
 - The built-in `hermes` runs without approvals (`HERMES_YOLO_MODE=1`): in a sandbox nobody approves, so a command
   Hermes called dangerous only waited 5 minutes and was refused. `[harnesses.hermes] env = { HERMES_YOLO_MODE = "" }`
   turns approvals back on.
+- `ooz help backends`: on `blaxel`, `memory_mb` is the disk too (the machine's files live in its memory; the disk is
+  80% of it). `demo/m2.sh` takes `DEMO_BACKEND` for another backend whose machines keep memory.
 
 ## 0.3.0 (2026-11-26)
 

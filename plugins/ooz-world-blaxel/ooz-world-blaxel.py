@@ -17,7 +17,8 @@ everything runs as root. The credentials come from BL_API_KEY and BL_WORKSPACE i
 - The harness process is started with keep_alive, so the sandbox does not go to standby while it runs.
 
 `[backends.blaxel]` in ooz.toml arrives as `recipe.config`:
-  memory_mb  memory in MB (default 4096; Blaxel sizes CPU with it)
+  memory_mb  memory in MB (default 4096; Blaxel sizes CPU with it, and the disk: the machine's files live in its
+             memory, the disk is 80% of it)
   region     Blaxel region, e.g. "us-pdx-1" (default: BL_REGION, else Blaxel picks)
   timeout_s  sandbox lifetime in seconds (default 3600, at least 300); Blaxel deletes it after that
 

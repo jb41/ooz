@@ -4,17 +4,24 @@
 # forked into two copies of the same process. The same steps by hand: docs/WALKTHROUGH.md.
 #
 #   demo/m2.sh                      E2B: its machines keep memory
+#   DEMO_BACKEND=blaxel demo/m2.sh  another backend whose machines keep memory (`ooz help backends`), its defaults
 #   DEMO_PORT=7837 demo/m2.sh       the daemon on another port (the proxy on the next), beside a running `ooz up`
 #   DEMO_MODEL=provider/name ...    another model for Hermes (default: DeepSeek v4.1 flash through OpenRouter)
 #
-# Needs OPENROUTER_API_KEY and E2B_API_KEY in ~/code/ooz/.env, and jq and curl. Each run is a fresh project in
-# demo/run-m2-<time>/; the daemon, the proxy and the tunnel run only while the script runs. About 12 minutes and under
-# a cent of model calls (2026-11-26: 676 s, $0.004); E2B's Hobby plan is enough (at most 3 machines at once).
+# Needs OPENROUTER_API_KEY and the backend's key (E2B_API_KEY) in ~/code/ooz/.env, and jq and curl. Each run is a fresh
+# project in demo/run-m2-<time>/; the daemon, the proxy and the tunnel run only while the script runs. About 12 minutes
+# and under a cent of model calls (2026-11-26: 676 s, $0.004); E2B's Hobby plan is enough (at most 3 machines at once).
 set -eu
 REPO=$(cd "$(dirname "$0")/.." && pwd)
 WORK=$REPO/demo/run-m2-$(date +%Y%m%d-%H%M%S)
 PORT=${DEMO_PORT:-7777}
 MODEL=${DEMO_MODEL:-openrouter/deepseek/deepseek-v4.1-flash-1017}
+BACKEND=${DEMO_BACKEND:-e2b}
+case "$BACKEND" in
+    e2b) BACKEND_CONF="cpu = 2
+memory_mb = 2048" ;;
+    *) BACKEND_CONF="" ;;
+esac
 START=$(date +%s)
 
 say() { printf '\n\033[1m== %s\033[0m\n' "$*"; }
@@ -49,9 +56,9 @@ cd "$REPO" && cargo build -q --release -p ooz
 export PATH="$REPO/target/release:$PATH"
 mkdir -p "$WORK" && ln -s "$REPO/.env" "$WORK/.env" && cd "$WORK"
 cat > ooz.toml <<EOF
-# demo/m2.sh: Hermes on E2B.
+# demo/m2.sh: Hermes on $BACKEND.
 [defaults]
-backend = "e2b"
+backend = "$BACKEND"
 model = "$MODEL"
 harness = "hermes"
 recipe = "hermes"
@@ -60,9 +67,8 @@ recipe = "hermes"
 budget = 0.50
 timeout = "2h"
 
-[backends.e2b]
-cpu = 2
-memory_mb = 2048
+[backends.$BACKEND]
+$BACKEND_CONF
 
 [recipes.hermes]
 image = "python:3.12-slim-bookworm"
@@ -80,7 +86,7 @@ listen = "127.0.0.1:$((PORT + 1))"
 EOF
 
 trap 'ooz down --stop >/dev/null 2>&1 || true' EXIT INT TERM
-say "0. up (daemon, proxy, and a tunnel so that E2B machines and webhook callers reach the daemon)"
+say "0. up on $BACKEND (daemon, proxy, and a tunnel so that remote machines and webhook callers reach the daemon)"
 ooz up -d
 ooz version
 
