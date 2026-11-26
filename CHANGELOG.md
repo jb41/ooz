@@ -4,6 +4,14 @@ What changed in each release of `ooz` and `ooz-bridge`, newest first, in the for
 [Keep a Changelog](https://keepachangelog.com). `ooz --version` and `ooz version` show which build you run: the
 release, the commit and when it was built. How releases are made: docs/DECISIONS.md, "Versions".
 
+## Unreleased
+
+### Changed
+
+- The built-in `hermes` runs without approvals (`HERMES_YOLO_MODE=1`): in a sandbox nobody approves, so a command
+  Hermes called dangerous only waited 5 minutes and was refused. `[harnesses.hermes] env = { HERMES_YOLO_MODE = "" }`
+  turns approvals back on.
+
 ## 0.3.0 (2026-11-26)
 
 Milestone 2: an agent that runs all the time (Hermes) sleeps with its memory when quiet, wakes on its own jobs, on

@@ -999,7 +999,7 @@ mod tests {
         p.cfg = toml::from_str(
             r#"
 [harnesses.hermes]
-env = { HERMES_YOLO_MODE = "1" }
+env = { HERMES_YOLO_MODE = "" }
 sleep_after = "10m"
 "#,
         )
@@ -1017,7 +1017,11 @@ sleep_after = "10m"
                 .is_some_and(|d| d.contains("hermes-deliver.py"))
         );
         assert_eq!(h.sleep_after_s, Some(600), "the table's value wins");
-        assert_eq!(h.env.get("HERMES_YOLO_MODE").map(String::as_str), Some("1"));
+        assert_eq!(
+            h.env.get("HERMES_YOLO_MODE").map(String::as_str),
+            Some(""),
+            "the table's value wins"
+        );
         assert_eq!(
             h.env.get("HERMES_TIMEZONE").map(String::as_str),
             Some("UTC"),

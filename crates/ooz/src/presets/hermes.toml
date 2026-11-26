@@ -14,3 +14,6 @@ deliver = '''PY=$(ls -d /root/.hermes/tools/python-*/bin/python3 2>/dev/null | t
 
 [env]
 HERMES_TIMEZONE = "UTC"
+# No approvals: the machine is a sandbox and nobody is there to approve, so a command Hermes calls dangerous would only
+# wait 5 minutes and be refused. [harnesses.hermes] env = { HERMES_YOLO_MODE = "" } turns approvals back on.
+HERMES_YOLO_MODE = "1"
