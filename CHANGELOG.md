@@ -4,7 +4,11 @@ What changed in each release of `ooz` and `ooz-bridge`, newest first, in the for
 [Keep a Changelog](https://keepachangelog.com). `ooz --version` and `ooz version` show which build you run: the
 release, the commit and when it was built. How releases are made: docs/DECISIONS.md, "Versions".
 
-## Unreleased
+## 0.4.0 (2026-11-26)
+
+More harnesses: the proxy speaks Anthropic's Messages API and OpenAI's Responses API besides OpenAI Chat, so Claude
+Code, Codex CLI, pi and OpenClaw run as built-in harnesses on any model, and `ooz harness test` checks each one with
+real sessions.
 
 ### Added
 
