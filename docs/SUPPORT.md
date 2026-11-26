@@ -93,6 +93,7 @@ A harness counts as done when real sessions pass with it (docs/BACKLOG.md). Chec
 | `mini-swe-agent` | many (table above) | one-shot tasks, judged; the races (examples/c4) |
 | `hermes` | DeepSeek V4.1 Flash (OpenRouter) | runs, sleeps with memory, wakes on alarm, message and webhook, answers, forks (docs/M2.md; also on E2B) |
 | `claude-code` | `anthropic/claude-haiku-5-5` | 2026-11-26: a task with a file and a command (5 calls, $0.0035, 4 of 5 calls read ~18k tokens from the cache; Claude Code's own cost figure matched ooz's to the cent); approvals off writes the file, `CLAUDE_PERMISSION_MODE=default` refuses it |
+| `claude-code` | `anthropic/claude-opus-5-5` | 2026-11-26: the c4 task (examples/c4), ended by itself in 7.6 min, 19 calls, $0.52, the judge scored 0.6734 ± 0.045 (mini on Opus: 0.7719 ± 0.041, $0.51) |
 | `claude-code` | `openrouter/deepseek/deepseek-v4.1-flash-1017` | 2026-11-26: the same through the proxy's translation, plus `ooz-bridge whoami` and a post to a channel (8 calls, $0.004) |
 
 ## Still open

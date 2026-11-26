@@ -30,6 +30,7 @@ judge with a noise figure in every verdict ("Kit for race 3" below); its scores 
 | race 2, 2026-11-20 | the same models; minimax2 in the kit, judge-like referee, no step cap, 3 sessions per model, children get the parent's judge report | 0.6958 in round 1 (gpt-oss-120b); rounds 2–4 found nothing better | $0.91 |
 | strong models, round 1, 2026-11-20 | 2 sessions each from `start`, same harness and judge, $10 budget, 15 min, default reasoning effort (high) | Opus 5.5 0.8917 / 0.8833 (ended by itself in 6–7 min, $0.33 / $0.41); Qwen4 Max 0.7917 / 0.775 (~14 min, ~$0.27); DeepSeek V4.1 Flash 1017 0.6417 / 0.6042 ($0.05, served by Wafer mxfp4 by accident) | $1.39 |
 | strong models, round 2 | top 5 × 2 forks with the judge report | 0.9125, but its bot is byte-identical to the parent (0.8917): noise; Qwen +0.04; DeepSeek +0.02 | $2.30 |
+| Opus 5.5 in two harnesses, 2026-11-26, the race-3 judge | one session each from a start node, $2 / $1 budget, 15 min; Claude Code 2.1.331 (Anthropic's Messages API straight through) and mini-swe-agent (OpenAI Chat translated to Messages), both with Anthropic's prompt caching | mini 0.7719 ± 0.041 (28 calls, 9.5 min, $0.51); Claude Code 0.6734 ± 0.045 (19 calls, 7.6 min, $0.52; its own cost figure matched ooz's): one run each, the gap is within the noise of a single run | $1.03 |
 | DeepSeek swarm, 2026-11-23 | from `start` on DeepInfra fp8 / Relace fp4, 8 first shots, then top 4 × 2 per round; "caught up with Opus" = above 0.85 | running | |
 
 What the runs showed:
