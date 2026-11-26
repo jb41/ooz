@@ -9,6 +9,7 @@ mod doorbell;
 mod graph;
 mod ops;
 mod plugin;
+pub mod schema;
 mod webhooks;
 
 pub use app::{DaemonConfig, Limits, PluginsReload};

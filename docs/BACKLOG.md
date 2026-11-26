@@ -99,7 +99,8 @@ elsewhere; `ooz fork` is unaffected (copies are new branches).
 `https://<daemon>/mcp` with the session token in the header: the same tools as `ooz-bridge mcp`, served by the
 daemon process, nothing of ours running in the machine. For harnesses that speak MCP over HTTP.
 
-When building it (noted 2026-11-24, Michał): describe the daemon's API once in a form programs read, like
+The description is built (`ooz schema`, OpenAPI 3.1, 2026-11-26). When building it (noted 2026-11-24, Michał):
+describe the daemon's API once in a form programs read, like
 herdr-core's `hc schema` (OpenRPC with JSON Schema: every request, its parameters, what it returns, its errors), and
 generate from it both the MCP tools' input schemas and `docs/API.md`, instead of two descriptions kept by hand. It
 also lets others write their own clients (e.g. a race script talking to the daemon instead of parsing CLI output).

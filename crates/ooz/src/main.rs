@@ -127,6 +127,13 @@ keeps running the build it started with: after a new build, `ooz down && ooz up 
 (with sessions running, `ooz down --force` and then `ooz up -d` re-attaches them)."
     )]
     Version,
+    /// Print the daemon's HTTP API as OpenAPI 3.1 JSON, like `hc schema`
+    #[command(long_about = "Print the daemon's HTTP API as an OpenAPI 3.1 document (JSON on stdout), like herdr-core's \
+`hc schema`: every request, its parameters and body, the key it needs (project key, session token, proxy key) and what \
+it returns. For clients of your own (a script that talks to the daemon instead of parsing CLI output) and for code \
+generators. The operations marked `x-mcp-tool` are the tools an agent gets from the daemon's MCP endpoint \
+(`ooz help mcp`). docs/API.md has the same list as a table.")]
+    Schema,
 
     /// Build a machine, install a harness, freeze it into a node
     Create(CreateArgs),
@@ -1044,6 +1051,11 @@ async fn run() -> Result<()> {
     }
     if let Cmd::Version = &cmd {
         return show_version(&dir, &out).await;
+    }
+    if let Cmd::Schema = &cmd {
+        let v = ooz_daemon::schema::openapi(env!("CARGO_PKG_VERSION"));
+        println!("{}", serde_json::to_string_pretty(&v)?);
+        return Ok(());
     }
     if let Cmd::Help { what } = &cmd {
         return help::show(cli_command(), what.as_deref());
@@ -2114,6 +2126,7 @@ a wake its model calls carry the old token and fail"
         | Cmd::Logs { .. }
         | Cmd::Status
         | Cmd::Version
+        | Cmd::Schema
         | Cmd::Provider { .. }
         | Cmd::Backend { .. }
         | Cmd::Harness { .. }

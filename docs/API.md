@@ -87,24 +87,63 @@ Rules:
 | `agents()` | agent labels with state (running, sleeping, stopped) and the next alarm |
 | `stream(after)` | new records, live |
 
-### HTTP (draft)
+### HTTP
 
-```
-POST /v1/nodes                      create
-GET  /v1/nodes/{id}                 show
-GET  /v1/nodes/{id}/children|lineage
-GET  /v1/nodes/{id}/history?conv=0&format=openai
-POST /v1/nodes/{id}/fork            fork / run
-POST /v1/nodes/{id}/judge           judge
-POST /v1/sessions/{id}/freeze|stop
-GET  /v1/sessions?live=1
-PUT  /v1/labels/{name}              label
-POST /v1/notes                      note / post / wake
-GET  /v1/notes?kind=&to=&after=
-PUT  /v1/blobs                      blob_put (body = bytes) → {"sha256": "..."}
-GET  /v1/blobs/{sha}
-GET  /v1/agents | /v1/diff?a=&b= | /v1/records?type=&after= | /v1/stream?after=
-```
+Every operation of the daemon, generated from its schema (`crates/ooz-daemon/src/schema.rs`); `ooz schema` prints the
+same as an OpenAPI 3.1 document with each parameter, body and answer. Keys go in `Authorization: Bearer …`. The
+operations with an MCP tool are what an agent gets from `POST /mcp` with its session token (`ooz help mcp`).
+
+<!-- ooz schema: start -->
+| method | path | key | what | MCP tool |
+|---|---|---|---|---|
+| GET | `/v1/health` | none | Is the daemon up; its store and build |  |
+| POST | `/v1/nodes` | project key | Build a machine, install the harness, freeze it into a node (`ooz create`) |  |
+| POST | `/v1/nodes/{id}/fork` | project key | Start sessions from a node (`ooz run`, `ooz fork`) |  |
+| POST | `/v1/nodes/{id}/judge` | project key | Score a node with a test command in a fresh copy (`ooz judge`) |  |
+| POST | `/v1/diff` | project key | What changed on disk between two nodes (`ooz diff`) |  |
+| GET | `/v1/nodes/{id}/lineage` | project key | The nodes from the first one to this one (`ooz lineage`) |  |
+| GET | `/v1/nodes/{id}/children` | project key | Nodes made from this one |  |
+| GET | `/v1/nodes/{id}/history` | project key | The conversation recorded for a node (`ooz history`) |  |
+| GET | `/v1/leaves` | project key | The tips of the tree (`ooz ls`) |  |
+| GET | `/v1/show/{id}` | project key | A node, session, entry or note and what is linked to it (`ooz show`) |  |
+| GET | `/v1/records` | project key | Records in the order they were written (`ooz log`) |  |
+| GET | `/v1/stream` | project key | New records as they are written (Server-Sent Events; `ooz log -f`) |  |
+| GET | `/v1/sessions` | project key | Sessions (`ooz ps`) |  |
+| GET | `/v1/sessions/{id}` | project key | One session |  |
+| POST | `/v1/sessions/{id}/stop` | project key | Stop a session; it freezes into a node (`ooz stop`) |  |
+| POST | `/v1/sessions/{id}/sleep` | project key | Put a session to sleep with its memory (`ooz sleep`) |  |
+| GET | `/v1/labels` | project key | Labels and the nodes they point at (`ooz label`) |  |
+| PUT | `/v1/labels/{name}` | project key | Point a label at a node, or delete it (node null) |  |
+| POST | `/v1/notes` | project key | Pin a note to a node, or post a message (kind msg, data.to) (`ooz note`, `ooz post`) |  |
+| GET | `/v1/notes` | project key | Notes, filtered |  |
+| PUT | `/v1/blobs` | project key | Store bytes (the body) as a blob |  |
+| GET | `/v1/blobs/{sha}` | project key | A stored blob's bytes (`ooz cat`) |  |
+| GET | `/v1/tokens/{token}` | proxy key | What a session token may do: its session, model route, budget (for the proxy) |  |
+| POST | `/v1/calls` | proxy key | Record one model call (the proxy, after each call) |  |
+| POST | `/v1/calls/mark` | proxy key | A call started or finished (the proxy) |  |
+| GET | `/v1/bridge/whoami` | session token | This session, its node, agent and model, and the budget: dollars, calls and time, spent and left | `whoami` |
+| GET | `/v1/bridge/channels` | session token | The #channels of this project with their message counts | `channels` |
+| GET | `/v1/bridge/read` | session token | Messages to an address (#channel, @agent), oldest first | `read` |
+| GET | `/v1/bridge/inbox` | session token | Messages to you (your session or your @agent) and replies to your messages | `inbox` |
+| POST | `/v1/bridge/post` | session token | Post a short message to #channel, @agent or session:ID (2 KB, 10 a minute) | `post` |
+| POST | `/v1/bridge/sleep` | session token | Sleep with your memory until a time or your next scheduled job (`ooz-bridge sleep`) |  |
+| GET | `/v1/bridge/deliver` | session token | The messages to hand to the harness's channel, and its deliver command (`ooz-bridge deliver`) |  |
+| POST | `/v1/bridge/fork` | session token | Copy this running machine, memory and all, while it goes on (`ooz-bridge fork`) |  |
+| GET | `/v1/bridge/lineage` | session token | The path to a node (default: where you started): who made each step, why, cost, score, last words | `lineage` |
+| GET | `/v1/bridge/children` | session token | What was made from a node (default: where you started), running sessions too: did someone try X already | `children` |
+| GET | `/v1/bridge/leaves` | session token | The tips of the whole tree, best score first: where to work next | `leaves` |
+| GET | `/v1/bridge/verdict` | session token | The judge's verdicts on a node (default: where you started), latest first: its score and all the judge reported | `verdict` |
+| GET | `/v1/bridge/cat` | session token | A text file from another node's disk, e.g. a sibling's bot.py (256 KB, 10 a minute) | `cat` |
+| GET | `/v1/bridge/fork/{id}` | session token | Where a fork from inside stands: the original or which copy (`ooz-bridge fork`) |  |
+| POST | `/v1/bridge/webhooks` | session token | Make a URL that rings your agent from anywhere (at most 5) | `webhook_create` |
+| GET | `/v1/bridge/webhooks` | session token | Your agent's webhooks | `webhook_list` |
+| DELETE | `/v1/bridge/webhooks/{name}` | session token | Remove one of your agent's webhooks; its URL stops working | `webhook_rm` |
+| POST | `/v1/webhooks` | project key | Make a URL that rings an agent from anywhere (`ooz webhook create`) |  |
+| GET | `/v1/webhooks` | project key | The live webhooks (`ooz webhook ls`) |  |
+| DELETE | `/v1/webhooks/{which}` | project key | Remove a webhook by name or ID (`ooz webhook rm`) |  |
+| POST | `/v1/hooks/{token}` | token in the path | Ring an agent: the body (text, or JSON with text, 16 KB) becomes a message to it (202) |  |
+| POST | `/v1/bridge/deliver/{id}` | session token | The harness's answer to a delivered message (`ooz-bridge deliver`) |  |
+<!-- ooz schema: end -->
 
 ### CLI
 

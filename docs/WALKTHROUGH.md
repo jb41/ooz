@@ -331,6 +331,15 @@ Each step prints as it ends (`create`, `task`, `file`, `bridge`, `record`; for h
 `fork`), then `ok` or the steps that failed. The labels `harness-test-NAME` point at its nodes: `ooz history
 harness-test-claude-code` shows what the agent did.
 
+## Try: talk to the daemon without the CLI
+
+```sh
+ooz schema | jq -r '.paths | keys[]'                  # every path of the daemon's API (OpenAPI 3.1)
+curl -s -H "Authorization: Bearer $(cat .ooz/keys/project.key)" http://127.0.0.1:7777/v1/labels   # what `ooz label` reads
+```
+
+docs/API.md has the same operations as a table, with the key each one needs.
+
 ## Try: the proxy is down
 
 Stop T1, start only the daemon (`ooz up daemon`), then `ooz run csv-1`: the daemon refuses at once with

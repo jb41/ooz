@@ -89,6 +89,12 @@ lines between them. The node is what matters most.
   harness (Claude Code) on Claude goes through untouched; a Messages harness on any other model is translated to Chat
   and back, so a cheap model can run under Claude Code. Records stay OpenAI Chat. Anthropic's answers carry tokens by
   kind but no cost, so the cost comes from `[prices]`, with `cache_write` for cache writes (default 1.25 × input).
+- The daemon's API described once (Michał 2026-11-24 and 26): OpenAPI 3.1, not OpenRPC, since the daemon speaks
+  REST and REST client generators read OpenAPI (both use JSON Schema). Written as a table in Rust
+  (`crates/ooz-daemon/src/schema.rs`), shorter than 48 operations of hand-written JSON and checked by the compiler; the
+  handlers take loose JSON, so deriving it from types (utoipa) would need the same schemas in annotations. From it:
+  `ooz schema` (the document), docs/API.md's HTTP table (a docs test rewrites it) and the MCP tools' input schemas. A
+  test reads api.rs and fails when a route is missing from the table or the table has one too many.
 - The `openclaw` harness and `wake_at` as built (Michał 2026-11-26): OpenClaw 2026.11.10, not the slower
   `extended-stable` line agreed first: 2026.10.34 still runs a heartbeat, an agent turn every 30 minutes by default,
   which would wake a sleeping agent 48 times a day, while 2026.11.10 has none unless its wizard creates it. On the

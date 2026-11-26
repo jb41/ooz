@@ -522,6 +522,26 @@ and exit codes: `ooz help errors`; the manual for agents: `ooz --skill`.\n\n| co
     md
 }
 
+/// docs/API.md's HTTP reference: the table between the markers comes from the daemon's schema (schema.rs).
+#[test]
+fn api_md_reference_is_current() {
+    let file = format!("{REPO}/docs/API.md");
+    let have = std::fs::read_to_string(&file).unwrap_or_default();
+    let (start, end) = ("<!-- ooz schema: start -->\n", "<!-- ooz schema: end -->");
+    let (Some(i), Some(j)) = (have.find(start), have.find(end)) else {
+        panic!("docs/API.md lacks the markers {start:?} and {end:?}");
+    };
+    let want = format!("{}{start}{}{}", &have[..i], ooz_daemon::schema::markdown(), &have[j..]);
+    if std::env::var("OOZ_UPDATE_SNAPSHOTS").is_ok_and(|v| v == "1") {
+        std::fs::write(&file, &want).unwrap();
+        return;
+    }
+    assert!(
+        have == want,
+        "docs/API.md's HTTP reference is stale: `OOZ_UPDATE_SNAPSHOTS=1 cargo test -p ooz` rewrites it from schema.rs"
+    );
+}
+
 #[test]
 fn commands_md_is_current() {
     let file = format!("{REPO}/docs/COMMANDS.md");
