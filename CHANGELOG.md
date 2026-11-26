@@ -20,6 +20,9 @@ release, the commit and when it was built. How releases are made: docs/DECISIONS
   too; stateless (`previous_response_id` gets a 400).
 - Built-in harness `codex`: Codex CLI 0.172.0 one-shot (`codex exec`) on any model through `/v1/responses`, without
   approvals or Codex's own sandbox (`[harnesses.codex] env = { CODEX_SANDBOX = "workspace-write" }` turns it on).
+- `ooz harness ls` and `ooz harness test NAME`: the harnesses with their version, kind and API, and a check of one
+  with real sessions, step by step (task, file, ooz-bridge, record; for a harness that keeps running also a message,
+  sleep, wake and a copy).
 
 - Graph reads for agents: `ooz-bridge lineage [NODE]`, `children [NODE]`, `leaves`, `verdict NODE` and `cat NODE:PATH`
   show from inside a machine what was tried, by whom, why, at what cost, how it scored and what its agent said last,
@@ -40,6 +43,10 @@ release, the commit and when it was built. How releases are made: docs/DECISIONS
   80% of it). `demo/m2.sh` takes `DEMO_BACKEND` for another backend whose machines keep memory.
 
 ### Fixed
+
+- Docker backend: freezing a big machine (Hermes) while others froze too could take over 60 s, docker-py's default
+  limit, and the timeout killed the plugin with every machine's call in it; the limit is 15 minutes now, and an
+  unexpected error fails only its own call.
 
 - A quick tunnel's names take 1-3 minutes to reach DNS, and remote machines started in that time could reach neither
   the daemon nor the proxy. `ooz up -d` now waits for them, and the daemon starts no remote machine until then.

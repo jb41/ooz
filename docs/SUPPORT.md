@@ -8,6 +8,7 @@ Three kinds of checks:
 ```sh
 ooz provider test groq/openai/gpt-oss-120b     # two real calls: a streamed tool call, then the answer to its result
 ooz backend test daytona                       # the conformance check: machine, exec, files, process, freeze, 2 copies
+ooz harness test codex                         # real sessions with a harness: task, file, ooz-bridge, record (and sleep, wake, fork)
 ooz fork base --model groq/openai/gpt-oss-120b --task "…"   # a real session: harness, proxy, daemon, judge
 ```
 
@@ -86,7 +87,17 @@ copies, the counter keeps going in both.
 
 ## Harnesses
 
-A harness counts as done when real sessions pass with it (docs/BACKLOG.md). Checked on Docker:
+A harness counts as done when real sessions pass with it (docs/BACKLOG.md), now `ooz harness test NAME`
+(`ooz help harnesses`). On 2026-11-26, every built-in harness on DeepSeek V4.1 Flash via OpenRouter:
+
+| harness | Docker | E2B |
+|---|---|---|
+| `mini-swe-agent` | passes (task, file, bridge, record; $0.0004) | passes ($0.0006) |
+| `claude-code` | passes ($0.0009) | passes ($0.0003) |
+| `codex` | passes ($0.0007) | passes ($0.0013) |
+| `hermes` | passes message, file, bridge; sleep, wake and the copy skipped (Docker keeps only the disk) | passes all 8 steps: message, sleep with memory (4 s), file, bridge, wake by a message (41 s), a copy of the sleeping agent answers (9 s) |
+
+Earlier checks by hand, on Docker:
 
 | harness | model | what passed |
 |---|---|---|

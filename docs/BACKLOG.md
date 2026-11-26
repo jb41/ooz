@@ -92,8 +92,16 @@ Facts from a web search on 2026-11-26 (READMEs of mirrors and npm), not yet chec
 Each built-in harness (mini-swe-agent, hermes, and the ones above) passes real sessions on Docker and on E2B: create,
 a small task with real model calls through the proxy (and the relay), `ooz-bridge` from inside, its answer or exit;
 for a daemon harness also sleep, wake by its alarm and by a message, and a fork. What passed goes into SUPPORT.md like
-providers and backends. To decide: one command for it, `ooz harness test NAME` (as `ooz provider test` and
-`ooz backend test` do for theirs), which runs these steps and prints pass or fail per step.
+providers and backends. `ooz harness test NAME` runs these steps (built 2026-11-26, `ooz help harnesses`; the alarm
+is left out, since it needs the model to schedule a job, which tests the model, not ooz).
+
+### One running session per agent (found 2026-11-26, to decide)
+
+`ooz run hermes-1 -d` while a session of `hermes-1` still runs starts a second one from the label's node: two Hermes
+processes, messages to `@hermes-1` reach one of them, and whichever ends last moves the label. `ooz harness test`
+found it (a leftover session took the next run's messages). Proposal: `ooz run LABEL` refuses while a session that
+advances LABEL runs, naming it and `ooz stop` / `ooz sleep`, like `git worktree add` refuses a branch checked out
+elsewhere; `ooz fork` is unaffected (copies are new branches).
 
 ### Remote MCP on the daemon (agreed 2026-11-19)
 

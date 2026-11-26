@@ -305,6 +305,17 @@ Codex speaks only OpenAI's Responses API; the proxy turns its calls into OpenAI 
 other) and its answers back. `ooz cat` of the session's stdout is Codex's JSON event log; its first item is a warning
 about missing metadata for the model name `ooz`, which is expected.
 
+## Try: check a harness
+
+```sh
+ooz harness ls                                                      # built-in harnesses: version, kind, API
+ooz harness test claude-code --model openrouter/deepseek/deepseek-v4.1-flash-1017   # ~3 min, under a cent
+```
+
+Each step prints as it ends (`create`, `task`, `file`, `bridge`, `record`; for hermes also `message`, `sleep`, `wake`,
+`fork`), then `ok` or the steps that failed. The labels `harness-test-NAME` point at its nodes: `ooz history
+harness-test-claude-code` shows what the agent did.
+
 ## Try: the proxy is down
 
 Stop T1, start only the daemon (`ooz up daemon`), then `ooz run csv-1`: the daemon refuses at once with

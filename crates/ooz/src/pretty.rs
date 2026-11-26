@@ -681,6 +681,60 @@ pub fn provider_test(v: &Value) {
 }
 
 /// `ooz backend ls`: one row per backend, like `docker plugin ls`.
+/// `ooz harness ls`.
+pub fn harnesses(v: &Value) {
+    let rows: Vec<Vec<String>> = v
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|x| {
+            vec![
+                format!(
+                    "{}{}",
+                    s(x, "/name"),
+                    if x["default"] == true { " *" } else { "" }
+                ),
+                s(x, "/version").to_string(),
+                s(x, "/kind").to_string(),
+                s(x, "/api").to_string(),
+                s(x, "/source").to_string(),
+            ]
+        })
+        .collect();
+    let head = ["NAME", "VERSION", "KIND", "API", "SOURCE"];
+    let w: Vec<usize> = (0..head.len())
+        .map(|i| {
+            rows.iter()
+                .map(|r| r[i].chars().count())
+                .chain([head[i].len()])
+                .max()
+                .unwrap_or(0)
+        })
+        .collect();
+    let line = |cells: &[String]| {
+        let last = cells.len() - 1;
+        let parts: Vec<String> = cells
+            .iter()
+            .enumerate()
+            .map(|(i, c)| {
+                if i == last {
+                    c.clone()
+                } else {
+                    format!("{c:<0$}", w[i])
+                }
+            })
+            .collect();
+        println!("{}", parts.join("  "));
+    };
+    line(&head.map(String::from));
+    for r in &rows {
+        line(r);
+    }
+    println!(
+        "* the default (defaults.harness); `ooz harness test NAME` checks one with real sessions"
+    );
+}
+
 pub fn backends(v: &Value) {
     let rows: Vec<[String; 4]> = v
         .as_array()

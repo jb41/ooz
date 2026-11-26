@@ -42,6 +42,9 @@ and exit codes: `ooz help errors`; the manual for agents: `ooz --skill`.
 | [`ooz backend`](#ooz-backend) | Backends (where machines run): list them, check one with the plugin conformance test (like `docker plugin ls`) |
 | [`ooz backend ls`](#ooz-backend-ls) | List the built-in backends and those in ooz.toml, with the world plugin each one runs |
 | [`ooz backend test`](#ooz-backend-test) | Run the conformance check on a backend's plugin: create a machine, exec, files, a background process, freeze, two copies that diverge, destroy everything (seconds; on a paid backend, cents) |
+| [`ooz harness`](#ooz-harness) | Harnesses (the agent programs): list them, check one with real sessions |
+| [`ooz harness ls`](#ooz-harness-ls) | List the built-in harnesses and those in ooz.toml: version, one-shot or keeps running, the API it speaks |
+| [`ooz harness test`](#ooz-harness-test) | Real sessions with a harness, step by step: create, a small task through the proxy (a command, a file written without approval, ooz-bridge from inside, the answer); for a harness that keeps running also a message, sleep with memory, a wake by a message and a copy that answers (minutes; a few cents of model calls) |
 | [`ooz help`](#ooz-help) | Show help for a command or a topic, e.g. `ooz help run`, `ooz help providers` |
 
 ## ooz
@@ -84,6 +87,7 @@ Commands:
   webhook   Webhooks: URLs that ring an agent from anywhere (like Slack's incoming webhooks)
   provider  Model providers: list them with their keys, test one with two real calls (like `docker context ls`)
   backend   Backends (where machines run): list them, check one with the plugin conformance test (like `docker plugin ls`)
+  harness   Harnesses (the agent programs): list them, check one with real sessions
   help      Show help for a command or a topic, e.g. `ooz help run`, `ooz help providers`
 
 Options:
@@ -1097,6 +1101,68 @@ Arguments:
 Options:
       --image <IMAGE>  Container image for the test machine [default: debian:bookworm-slim]
   -h, --help           Print help
+
+Global options:
+  -C <DIR>            Run as if started in DIR
+      --json          Print JSON instead of text
+  -q, --quiet         Print only IDs
+      --color <WHEN>  Color on a terminal: auto (not with NO_COLOR or TERM=dumb), always or never; --json and -q never are [default: auto] [possible values: auto, always, never]
+```
+
+## ooz harness
+
+```text
+Harnesses (the agent programs): list them, check one with real sessions
+
+Usage: ooz harness [OPTIONS] <COMMAND>
+
+Commands:
+  ls    List the built-in harnesses and those in ooz.toml: version, one-shot or keeps running, the API it speaks
+  test  Real sessions with a harness, step by step: create, a small task through the proxy (a command, a file written without approval, ooz-bridge from inside, the answer); for a harness that keeps running also a message, sleep with memory, a wake by a message and a copy that answers (minutes; a few cents of model calls)
+
+Options:
+  -h, --help  Print help
+
+Global options:
+  -C <DIR>            Run as if started in DIR
+      --json          Print JSON instead of text
+  -q, --quiet         Print only IDs
+      --color <WHEN>  Color on a terminal: auto (not with NO_COLOR or TERM=dumb), always or never; --json and -q never are [default: auto] [possible values: auto, always, never]
+```
+
+## ooz harness ls
+
+```text
+List the built-in harnesses and those in ooz.toml: version, one-shot or keeps running, the API it speaks
+
+Usage: ooz harness ls [OPTIONS]
+
+Options:
+  -h, --help  Print help
+
+Global options:
+  -C <DIR>            Run as if started in DIR
+      --json          Print JSON instead of text
+  -q, --quiet         Print only IDs
+      --color <WHEN>  Color on a terminal: auto (not with NO_COLOR or TERM=dumb), always or never; --json and -q never are [default: auto] [possible values: auto, always, never]
+```
+
+## ooz harness test
+
+```text
+Real sessions with a harness, step by step: create, a small task through the proxy (a command, a file written without approval, ooz-bridge from inside, the answer); for a harness that keeps running also a message, sleep with memory, a wake by a message and a copy that answers (minutes; a few cents of model calls)
+
+Usage: ooz harness test [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>  Harness name: built in or [harnesses.NAME]
+
+Options:
+      --model <MODEL>      provider/model [default: defaults.model]
+      --backend <BACKEND>  Backend [default: defaults.backend]
+      --image <IMAGE>      Container image [default: the recipe's]
+      --no-budget          For a model with no cost in its answers and no [prices] entry
+  -h, --help               Print help
 
 Global options:
   -C <DIR>            Run as if started in DIR

@@ -5,6 +5,7 @@ mod error;
 mod color;
 #[cfg(test)]
 mod docs_tests;
+mod harness_test;
 mod help;
 mod pretty;
 mod project;
@@ -383,6 +384,11 @@ public_url` or the tunnel of `ooz up --tunnel`); without one it works only on th
         #[command(subcommand)]
         cmd: BackendCmd,
     },
+    /// Harnesses (the agent programs): list them, check one with real sessions
+    Harness {
+        #[command(subcommand)]
+        cmd: HarnessCmd,
+    },
 
     /// Show help for a command or a topic, e.g. `ooz help run`, `ooz help providers`
     Help {
@@ -440,6 +446,31 @@ enum ProviderCmd {
     Test {
         /// provider/model, as in --model
         model: String,
+    },
+}
+
+#[derive(Subcommand)]
+enum HarnessCmd {
+    /// List the built-in harnesses and those in ooz.toml: version, one-shot or keeps running, the API it speaks
+    Ls,
+    /// Real sessions with a harness, step by step: create, a small task through the proxy (a command, a file written
+    /// without approval, ooz-bridge from inside, the answer); for a harness that keeps running also a message, sleep
+    /// with memory, a wake by a message and a copy that answers (minutes; a few cents of model calls)
+    Test {
+        /// Harness name: built in or [harnesses.NAME]
+        name: String,
+        /// provider/model [default: defaults.model]
+        #[arg(long)]
+        model: Option<String>,
+        /// Backend [default: defaults.backend]
+        #[arg(long)]
+        backend: Option<String>,
+        /// Container image [default: the recipe's]
+        #[arg(long)]
+        image: Option<String>,
+        /// For a model with no cost in its answers and no [prices] entry
+        #[arg(long)]
+        no_budget: bool,
     },
 }
 
@@ -1021,6 +1052,9 @@ async fn run() -> Result<()> {
     if let Cmd::Backend { cmd } = &cmd {
         return backend(&p, &out, cmd);
     }
+    if let Cmd::Harness { cmd } = &cmd {
+        return harness(&p, &out, cmd);
+    }
     match cmd {
         Cmd::Up {
             services,
@@ -1175,6 +1209,38 @@ fn backend(p: &Project, out: &Out, cmd: &BackendCmd) -> Result<()> {
 }
 
 /// `ooz provider …`: works from ooz.toml and .env, without the daemon.
+fn harness(p: &Project, out: &Out, cmd: &HarnessCmd) -> Result<()> {
+    match cmd {
+        HarnessCmd::Ls => {
+            let v = Value::Array(p.harness_rows()?);
+            out.show(&v, |v| ids_of(v, "/name"), pretty::harnesses);
+        }
+        HarnessCmd::Test {
+            name,
+            model,
+            backend,
+            image,
+            no_budget,
+        } => {
+            p.harness(Some(name.as_str()), None, None, false)?;
+            let opts = harness_test::Opts {
+                name: name.clone(),
+                model: model.clone(),
+                backend: backend.clone(),
+                image: image.clone(),
+                no_budget: *no_budget,
+                json: out.json,
+            };
+            let exe = std::env::current_exe()
+                .context("cannot find the ooz binary to run its commands")?;
+            if !harness_test::run(exe, p.root.clone(), opts)? {
+                std::process::exit(1);
+            }
+        }
+    }
+    Ok(())
+}
+
 async fn provider(p: &Project, out: &Out, cmd: &ProviderCmd) -> Result<()> {
     match cmd {
         ProviderCmd::Ls => {
@@ -2047,6 +2113,7 @@ a wake its model calls carry the old token and fail"
         | Cmd::Version
         | Cmd::Provider { .. }
         | Cmd::Backend { .. }
+        | Cmd::Harness { .. }
         | Cmd::Help { .. } => {
             unreachable!()
         }

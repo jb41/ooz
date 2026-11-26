@@ -754,6 +754,42 @@ impl Project {
         })
     }
 
+    /// `ooz harness ls`: the built-in harnesses and those in ooz.toml.
+    pub fn harness_rows(&self) -> Result<Vec<serde_json::Value>> {
+        let default = self
+            .cfg
+            .defaults
+            .harness
+            .clone()
+            .unwrap_or_else(|| DEFAULT_HARNESS.into());
+        let row = |name: &str, source: &str, h: &HarnessCfg| {
+            serde_json::json!({
+                "name": name, "source": source, "version": h.version,
+                "kind": if h.deliver.is_some() || h.sleep_after.is_some() { "keeps running" } else { "one-shot" },
+                "api": h.api.clone().unwrap_or_else(|| "openai-chat".into()),
+                "default": name == default,
+            })
+        };
+        let mut rows = Vec::new();
+        for pr in PRESETS {
+            let mut h: HarnessCfg = toml::from_str(pr.harness).expect("built-in preset parses");
+            let source = match self.cfg.harnesses.get(pr.name) {
+                Some(over) => {
+                    h = merge_harness(h, over.clone());
+                    "built in + ooz.toml"
+                }
+                None => "built in",
+            };
+            rows.push(row(pr.name, source, &h));
+        }
+        for (name, h) in &self.cfg.harnesses {
+            if preset(name).is_none() {
+                rows.push(row(name, "ooz.toml", h));
+            }
+        }
+        Ok(rows)
+    }
+
     /// The harness for `create` / `fork --harness`: built-in preset, `[harnesses.NAME]`, a file, or only
     /// `--install` / `--command`.
     pub fn harness(

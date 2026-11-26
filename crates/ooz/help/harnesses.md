@@ -114,6 +114,32 @@ ooz sleep $S          # disk and memory freeze into a node; the label moves to i
 ooz run hermes-1 -d   # wakes it: the same Hermes process, its memory and conversations, a new session and token
 ```
 
+## Checking a harness: `ooz harness ls`, `ooz harness test`
+
+`ooz harness ls` lists the built-in harnesses and those in `ooz.toml`: version, one-shot or keeps running, the API it
+speaks. `ooz harness test NAME` checks one with real sessions, like `ooz provider test` for a model and
+`ooz backend test` for a backend, and prints each step as it ends (exit code 1 when one failed):
+
+- `create`: the machine and the harness install, frozen into a node;
+- one-shot harnesses: `task` (a small task: a shell command that writes a file, `ooz-bridge whoami`, a note to
+  `#harness-test`; the session must exit 0 after model calls through the proxy), `file` (the file holds the task's
+  token: commands run and nothing waits for an approval), `bridge` (the note arrived: `ooz-bridge` reaches ooz from
+  inside), `record` (the conversation with the agent's commands was recorded);
+- harnesses that keep running (a channel, like hermes): `start`, `message` (the task as a message, its answer with
+  `ooz post --wait`), `sleep` (disk and memory into a node), `file`, `bridge`, `wake` (a message wakes it and it
+  answers), `fork` (a copy of the sleeping agent wakes and answers); nothing is left running at the end. On a backend
+  that keeps only the disk (docker) the session stops instead of sleeping, and `sleep`, `wake` and `fork` are skipped.
+
+It runs the ooz commands a person would (create, run, post, sleep, fork) on `--model` and `--backend` (the defaults
+otherwise), in minutes and for a few cents of model calls, and moves the labels `harness-test-NAME` (and
+`harness-test-NAME-copy`) to its nodes. What passed on real accounts is in docs/SUPPORT.md.
+
+```sh
+ooz harness ls
+ooz harness test codex --model openrouter/deepseek/deepseek-v4.1-flash-1017
+ooz harness test hermes --backend e2b
+```
+
 ## Your own: `[harnesses.NAME]`
 
 ```toml

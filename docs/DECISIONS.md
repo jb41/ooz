@@ -89,6 +89,13 @@ lines between them. The node is what matters most.
   harness (Claude Code) on Claude goes through untouched; a Messages harness on any other model is translated to Chat
   and back, so a cheap model can run under Claude Code. Records stay OpenAI Chat. Anthropic's answers carry tokens by
   kind but no cost, so the cost comes from `[prices]`, with `cache_write` for cache writes (default 1.25 × input).
+- `ooz harness test NAME` as built (Michał 2026-11-26): real sessions with one harness, step by step, like
+  `ooz provider test` and `ooz backend test`. It runs the ooz commands a person would, so it checks the harness and
+  the wiring around it together. Its checks are about ooz, not the model: a file the task's command wrote, the note
+  `ooz-bridge` posted from inside, the conversation recorded through the proxy, and for a harness with a channel its
+  answers to messages, sleep, wake and a copy. Not the wording of a one-shot harness's last answer (mini-swe-agent
+  ends with a command, and a model may leave out what it was asked to say), nor the alarm (the model would have to
+  schedule a job).
 - OpenAI's Responses API in the proxy and the `codex` harness as built (Michał 2026-11-26): Codex CLI speaks only the
   Responses API since its 0.95.0 (February 2026), so the proxy serves `/v1/responses` and turns it into OpenAI Chat
   for any route (and on to Messages for Claude), and the answer and its stream back. Stateless, because Codex sends

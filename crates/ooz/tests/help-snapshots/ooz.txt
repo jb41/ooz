@@ -35,6 +35,7 @@ Commands:
   webhook   Webhooks: URLs that ring an agent from anywhere (like Slack's incoming webhooks)
   provider  Model providers: list them with their keys, test one with two real calls (like `docker context ls`)
   backend   Backends (where machines run): list them, check one with the plugin conformance test (like `docker plugin ls`)
+  harness   Harnesses (the agent programs): list them, check one with real sessions
   help      Show help for a command or a topic, e.g. `ooz help run`, `ooz help providers`
 
 Options:

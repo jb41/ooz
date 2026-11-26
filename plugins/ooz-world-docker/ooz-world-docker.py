@@ -30,7 +30,9 @@ class RpcError(Exception):
         self.code = code
 
 
-client = docker.from_env()
+# docker-py waits 60 s for an answer by default; `docker commit` of a big machine (Hermes: several GB) takes longer when
+# other machines freeze at the same time, and the docker CLI itself has no limit.
+client = docker.from_env(timeout=900)
 
 
 def container(live):
@@ -202,6 +204,8 @@ def main():
             resp = {"jsonrpc": "2.0", "id": rid, "error": {"code": -32602, "message": f"missing param {e}"}}
         except APIError as e:
             resp = {"jsonrpc": "2.0", "id": rid, "error": {"code": PROVIDER, "message": str(e)}}
+        except Exception as e:  # nothing may kill the plugin: a timeout fails this call, not every machine's
+            resp = {"jsonrpc": "2.0", "id": rid, "error": {"code": PROVIDER, "message": f"{type(e).__name__}: {e}"}}
         sys.stdout.write(json.dumps(resp) + "\n")
         sys.stdout.flush()
 

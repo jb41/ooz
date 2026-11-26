@@ -1,0 +1,16 @@
+Harnesses (the agent programs): list them, check one with real sessions
+
+Usage: ooz harness [OPTIONS] <COMMAND>
+
+Commands:
+  ls    List the built-in harnesses and those in ooz.toml: version, one-shot or keeps running, the API it speaks
+  test  Real sessions with a harness, step by step: create, a small task through the proxy (a command, a file written without approval, ooz-bridge from inside, the answer); for a harness that keeps running also a message, sleep with memory, a wake by a message and a copy that answers (minutes; a few cents of model calls)
+
+Options:
+  -h, --help  Print help
+
+Global options:
+  -C <DIR>            Run as if started in DIR
+      --json          Print JSON instead of text
+  -q, --quiet         Print only IDs
+      --color <WHEN>  Color on a terminal: auto (not with NO_COLOR or TERM=dumb), always or never; --json and -q never are [default: auto] [possible values: auto, always, never]
