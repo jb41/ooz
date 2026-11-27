@@ -5,7 +5,8 @@
 #    session per ooz thread), OOZ_MSG_ID is the Idempotency-Key, so a second delivery of the same message starts no
 #    second run and gets the first run's answer;
 #  - POST /v1/runs on 127.0.0.1:8642 with the API server key from /root/.hermes/.env, then GET /v1/runs/{id} until the
-#    run ends; its output is the answer (stdout); a failed run exits 1 with what Hermes said (stderr).
+#    run ends; its output is the answer (stdout); a failed run exits 1 with what Hermes said (stderr);
+#  - the run's instructions: the ooz line the start script wrote (other agents, ooz-bridge --skill, the MCP tools).
 # The preset runs Hermes without approvals (HERMES_YOLO_MODE=1). With them back on, a command Hermes wants a person to
 # approve waits for its approvals.timeout (5 minutes) and is then refused: Hermes's default for unattended runs.
 import json
@@ -54,7 +55,19 @@ while KEY is None:
         sys.exit("no API_SERVER_KEY in /root/.hermes/.env after 2 minutes: is the hermes harness running?")
     time.sleep(2)
     KEY = key()
+
+
+def instructions():
+    """The ooz line the start script wrote first thing; read at each try, since Hermes may still be starting."""
+    try:
+        with open("/root/.hermes/ooz-instructions.txt") as f:
+            return f.read().strip()
+    except OSError:
+        return "Other agents work in copies of this machine; run ooz-bridge --skill to learn how to work with them."
+
+
 while True:
+    body["instructions"] = instructions()
     try:
         run = call("POST", "/v1/runs", body, {"Idempotency-Key": os.environ["OOZ_MSG_ID"]})
         break

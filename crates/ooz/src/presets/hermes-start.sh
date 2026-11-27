@@ -5,8 +5,15 @@
 #    current session's token on every call, so the process keeps working after a wake from memory;
 #  - the channel: Hermes's API server on 127.0.0.1:8642, with a key made once per machine (16+ characters) in
 #    /root/.hermes/.env; ooz delivers messages through it;
-#  - the clock: HERMES_TIMEZONE from the harness env (UTC unless `ooz run -e HERMES_TIMEZONE=…`).
+#  - the clock: HERMES_TIMEZONE from the harness env (UTC unless `ooz run -e HERMES_TIMEZONE=…`);
+#  - the ooz line for its prompt, in /root/.hermes/ooz-instructions.txt: the deliver script sends it with every message
+#    as the run's instructions (Hermes takes no file of ours into its system prompt).
 export PATH=/root/.local/bin:$PATH HOME=/root
+# First, before the slow config calls: a message may arrive while Hermes starts, and its delivery reads this.
+mkdir -p /root/.hermes
+I="Other agents work in copies of this machine; run ooz-bridge --skill to learn how to work with them."
+[ -n "$OOZ_MCP_URL" ] && I="$I Your ooz MCP tools (whoami, leaves, children, lineage, verdict, cat, read, post) do the same as its commands."
+printf '%s\n' "$I" > /root/.hermes/ooz-instructions.txt
 hermes config set model.provider custom >/dev/null
 hermes config set model.base_url "$OPENAI_BASE_URL" >/dev/null
 hermes config set model.default "$OOZ_MODEL_NAME" >/dev/null

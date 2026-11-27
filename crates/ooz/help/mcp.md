@@ -33,7 +33,9 @@ The harness then gets `OOZ_MCP_URL`: the relay in the machine (`http://127.0.0.1
 session's token on every call, so the tools keep working after a wake; in a machine without the relay, the daemon's
 own address with the token from `OOZ_SESSION_TOKEN`. The built-in `claude-code` passes it to `--mcp-config` (its
 tools show as `mcp__ooz__whoami` and so on), `codex` as `-c mcp_servers.ooz.url=…`, `hermes` in its
-`mcp_servers.ooz`. A harness of your own reads `OOZ_MCP_URL` and sends `Authorization: Bearer $OOZ_SESSION_TOKEN`:
+`mcp_servers.ooz`. Each also adds one sentence to the ooz line in its prompt: "Your ooz MCP tools (whoami, leaves,
+children, lineage, verdict, cat, read, post) do the same as its commands." The server's own instructions (sent at
+`initialize`) reach the model only in Claude Code, which puts them in its context; other clients drop them. A harness of your own reads `OOZ_MCP_URL` and sends `Authorization: Bearer $OOZ_SESSION_TOKEN`:
 
 ```sh
 curl -s "$OOZ_MCP_URL" -H "Authorization: Bearer $OOZ_SESSION_TOKEN" -H 'content-type: application/json' \

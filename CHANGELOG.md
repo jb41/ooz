@@ -13,6 +13,8 @@ release, the commit and when it was built. How releases are made: docs/DECISIONS
   running. `DEMO_BACKEND=blaxel demo/m2.sh` uses 8 GB machines and passes.
 - An agent runs one session at a time: `ooz run LABEL` while that agent's session runs is refused (exit 7) and names
   the session to stop, sleep or wait for.
+- Hermes gets the ooz line (other agents, `ooz-bridge --skill`) with every message, as the run's instructions; it had
+  none. With `mcp = true`, claude-code, codex and hermes add a sentence naming the MCP tools.
 
 ## 0.5.0 (2026-11-27)
 

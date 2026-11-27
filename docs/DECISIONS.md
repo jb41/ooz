@@ -89,6 +89,12 @@ lines between them. The node is what matters most.
   harness (Claude Code) on Claude goes through untouched; a Messages harness on any other model is translated to Chat
   and back, so a cheap model can run under Claude Code. Records stay OpenAI Chat. Anthropic's answers carry tokens by
   kind but no cost, so the cost comes from `[prices]`, with `cache_write` for cache writes (default 1.25 × input).
+- The ooz line and MCP (Michał 2026-11-27): every built-in harness gets the one line "Other agents work in copies of
+  this machine; run ooz-bridge --skill to learn how to work with them", and with `mcp = true` one sentence more that
+  names the MCP tools as the same as its commands; the pointer to the skill stays, since the skill teaches how to work
+  with the others, not only the commands. Hermes had none until now (it takes no file of ours into its prompt): its
+  `deliver` sends the line as the run's `instructions` with every message. The MCP server's own `instructions` reach
+  the model only in Claude Code (in its context block of the first user message); Codex and Hermes drop them.
 - One running session per agent (Michał 2026-11-27): `ooz run LABEL` while a session that moves LABEL runs is
   refused (conflict, exit 7), naming the session and `ooz stop` / `ooz sleep` / `ooz wait`, like `git worktree add`
   refuses a branch checked out elsewhere. A second session would start from the label's old node, take part of the

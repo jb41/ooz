@@ -113,6 +113,9 @@ commit, into `/root/.hermes`; `git` and `curl` are installed first when the imag
   starts a run (`POST /v1/runs`, one Hermes conversation per ooz thread) and returns its answer (`--wait` prints it);
 - approvals: off (`HERMES_YOLO_MODE=1`): the machine is a sandbox and nobody is there to approve, so Hermes runs every
   command it decides on, the ones it calls dangerous too (with approvals on, those wait 5 minutes and are refused);
+- the ooz line ("Other agents work in copies of this machine; run ooz-bridge --skill …"): Hermes takes no file of
+  ours into its system prompt, so `deliver` sends it with every message as the run's `instructions` (a turn of its own
+  scheduled jobs does not get it);
 - the clock: `HERMES_TIMEZONE=UTC`; set yours with `ooz run -e HERMES_TIMEZONE=Europe/Warsaw`;
 - its scheduled jobs: `~/.hermes/cron/jobs.json` (`hermes cron list`), which its `wake_at` prints for the alarm.
 
