@@ -298,7 +298,7 @@ It wakes by itself before the job, runs it and sleeps again after 5 quiet minute
 ## Try: Claude Code, on Claude and on a cheap model
 
 ```sh
-ooz create --harness claude-code --model anthropic/claude-haiku-5-5 --label cc   # Claude Code 2.1.331, ~1-2 min
+ooz create --harness claude-code --model anthropic/claude-haiku-5-5 --label cc   # Claude Code 2.1.332, ~1-2 min
 ooz run cc --task "Create /work/fib.py that prints the 30th Fibonacci number, run it, reply with the number."
 ooz fork cc --model openrouter/deepseek/deepseek-v4.1-flash-1017 --task "Run ooz-bridge whoami and reply with the budget left."
 ```
@@ -327,7 +327,7 @@ about missing metadata for the model name `ooz`, which is expected.
 ooz harness ls                                                      # built-in harnesses: version, kind, API
 ooz harness test pi --model openrouter/deepseek/deepseek-v4.1-flash-1017            # pi: ~40 s, under a cent
 ooz harness outdated                                                # pinned versions against the newest releases
-ooz harness test claude-code@2.1.332                                # another version, before a run that matters
+ooz harness test claude-code@2.1.331                                # another version, before a run that matters
 ooz harness test claude-code --model openrouter/deepseek/deepseek-v4.1-flash-1017   # ~3 min, under a cent
 ```
 

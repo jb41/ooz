@@ -19,7 +19,7 @@ keys it gives win, `env` and `files` merge. A harness of your own goes under ano
 
 ## Built in: `claude-code`
 
-Claude Code 2.1.331 (Anthropic), installed with Anthropic's official installer pinned to that version (no Node; `curl`
+Claude Code 2.1.332 (Anthropic), installed with Anthropic's official installer pinned to that version (no Node; `curl`
 is installed first when the image lacks it, on Debian-based images), run one-shot like mini-swe-agent:
 
 - the task comes from `$OOZ_TASK`, else from `/work/TASK.md`; `claude -p` works on it until it answers, then exits;
@@ -204,11 +204,11 @@ an image tag:
 
 ```toml
 [harnesses.claude-code]
-version = "2.1.332"
+version = "2.1.331"                 # e.g. back to the previous one
 ```
 
 ```sh
-ooz create --harness claude-code@2.1.332 --label cc-next    # the same, for one node
+ooz create --harness claude-code@2.1.331 --label cc-old     # the same, for one node
 ooz harness outdated                                       # pinned versions against the newest releases
 ```
 

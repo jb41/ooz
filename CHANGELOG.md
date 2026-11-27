@@ -15,6 +15,10 @@ release, the commit and when it was built. How releases are made: docs/DECISIONS
   `ooz show` of a session or a node adds the median and slowest call, time to first token, the longest stretch
   without a call, tokens (and how many came from the cache) and dollars an hour.
 
+### Changed
+
+- The built-in claude-code harness pins Claude Code 2.1.332 (was 2.1.331).
+
 ## 0.5.1 (2026-11-27)
 
 An agent runs one session at a time, and every built-in harness, Hermes too, knows about `ooz-bridge` (and its MCP
