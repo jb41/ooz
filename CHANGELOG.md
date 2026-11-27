@@ -4,7 +4,10 @@ What changed in each release of `ooz` and `ooz-bridge`, newest first, in the for
 [Keep a Changelog](https://keepachangelog.com). `ooz --version` and `ooz version` show which build you run: the
 release, the commit and when it was built. How releases are made: docs/DECISIONS.md, "Versions".
 
-## Unreleased
+## 0.5.1 (2026-11-27)
+
+An agent runs one session at a time, and every built-in harness, Hermes too, knows about `ooz-bridge` (and its MCP
+tools when they are on).
 
 ### Changed
 

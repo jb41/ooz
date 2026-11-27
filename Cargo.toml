@@ -3,7 +3,7 @@ resolver = "2"
 members = ["crates/ooz-types", "crates/ooz-store", "crates/ooz-daemon", "crates/ooz", "crates/ooz-proxy", "crates/ooz-bridge"]
 
 [workspace.package]
-version = "0.5.0"
+version = "0.5.1"
 edition = "2024"
 
 [workspace.dependencies]
