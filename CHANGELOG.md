@@ -8,6 +8,9 @@ release, the commit and when it was built. How releases are made: docs/DECISIONS
 
 ### Changed
 
+- `blaxel`: a copy that does not answer commands 45 s after its fork is deleted and forked again, up to 3 times (some
+  Blaxel forks never answer); when copies still fail, the ones already made are deleted too, so none is left
+  running. `DEMO_BACKEND=blaxel demo/m2.sh` uses 8 GB machines and passes.
 - An agent runs one session at a time: `ooz run LABEL` while that agent's session runs is refused (exit 7) and names
   the session to stop, sleep or wait for.
 

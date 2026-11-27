@@ -245,10 +245,9 @@ def wait_deployed(name, timeout=300):
         time.sleep(1)
 
 
-def wait_reachable(name, timeout=60):
-    """A fresh fork can be DEPLOYED before its sandbox API answers: the first exec then gets a 502 UPSTREAM_ERROR
-    ("could not proxy the request to the workload"; once in 13 forks on 2026-11-26). Wait until a harmless command
-    runs, so restore hands back only machines that work."""
+def wait_reachable(name, timeout):
+    """A fresh fork is DEPLOYED before its sandbox API answers: until then every exec gets a 502 UPSTREAM_ERROR
+    ("could not proxy the request to the workload"). Wait until a harmless command runs."""
     deadline = time.time() + timeout
     while True:
         try:
@@ -260,6 +259,37 @@ def wait_reachable(name, timeout=60):
             time.sleep(1)
 
 
+FORK_TRIES = 3
+REACH_S = 45
+
+
+def delete_quietly(name):
+    try:
+        SyncSandboxInstance.delete(name)
+    except Exception as e:
+        print(f"ooz-world-blaxel: could not delete {name}: {e}", file=sys.stderr)
+
+
+def fork_one(snap, meta):
+    """One copy that runs commands. Most forks answer in 1-18 s, but some stay DEPLOYED and answer 502 for good
+    (2 of 11 forks of an 8 GB Hermes machine on 2026-11-27, still so after 25 minutes): a copy that does not answer
+    within REACH_S is deleted and forked again, up to FORK_TRIES times."""
+    err = None
+    for _ in range(FORK_TRIES):
+        name = machine_name(meta)
+        try:
+            snap.fork(name)
+            wait_deployed(name)
+            wait_reachable(name, REACH_S)
+            SyncSandboxInstance.update_ttl(name, ttl(LIFETIME_S))
+            return name
+        except Exception as e:
+            err = e
+            print(f"ooz-world-blaxel: fork {name} failed, deleting it: {e}", file=sys.stderr)
+            delete_quietly(name)
+    raise RpcError(PROVIDER, f"blaxel: {FORK_TRIES} forks of snapshot {snap.id} failed; the last: {err}")
+
+
 def restore(p):
     need_credentials()
     n = int(p.get("n", 1))
@@ -269,17 +299,21 @@ def restore(p):
         if code_of(e) == 404:
             raise RpcError(NOT_FOUND, f"no such snapshot: {p['snapshot']}")
         raise
+    lives, errors = [], []
 
     def one(_):
-        name = machine_name(p.get("meta"))
-        snap.fork(name)
-        wait_deployed(name)
-        wait_reachable(name)
-        SyncSandboxInstance.update_ttl(name, ttl(LIFETIME_S))
-        return name
+        try:
+            lives.append(fork_one(snap, p.get("meta")))
+        except Exception as e:
+            errors.append(e)
 
     with ThreadPoolExecutor(max_workers=min(n, 8)) as ex:
-        return {"lives": list(ex.map(one, range(n)))}
+        list(ex.map(one, range(n)))
+    if errors:  # all or nothing: the copies already made would be machines nobody knows about
+        for name in lives:
+            delete_quietly(name)
+        raise errors[0]
+    return {"lives": lives}
 
 
 def destroy(p):

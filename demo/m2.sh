@@ -20,6 +20,8 @@ BACKEND=${DEMO_BACKEND:-e2b}
 case "$BACKEND" in
     e2b) BACKEND_CONF="cpu = 2
 memory_mb = 2048" ;;
+    # A Blaxel machine keeps its files in its memory (the disk is 80% of it); Hermes needs more than 4096.
+    blaxel) BACKEND_CONF="memory_mb = 8192" ;;
     *) BACKEND_CONF="" ;;
 esac
 START=$(date +%s)
