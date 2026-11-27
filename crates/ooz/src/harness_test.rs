@@ -452,7 +452,9 @@ fn keeps_running_steps(t: &mut T, start: &str, label: &str) {
                 t.step("fork", |t| {
                     t.json(&["sleep", &s])?;
                     t.json(&["wait", &s])?;
-                    let (code, _, err) = t.ooz(&["fork", label, "--label", &copy, "-d", "-q"]);
+                    let mut a = vec!["fork", label, "--label", copy.as_str(), "-d", "-q"];
+                    a.extend(t.session_flags());
+                    let (code, _, err) = t.ooz(&a);
                     if code != 0 {
                         return Err(format!(
                             "ooz fork failed: {}",

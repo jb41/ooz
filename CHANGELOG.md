@@ -55,6 +55,13 @@ release, the commit and when it was built. How releases are made: docs/DECISIONS
 - `ooz judge` exits with the first failure's code when a verdict request fails (it exited 0, so `ooz judge N && …`
   went on). `--json` keeps a row with `error` for each node that was not judged.
 - `ooz log -n 0 -f` shows only new records, like `tail -n 0 -f`; it replayed the whole store.
+- `ooz viz` no longer crashes on text that only starts like a blob reference (`blob:sha256:x` in an agent's message):
+  a reference is 64 hex characters, as `ooz cat` wants. A blob the store does not have is left out of the page instead
+  of showing the daemon's error as its content.
+- `ooz run` and `ooz fork --file LOCAL:PATH` keep an executable executable, like `ooz create --file` (and
+  `docker cp`); `./run.sh` in the task failed with "Permission denied".
+- `ooz harness test --no-budget` passes the flag (and the test's 15-minute timeout and $0.50 budget) to the fork step
+  too, which failed on a model without a price.
 
 ### Security
 

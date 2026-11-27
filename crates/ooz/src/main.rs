@@ -785,22 +785,14 @@ fn session_body(p: &Project, s: &SessionArgs) -> Result<Map<String, Value>> {
     Ok(b)
 }
 
-/// `--file LOCAL:PATH` values read from disk.
+/// A blob's hash as the store writes it: 64 hex characters (`blob:sha256:<hex>`).
+pub fn is_sha256(h: &str) -> bool {
+    h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// `--file LOCAL:PATH` values of `run` and `fork`, read like `create --file` (an executable stays executable).
 fn local_files(specs: &[String]) -> Result<Vec<FileSpec>> {
-    specs
-        .iter()
-        .map(|f| {
-            let (local, path) = f
-                .split_once(':')
-                .ok_or_else(|| failure!(Invalid, "--file wants LOCAL:PATH, got {f:?}"))?;
-            let bytes = std::fs::read(local).with_context(|| format!("cannot read {local}"))?;
-            Ok(FileSpec {
-                path: path.to_string(),
-                bytes,
-                mode: None,
-            })
-        })
-        .collect()
+    specs.iter().map(|f| project::local_file(f)).collect()
 }
 
 /// Poll sessions until each has a stop record; progress on stderr. Ctrl-C stops the watching, not the sessions: it
@@ -2120,7 +2112,7 @@ a wake its model calls carry the old token and fail"
                 .strip_prefix("blob:sha256:")
                 .unwrap_or(&blob)
                 .to_string();
-            if sha.len() != 64 || !sha.chars().all(|c| c.is_ascii_hexdigit()) {
+            if !is_sha256(&sha) {
                 fail!(
                     Invalid,
                     "not a blob reference: {sha:?} (want 64 hex characters or blob:sha256:<hex>; \"null\" usually means the field is missing in the record you read)"

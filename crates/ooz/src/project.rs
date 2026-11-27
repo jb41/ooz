@@ -383,6 +383,18 @@ fn read_file(base: &Path, src: &FileSrc, machine_path: &str) -> Result<FileSpec>
     })
 }
 
+/// A `--file LOCAL:PATH` value (`create`, `run`, `fork`): LOCAL relative to the current directory.
+pub fn local_file(spec: &str) -> Result<FileSpec> {
+    let (local, machine_path) = spec
+        .split_once(':')
+        .ok_or_else(|| failure!(Invalid, "--file wants LOCAL:PATH, got {spec:?}"))?;
+    read_file(
+        &std::env::current_dir()?,
+        &FileSrc::Path(local.into()),
+        machine_path,
+    )
+}
+
 /// A built-in preset completed by an `ooz.toml` table of the same name: what the table gives wins; env merges (the
 /// table's values win). Files are merged by the caller, which reads them.
 fn merge_harness(base: HarnessCfg, over: HarnessCfg) -> HarnessCfg {
@@ -770,14 +782,7 @@ impl Project {
             out_files.push(read_file(&base, src, mp)?);
         }
         for f in files {
-            let (local, mp) = f
-                .split_once(':')
-                .ok_or_else(|| failure!(Invalid, "--file wants LOCAL:PATH, got {f:?}"))?;
-            out_files.push(read_file(
-                &std::env::current_dir()?,
-                &FileSrc::Path(local.into()),
-                mp,
-            )?);
+            out_files.push(local_file(f)?);
         }
         let backend = self.backend(backend);
         let config = self

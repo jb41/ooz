@@ -364,6 +364,37 @@ fn mcp_endpoint(p: &Project, n0: &str) {
     );
     p.ok(&["label", "-d", "followed"]);
     println!("ok   log -n 0 -f: only the records written after it started");
+    // `ooz viz` with text that only looks like a blob reference (an agent may write anything) and a reference to a
+    // blob the store does not have: the page is written, without the missing blob.
+    let missing = "0".repeat(64);
+    p.ok(&["note", n0, "blob:sha256:x"]);
+    p.ok(&["note", n0, &format!("blob:sha256:{missing}")]);
+    let page = p.root.join("viz.html");
+    p.ok(&["viz", "-o", page.to_str().unwrap()]);
+    let html = std::fs::read_to_string(&page).unwrap();
+    assert!(
+        html.contains("blob:sha256:x") && !html.contains(&format!("\"sha256\":\"{missing}\"")),
+        "the missing blob is left out"
+    );
+    // run/fork --file keeps an executable executable, like create --file and `docker cp`.
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let exe = p.root.join("exe.sh");
+        std::fs::write(&exe, "#!/bin/sh\necho exe-ran\n").unwrap();
+        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let r = p.json(&[
+        "fork",
+        n0,
+        "--file",
+        "exe.sh:/work/exe.sh",
+        "--task",
+        "./exe.sh",
+    ]);
+    assert_eq!(r[0]["exit_code"], 0, "{r}");
+    println!(
+        "ok   viz: text that looks like a blob reference and a missing blob; fork --file: an executable stays executable"
+    );
     let r = p.json(&["fork", n0, "--task", r#"printf '[%s]' "$OOZ_MCP_URL""#]);
     let show = p.json(&["show", r[0]["node"].as_str().unwrap()]);
     let out = p.ok(&[

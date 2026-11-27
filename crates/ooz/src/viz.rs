@@ -42,11 +42,14 @@ fn short(t: &str, n: usize) -> String {
     }
 }
 
-/// Every `blob:sha256:<hex>` string inside a value.
+/// Every `blob:sha256:<hex>` string inside a value: 64 hex characters, as `ooz cat` wants (other text that starts the
+/// same, e.g. in an agent's message, is not a blob).
 fn blob_refs(v: &Value, out: &mut Vec<String>) {
     match v {
         Value::String(x) => {
-            if let Some(h) = x.strip_prefix("blob:sha256:") {
+            if let Some(h) = x.strip_prefix("blob:sha256:")
+                && crate::is_sha256(h)
+            {
                 out.push(h.to_string());
             }
         }
@@ -308,15 +311,20 @@ pub async fn write(c: &Client, out: &Path) -> Result<PathBuf> {
             }
         }
     }
-    for (i, h) in seen.iter().enumerate() {
-        let bytes = c
+    let mut shown = 0;
+    for h in &seen {
+        let resp = c
             .http
             .get(format!("{}/v1/blobs/{h}", c.url))
             .bearer_auth(&c.key)
             .send()
-            .await?
-            .bytes()
             .await?;
+        // A blob the store does not have is left out, not shown with the daemon's error as its content.
+        if !resp.status().is_success() {
+            continue;
+        }
+        let bytes = resp.bytes().await?;
+        shown += 1;
         let (step, title) = blob_step[h].clone();
         let (text, typ) = match std::str::from_utf8(&bytes) {
             Ok(t) => {
@@ -334,7 +342,7 @@ pub async fn write(c: &Client, out: &Path) -> Result<PathBuf> {
             Err(_) => (None, "application/octet-stream"),
         };
         recs.push(json!({
-            "type": "blob", "alias": format!("b{}", i + 1), "step": step, "title": title, "text": text,
+            "type": "blob", "alias": format!("b{shown}"), "step": step, "title": title, "text": text,
             "rec": {"sha256": h, "path": format!("blobs/{}/{h}", &h[..2]), "size": bytes.len(), "type": typ},
         }));
     }
