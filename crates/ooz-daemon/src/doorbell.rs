@@ -235,9 +235,12 @@ fn step(app: &Arc<App>, label: &str) {
         .get(label)
         .and_then(|ib| ib.since)
         .is_some_and(|t| t.elapsed() >= Duration::from_secs(MERGE_S));
-    if !due || !ops::claim_wake(app, &node.id) {
+    if !due {
         return;
     }
+    let Some(claim) = ops::claim_wake(app, &node.id, Some(label)) else {
+        return;
+    };
     let ids = {
         let mut inboxes = app.inboxes.lock().unwrap_or_else(|e| e.into_inner());
         let ib = inboxes.entry(label.to_string()).or_default();
@@ -245,7 +248,7 @@ fn step(app: &Arc<App>, label: &str) {
         ib.notes.clone()
     };
     let (app, label) = (app.clone(), label.to_string());
-    tokio::spawn(async move { wake(app, label, node, ids).await });
+    tokio::spawn(async move { wake(app, label, node, ids, claim).await });
 }
 
 /// The waiting messages not yet being delivered, marked as in flight.
@@ -264,7 +267,13 @@ fn take(app: &App, label: &str) -> Vec<String> {
     ids
 }
 
-async fn wake(app: Arc<App>, label: String, node: ooz_types::Node, ids: Vec<String>) {
+async fn wake(
+    app: Arc<App>,
+    label: String,
+    node: ooz_types::Node,
+    ids: Vec<String>,
+    claim: ops::Claim,
+) {
     let limits = {
         let st = app.store.lock().unwrap_or_else(|e| e.into_inner());
         limits_of(&st, &node)
@@ -279,6 +288,7 @@ async fn wake(app: Arc<App>, label: String, node: ooz_types::Node, ids: Vec<Stri
         why: Some(format!("{} message(s) to @{label}", ids.len())),
         by: "daemon".into(),
         trigger: Some(json!({"kind": "msg", "notes": ids})),
+        claim: Some(claim),
     };
     let res = match app.check_proxy_up().await {
         Ok(()) => ops::start_session(&app, node.clone(), opts)
@@ -286,7 +296,6 @@ async fn wake(app: Arc<App>, label: String, node: ooz_types::Node, ids: Vec<Stri
             .and_then(ops::Started::running),
         Err(e) => Err(e),
     };
-    ops::release_wake(&app, &node.id);
     match res {
         Ok(sid) => {
             tracing::info!(

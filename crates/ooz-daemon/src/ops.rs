@@ -339,27 +339,12 @@ pub async fn fork(app: &Arc<App>, node_id: &str, req: ForkReq) -> ApiResult<Valu
         check_reserved(&h.env, "the harness env")?;
     }
     // One running session per agent, like `git worktree add` refusing a branch checked out elsewhere: a second one
-    // would start from the label's old node, take half its messages and move the label back when it ends. Wakes by an
-    // alarm or a message start only a sleeping agent, which has no session.
-    if let Some(label) = req.advance.as_deref() {
-        let running = app
-            .live
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .iter()
-            .find(|(_, l)| l.agent.as_deref() == Some(label))
-            .map(|(sid, l)| (sid.clone(), l.status.clone()));
-        if let Some((sid, status)) = running {
-            return Err(ApiError::new(
-                axum::http::StatusCode::CONFLICT,
-                "conflict",
-                format!(
-                    "agent {label} already runs as session {sid} ({status}); `ooz stop {sid}` or `ooz sleep {sid}` \
-                     first, `ooz wait {sid}` to wait for it, or `ooz fork {label} --label NAME` for a copy\n→ ooz help harnesses"
-                ),
-            ));
-        }
-    }
+    // would start from the label's old node, take half its messages and move the label back when it ends. The claim
+    // also covers a wake by an alarm or a message that is restoring the agent right now.
+    let mut agent_claim = match req.advance.as_deref() {
+        Some(label) => Some(claim_agent(app, label)?),
+        None => None,
+    };
     if holds_ram(&parent) {
         // Restoring a memory snapshot brings its processes back, so no other harness or model can start on it.
         if req.task.is_some() || req.stdin.is_some() {
@@ -387,6 +372,15 @@ pub async fn fork(app: &Arc<App>, node_id: &str, req: ForkReq) -> ApiResult<Valu
             "give --label or a label to move, not both",
         ));
     }
+    // The copies' new labels are claimed before they point anywhere, so no message wakes a copy that is starting.
+    let mut label_claims = labels
+        .iter()
+        .map(|l| l.as_deref().map(|l| claim_agent(app, l)).transpose())
+        .collect::<ApiResult<Vec<_>>>()?;
+    // A sleeping node's alarm or a message waits while a person's run of it starts.
+    let _node_hold = holds_ram(&parent)
+        .then(|| hold_node(app, &parent.id))
+        .flatten();
     app.check_proxy_up().await?;
     let mut base = parent.clone();
     let mut fork_node = None;
@@ -429,9 +423,10 @@ pub async fn fork(app: &Arc<App>, node_id: &str, req: ForkReq) -> ApiResult<Valu
     }
     let mut sessions = Vec::new();
     let mut handles = Vec::new();
-    for label in labels {
+    for (i, label) in labels.into_iter().enumerate() {
         let app = app.clone();
         let base = base.clone();
+        let claim = label_claims[i].take().or_else(|| agent_claim.take());
         let opts = SessionOpts {
             env: req.env.clone(),
             task: req.task.clone(),
@@ -442,6 +437,7 @@ pub async fn fork(app: &Arc<App>, node_id: &str, req: ForkReq) -> ApiResult<Valu
             why: req.why.clone(),
             by: app.cfg.user.clone(),
             trigger: holds_ram(&base).then(|| json!({"kind": "user"})),
+            claim,
         };
         handles.push(tokio::spawn(async move {
             start_session(&app, base, opts).await
@@ -608,6 +604,11 @@ async fn copy_live(
         // `token_id`: the original's token from here on, for a daemon that restarts while it runs.
         data: obj(json!({"proc": proc, "relay": relay, "live_fork": true, "token_id": token_id})),
     };
+    // The copies' labels are claimed before they point at the node, so no message wakes a copy that is starting.
+    let mut claims = labels
+        .iter()
+        .map(|l| l.as_deref().map(|l| claim_agent(app, l)).transpose())
+        .collect::<ApiResult<Vec<_>>>()?;
     app.append(Record::Node(Box::new(node.clone())))?;
     for l in labels.iter().flatten() {
         move_label(app, l, Some(&node.id), &format!("session:{sid}"))?;
@@ -615,6 +616,7 @@ async fn copy_live(
     let mut handles = Vec::new();
     for (i, label) in labels.into_iter().enumerate() {
         let (app, node) = (app.clone(), node.clone());
+        let claim = claims[i].take();
         let opts = SessionOpts {
             env: Map::new(),
             task: None,
@@ -625,6 +627,7 @@ async fn copy_live(
             why: Some(format!("copy {} of {n} of session {sid}", i + 1)),
             by: format!("session:{sid}"),
             trigger: Some(json!({"kind": "fork", "parent": sid, "index": i + 1, "of": n})),
+            claim,
         };
         handles.push(tokio::spawn(async move {
             start_session(&app, node, opts)
@@ -735,24 +738,108 @@ pub(crate) fn holds_ram(node: &Node) -> bool {
         .is_some_and(|w| w.holds.iter().any(|h| h == "ram"))
 }
 
-/// Claim a sleeping node for one wake: refused while a session from it is live or another wake of it is under way, so
-/// an alarm and a message never start two sessions of one agent. `release_wake` after the session started (or not).
-pub(crate) fn claim_wake(app: &App, node: &str) -> bool {
-    let live = app.live.lock().unwrap_or_else(|e| e.into_inner());
-    if live.values().any(|l| l.node == node) {
-        return false;
+/// What a session being started holds until it is in `live`: its agent's label (one running session per agent) and,
+/// for a wake, the sleeping node. Taken before the machine is restored, which takes seconds; released when dropped,
+/// also when the start fails or is cut off. Locks: `live`, then `waking`, then `starting`.
+pub struct Claim {
+    app: Arc<App>,
+    label: Option<String>,
+    node: Option<String>,
+}
+
+impl Drop for Claim {
+    fn drop(&mut self) {
+        if let Some(n) = &self.node {
+            self.app
+                .waking
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove(n);
+        }
+        if let Some(l) = &self.label {
+            self.app
+                .starting
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove(l);
+        }
     }
+}
+
+/// Claim an agent for a session about to start: refused (conflict) while one of its sessions runs or starts.
+pub(crate) fn claim_agent(app: &Arc<App>, label: &str) -> ApiResult<Claim> {
+    let live = app.live.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((sid, l)) = live.iter().find(|(_, l)| l.agent.as_deref() == Some(label)) {
+        return Err(ApiError::new(
+            axum::http::StatusCode::CONFLICT,
+            "conflict",
+            format!(
+                "agent {label} already runs as session {sid} ({}); `ooz stop {sid}` or `ooz sleep {sid}` first, \
+                 `ooz wait {sid}` to wait for it, or `ooz fork {label} --label NAME` for a copy\n→ ooz help harnesses",
+                l.status
+            ),
+        ));
+    }
+    if !app
+        .starting
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(label.to_string())
+    {
+        return Err(ApiError::new(
+            axum::http::StatusCode::CONFLICT,
+            "conflict",
+            format!(
+                "agent {label} is starting (woken by a message or an alarm, or another run); `ooz ps` shows its \
+                 session in a moment\n→ ooz help harnesses"
+            ),
+        ));
+    }
+    Ok(Claim {
+        app: app.clone(),
+        label: Some(label.to_string()),
+        node: None,
+    })
+}
+
+/// Claim a sleeping node, and its agent if it has one, for one wake (an alarm, a message): `None` while a session from
+/// the node or of the agent is live or starting, so a wake never makes a second copy of an agent.
+pub(crate) fn claim_wake(app: &Arc<App>, node: &str, label: Option<&str>) -> Option<Claim> {
+    let live = app.live.lock().unwrap_or_else(|e| e.into_inner());
+    if live
+        .values()
+        .any(|l| l.node == node || (label.is_some() && l.agent.as_deref() == label))
+    {
+        return None;
+    }
+    let mut waking = app.waking.lock().unwrap_or_else(|e| e.into_inner());
+    let mut starting = app.starting.lock().unwrap_or_else(|e| e.into_inner());
+    if waking.contains(node) || label.is_some_and(|l| starting.contains(l)) {
+        return None;
+    }
+    waking.insert(node.to_string());
+    if let Some(l) = label {
+        starting.insert(l.to_string());
+    }
+    Some(Claim {
+        app: app.clone(),
+        label: label.map(String::from),
+        node: Some(node.to_string()),
+    })
+}
+
+/// Hold a sleeping node while a person's run or fork of it starts, so its alarm or a message does not wake it at the
+/// same time. Not a refusal: copies of a sleeping node may run beside its agent; `None` when a wake holds it already.
+fn hold_node(app: &Arc<App>, node: &str) -> Option<Claim> {
     app.waking
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .insert(node.to_string())
-}
-
-pub(crate) fn release_wake(app: &App, node: &str) {
-    app.waking
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .remove(node);
+        .then(|| Claim {
+            app: app.clone(),
+            label: None,
+            node: Some(node.to_string()),
+        })
 }
 
 pub struct SessionOpts {
@@ -766,6 +853,8 @@ pub struct SessionOpts {
     pub by: String,
     /// Why a sleeping agent wakes: `{"kind": "user"}` (ooz run), `{"kind": "alarm", …}`.
     pub trigger: Option<Value>,
+    /// The agent's claim, taken by the caller before anything else; else `start_session` takes it for `advance`.
+    pub claim: Option<Claim>,
 }
 
 pub(crate) fn get_node(app: &App, id: &str) -> ApiResult<Node> {
@@ -806,6 +895,13 @@ pub(crate) async fn start_session(
     node: Node,
     opts: SessionOpts,
 ) -> ApiResult<Started> {
+    let mut opts = opts;
+    // Held until this function returns: by then the session is in `live` (or did not start).
+    let _claim = match (opts.claim.take(), &opts.advance) {
+        (Some(c), _) => Some(c),
+        (None, Some(label)) => Some(claim_agent(app, label)?),
+        (None, None) => None,
+    };
     let world = node
         .world
         .clone()
@@ -1769,6 +1865,11 @@ async fn finish(
                 .unwrap_or_default()
         );
     }
+    // The label moves while the session is still live: a message or an alarm that looks in between finds the agent
+    // stopping (and waits), never gone with its label on the node it woke from (and wakes that again).
+    if let (Some(label), Some(n)) = (&advance, &node_id) {
+        let _ = move_label(app, label, Some(n), &format!("session:{sid}"));
+    }
     // The token as it is now (a fork of the live agent may have replaced it since the start of this function), and
     // the ones it retired.
     let gone = app
@@ -1786,9 +1887,6 @@ async fn finish(
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .retain(|_, (s, _)| s != sid);
-    if let (Some(label), Some(n)) = (&advance, &node_id) {
-        let _ = move_label(app, label, Some(n), &format!("session:{sid}"));
-    }
     // After the label moved, so the agent that wakes moves it on again.
     if let (Some((at, why)), Some(n)) = (wake, node_id) {
         crate::alarm::set(app, &n, at, &why, advance);
@@ -2187,7 +2285,11 @@ pub async fn diff(app: &Arc<App>, req: DiffReq) -> ApiResult<Value> {
 ///   session token works again, the session keeps its budget, calls and wall-time clock, and ends as usual;
 /// - its harness ended while the daemon was down → closed as usual (`exit` with its exit code), frozen into a node;
 /// - otherwise (no token or process found, the address changed, e.g. a new tunnel) → frozen as it is, `lost`.
-pub async fn rescue_open_sessions(app: Arc<App>) {
+///
+/// `register_open_sessions` runs first, before the doorbell and the alarms start: it puts every open session into
+/// `live` as `rescuing`, so nothing wakes a second copy of an agent whose session is still running while its machine
+/// is being checked here.
+pub fn register_open_sessions(app: &App) -> Vec<OpenSession> {
     let open: Vec<(String, String, String, Data)> = {
         let st = app.store.lock().unwrap_or_else(|e| e.into_inner());
         st.scan(Some(ooz_types::Kind::Session), None)
@@ -2205,21 +2307,109 @@ pub async fn rescue_open_sessions(app: Arc<App>) {
             })
             .collect()
     };
+    let mut out = Vec::new();
     for (sid, from, sandbox, data) in open {
-        let sl = short_id(&sid);
+        let Ok(node) = get_node(app, &from) else {
+            close_lost(app, &sid, "the daemon restarted; the start node is missing");
+            continue;
+        };
         let backend = data
             .get("backend")
             .and_then(Value::as_str)
             .unwrap_or("docker")
             .to_string();
-        let Ok(node) = get_node(&app, &from) else {
-            close_lost(
-                &app,
-                &sid,
-                "the daemon restarted; the start node is missing",
-            );
-            continue;
+        let (heads, spent, calls) = {
+            let st = app.store.lock().unwrap_or_else(|e| e.into_inner());
+            session_heads(&st, &sid, &node.history)
         };
+        let started_ms = ooz_types::id_millis(&sid).unwrap_or(0);
+        let now_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0);
+        let started = Instant::now()
+            .checked_sub(Duration::from_millis(now_ms.saturating_sub(started_ms)))
+            .unwrap_or_else(Instant::now);
+        let limits: Limits = data
+            .get("limits")
+            .cloned()
+            .and_then(|v| serde_json::from_value(v).ok())
+            .unwrap_or_default();
+        let conv = {
+            let st = app.store.lock().unwrap_or_else(|e| e.into_inner());
+            ConvIndex::from_heads(&st, &heads)
+        };
+        let advance = data
+            .get("advance")
+            .and_then(Value::as_str)
+            .map(String::from);
+        app.live.lock().unwrap_or_else(|e| e.into_inner()).insert(
+            sid.clone(),
+            Live {
+                node: node.id.clone(),
+                backend: backend.clone(),
+                sandbox: sandbox.clone(),
+                // Known once the machine is read (`rescue_open_sessions`).
+                token: String::new(),
+                model: node.model.clone(),
+                limits,
+                started,
+                conv,
+                spent_usd: spent,
+                calls,
+                status: "rescuing".into(),
+                stop_requested: false,
+                sleep_requested: false,
+                relay: node
+                    .data
+                    .get("relay")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(true),
+                inflight: 0,
+                last_activity: Instant::now(),
+                wake_at: None,
+                delivering: 0,
+                proc: None,
+                reads: Vec::new(),
+                reading: false,
+                agent: advance.clone(),
+                posts: Vec::new(),
+                pending: None,
+            },
+        );
+        out.push(OpenSession {
+            sid,
+            node,
+            sandbox,
+            data,
+            backend,
+            advance,
+        });
+    }
+    out
+}
+
+/// A session left open by an earlier run, already in `live` as `rescuing`.
+pub struct OpenSession {
+    sid: String,
+    node: Node,
+    sandbox: String,
+    data: Data,
+    backend: String,
+    advance: Option<String>,
+}
+
+pub async fn rescue_open_sessions(app: Arc<App>, open: Vec<OpenSession>) {
+    for OpenSession {
+        sid,
+        node,
+        sandbox,
+        data,
+        backend,
+        advance,
+    } in open
+    {
+        let sl = short_id(&sid);
         let pool = match app.pool(&backend) {
             Ok(p) => p,
             Err(e) => {
@@ -2258,10 +2448,6 @@ pub async fn rescue_open_sessions(app: Arc<App>) {
                 continue;
             }
         };
-        let (heads, spent, calls) = {
-            let st = app.store.lock().unwrap_or_else(|e| e.into_inner());
-            session_heads(&st, &sid, &node.history)
-        };
         // The token the harness holds is in the machine; the start record keeps its fingerprint, and each fork of the
         // live agent the fingerprint of the token it moved to.
         let known = token_ids(&app, &sid, &data);
@@ -2279,60 +2465,14 @@ pub async fn rescue_open_sessions(app: Arc<App>) {
             (Some(p), Some(_)) => pool.proc_status(&sandbox, p).await.ok(),
             _ => None,
         };
-        let started_ms = ooz_types::id_millis(&sid).unwrap_or(0);
-        let now_ms = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_millis() as u64)
-            .unwrap_or(0);
-        let started = Instant::now()
-            .checked_sub(Duration::from_millis(now_ms.saturating_sub(started_ms)))
-            .unwrap_or_else(Instant::now);
-        let limits: Limits = data
-            .get("limits")
-            .cloned()
-            .and_then(|v| serde_json::from_value(v).ok())
-            .unwrap_or_default();
-        let conv = {
-            let st = app.store.lock().unwrap_or_else(|e| e.into_inner());
-            ConvIndex::from_heads(&st, &heads)
-        };
-        let advance = data
-            .get("advance")
-            .and_then(Value::as_str)
-            .map(String::from);
-        app.live.lock().unwrap_or_else(|e| e.into_inner()).insert(
-            sid.clone(),
-            Live {
-                node: node.id.clone(),
-                backend,
-                sandbox,
-                token: token.clone().unwrap_or_default(),
-                model: node.model.clone(),
-                limits,
-                started,
-                conv,
-                spent_usd: spent,
-                calls,
-                status: "rescuing".into(),
-                stop_requested: false,
-                sleep_requested: false,
-                relay: node
-                    .data
-                    .get("relay")
-                    .and_then(Value::as_bool)
-                    .unwrap_or(true),
-                inflight: 0,
-                last_activity: Instant::now(),
-                wake_at: None,
-                delivering: 0,
-                proc: None,
-                reads: Vec::new(),
-                reading: false,
-                agent: advance.clone(),
-                posts: Vec::new(),
-                pending: None,
-            },
-        );
+        if let Some(l) = app
+            .live
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get_mut(&sid)
+        {
+            l.token = token.clone().unwrap_or_default();
+        }
         match (status, token, proc) {
             (Some(None), Some(token), Some(proc)) => {
                 tracing::info!(
@@ -2410,6 +2550,10 @@ fn token_ids(app: &App, sid: &str, start: &Data) -> Vec<String> {
 }
 
 fn close_lost(app: &App, sid: &str, why: &str) {
+    app.live
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(sid);
     let stop = Session::Stop {
         id: new_id(),
         by: "daemon".into(),

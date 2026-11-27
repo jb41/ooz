@@ -21,6 +21,11 @@ release, the commit and when it was built. How releases are made: docs/DECISIONS
 
 ### Fixed
 
+- One session per agent also while it is being started: an `ooz run` of an agent and its wake by a message or an
+  alarm could both restore it (each saw no running session during the other's restore, which takes seconds), and so
+  could a daemon restart, before the sessions it re-attaches were back. Each start now claims the agent before the
+  restore (a second one is refused with exit 7, or waits for a wake), and a restarted daemon counts its open sessions
+  as running before anything can wake their agents.
 - A wake by a message or an alarm whose harness does not start counts as a failed try (after three, the message is
   answered with the error, the alarm writes `wake_failed`); it was taken as a wake and tried again every second,
   each time restoring and destroying a machine.

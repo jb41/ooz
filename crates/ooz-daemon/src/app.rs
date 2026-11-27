@@ -35,8 +35,11 @@ pub struct App {
     pub hooks: Mutex<HashMap<String, crate::webhooks::Hook>>,
     /// Forks of live agents (`ooz-bridge fork`) by ID: their state, for the bridge that waits on one.
     pub forks: Mutex<HashMap<String, Value>>,
-    /// Sleeping nodes being woken right now (by an alarm or a message): one live session per agent.
+    /// Sleeping nodes being woken right now (by an alarm, a message or `ooz run`): one live session per agent.
     pub waking: Mutex<std::collections::HashSet<String>>,
+    /// Agents (labels) whose session is being started: claimed before the machine is restored, released once the
+    /// session is in `live` (or did not start), so two starts of one agent never overlap.
+    pub starting: Mutex<std::collections::HashSet<String>>,
     pub project_key: String,
     pub proxy_key: String,
     pub http: reqwest::Client,

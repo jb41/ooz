@@ -386,8 +386,13 @@ async fn ring(app: Arc<App>, node: String, a: Alarm) {
 /// moves on only if it still points here.
 async fn wake(app: &Arc<App>, node_id: &str, a: &Alarm) -> ApiResult<String> {
     let node = ops::get_node(app, node_id)?;
+    let (limits, advance) = {
+        let st = app.store.lock().unwrap_or_else(|e| e.into_inner());
+        let advance = a.agent.clone().filter(|l| st.label(l) == Some(node_id));
+        (crate::doorbell::limits_of(&st, &node), advance)
+    };
     // Something else is waking it, or it is awake: the alarm is not needed.
-    if !ops::claim_wake(app, node_id) {
+    let Some(claim) = ops::claim_wake(app, node_id, advance.as_deref()) else {
         app.alarms
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -397,11 +402,6 @@ async fn wake(app: &Arc<App>, node_id: &str, a: &Alarm) -> ApiResult<String> {
             "conflict",
             "the agent is awake already",
         ));
-    }
-    let (limits, advance) = {
-        let st = app.store.lock().unwrap_or_else(|e| e.into_inner());
-        let advance = a.agent.clone().filter(|l| st.label(l) == Some(node_id));
-        (crate::doorbell::limits_of(&st, &node), advance)
     };
     let opts = SessionOpts {
         env: Map::new(),
@@ -413,15 +413,14 @@ async fn wake(app: &Arc<App>, node_id: &str, a: &Alarm) -> ApiResult<String> {
         why: Some(format!("alarm: {}", a.why)),
         by: "daemon".into(),
         trigger: Some(json!({"kind": "alarm", "wake": a.note, "why": a.why})),
+        claim: Some(claim),
     };
-    let res = match app.check_proxy_up().await {
+    match app.check_proxy_up().await {
         Ok(()) => ops::start_session(app, node, opts)
             .await
             .and_then(ops::Started::running),
         Err(e) => Err(e),
-    };
-    ops::release_wake(app, node_id);
-    res
+    }
 }
 
 #[cfg(test)]

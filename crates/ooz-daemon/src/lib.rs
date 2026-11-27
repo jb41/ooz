@@ -68,13 +68,16 @@ pub async fn serve(
         hooks: Mutex::new(HashMap::new()),
         forks: Mutex::new(HashMap::new()),
         waking: Mutex::new(std::collections::HashSet::new()),
+        starting: Mutex::new(std::collections::HashSet::new()),
         project_key,
         proxy_key,
         http,
         cfg,
     });
-    // Sessions left open by an earlier run: freeze their machines into nodes if they still exist (in the background).
-    tokio::spawn(ops::rescue_open_sessions(app.clone()));
+    // Sessions left open by an earlier run: live (`rescuing`) at once, so neither an alarm nor a message wakes their
+    // agents again; then their machines are re-attached or frozen into nodes, in the background.
+    let open = ops::register_open_sessions(&app);
+    tokio::spawn(ops::rescue_open_sessions(app.clone(), open));
     // Sleeping agents wake on their alarms (`wake` notes), also those that fell due while the daemon was down.
     alarm::load(&app);
     tokio::spawn(alarm::run(app.clone()));
