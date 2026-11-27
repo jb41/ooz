@@ -2837,9 +2837,10 @@ curl -s -w '\nHTTP %{http_code}\n' "$OPENAI_BASE_URL/chat/completions" \
         .unwrap();
         std::fs::write(
             root.join("score.sh"),
-            // A directory as a lock in the fake world's own folder notes verdicts that overlap.
+            // A directory as a lock in the fake world's own folder notes verdicts that overlap. It is held 1.5 s, so two
+            // verdicts started together overlap on a slow CI runner too.
             "mkdir \"$ROOT/../../judging\" 2>/dev/null || echo overlap >> \"$ROOT/../../judge.log\"\n\
-             sleep 0.5; cat seen.txt child.txt; rmdir \"$ROOT/../../judging\" 2>/dev/null\n\
+             sleep 1.5; cat seen.txt child.txt; rmdir \"$ROOT/../../judging\" 2>/dev/null\n\
              echo '{\"score\": 0.75, \"n\": 4}'\n",
         )
         .unwrap();
