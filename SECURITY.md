@@ -23,7 +23,8 @@ on your money is counted. It is a tool for one person or one team, not a multi-t
 - **The daemon's API needs the project key** (`.ooz/keys/project.key`); the proxy uses its own key. A webhook's URL
   carries a token that can only post a message to one agent, and only its hash is stored.
 - **Remote backends need your daemon and proxy to be reachable,** through a Cloudflare quick tunnel by default or a
-  public address of your own; every endpoint behind it requires a key or a token.
+  public address of your own; every endpoint behind it requires a key or a token. A request without one may carry
+  at most 64 KB (a webhook's 16 KB), refused before it is read, so nobody can make the daemon hold large bodies.
 
 What it does not protect:
 

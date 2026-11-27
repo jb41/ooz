@@ -77,8 +77,71 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/v1/bridge/deliver/{id}", post(bridge_answer))
         .route("/mcp", post(crate::mcp::handle))
         .fallback(not_found)
-        .layer(axum::extract::DefaultBodyLimit::max(256 * 1024 * 1024))
+        // The extractors' own limit; `limit_body` sets the one for each caller.
+        .layer(axum::extract::DefaultBodyLimit::max(BIG_BODY))
+        .layer(axum::middleware::from_fn_with_state(
+            app.clone(),
+            limit_body,
+        ))
         .with_state(app)
+}
+
+/// Request bodies of the project and the proxy: files, blobs, whole model calls.
+const BIG_BODY: usize = 256 * 1024 * 1024;
+/// An agent's requests (messages, answers, MCP calls).
+const SESSION_BODY: usize = 16 * 1024 * 1024;
+/// Anyone else (the request is refused for its key anyway).
+const ANON_BODY: usize = 64 * 1024;
+
+/// The body limit by who asks, checked before the body is read, so a client without a key cannot make the daemon hold
+/// hundreds of megabytes (the daemon may be reachable from the internet through `[daemon] public_url` or the tunnel,
+/// and a webhook's URL is meant to be shared). A webhook's body is at most 16 KB whatever its token.
+async fn limit_body(
+    State(app): S,
+    req: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> Response {
+    let hook = req.uri().path().starts_with("/v1/hooks/");
+    let max = if hook {
+        crate::webhooks::BODY_MAX
+    } else {
+        match crate::app::bearer(req.headers()) {
+            Some(k) if k == app.project_key || k == app.proxy_key => BIG_BODY,
+            Some(k) if app.session_of_token(k, false).is_some() => SESSION_BODY,
+            _ => ANON_BODY,
+        }
+    };
+    let too_big = || {
+        ApiError::new(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "invalid",
+            if hook {
+                format!("a webhook message is at most {} KB", max / 1024)
+            } else {
+                format!("a request body here is at most {} KB", max / 1024)
+            },
+        )
+        .into_response()
+    };
+    let declared = req
+        .headers()
+        .get(header::CONTENT_LENGTH)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.parse::<usize>().ok());
+    if declared.is_some_and(|n| n > max) {
+        return too_big();
+    }
+    let (parts, body) = req.into_parts();
+    match axum::body::to_bytes(body, max).await {
+        Ok(bytes) => {
+            next.run(axum::extract::Request::from_parts(
+                parts,
+                axum::body::Body::from(bytes),
+            ))
+            .await
+        }
+        Err(_) => too_big(),
+    }
 }
 
 /// Any other path: logged, so a client that asks for something the daemon does not serve shows in its log.
@@ -1346,6 +1409,17 @@ pub(crate) async fn bridge_post(State(app): S, h: HeaderMap, b: Bytes) -> ApiRes
             "to must be #channel, @agent or session:<id>",
         ));
     }
+    // `channel` marks the answer to a message, which the doorbell takes as handled: only the daemon writes those
+    // (`ooz-bridge deliver` posts them to /v1/bridge/deliver/ID), or one agent could answer another's messages.
+    let via = match req.via.as_deref() {
+        None | Some("cli") => "cli",
+        Some("mcp") => "mcp",
+        Some(v) => {
+            return Err(ApiError::invalid(format!(
+                "via {v:?}: a post is via cli or mcp; answers through a channel come from `ooz-bridge deliver`"
+            )));
+        }
+    };
     {
         let mut live = app.live.lock().unwrap_or_else(|e| e.into_inner());
         let l = live.get_mut(&sid).ok_or_else(ApiError::unauthorized)?;
@@ -1364,9 +1438,7 @@ pub(crate) async fn bridge_post(State(app): S, h: HeaderMap, b: Bytes) -> ApiRes
         by: format!("session:{sid}"),
         node: None,
         kind: "msg".into(),
-        data: obj(
-            json!({"to": req.to, "text": req.text, "re": req.re, "via": req.via.unwrap_or_else(|| "cli".into())}),
-        ),
+        data: obj(json!({"to": req.to, "text": req.text, "re": req.re, "via": via})),
     };
     app.append(Record::Note(n.clone()))?;
     tracing::info!(

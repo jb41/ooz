@@ -223,7 +223,9 @@ no deletion.
 
 A session woken by a message replies without a model on our side: through an explicit `post` by the agent, through a
 channel adapter (daemon harnesses) or through the final output of a one-shot harness. Each of these paths produces a
-note to the sender with `re` and `via`.
+note to the sender with `re` and `via`. An agent's own post is `via: cli` or `mcp`; `via: channel` marks the answer
+that handles a message and comes only from the daemon (`ooz-bridge deliver`), so one agent cannot mark another's
+messages answered.
 
 ### Variables in the machine
 

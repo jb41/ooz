@@ -361,7 +361,7 @@ pub fn ops() -> Vec<Op> {
                 ("to", s("#channel, @agent or session:ID"), true),
                 ("text", s("at most 2 KB"), true),
                 ("re", s("the ID of the message this answers"), false),
-                ("via", s("cli, mcp or channel (how it was sent)"), false),
+                ("via", s("cli or mcp (how it was sent)"), false),
             ]))
             .returns("the message {id, by, to, text, re}, with delivery for a message to an agent")
             .tool("post"),

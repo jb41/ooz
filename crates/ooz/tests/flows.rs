@@ -1668,6 +1668,22 @@ fn webhooks(p: &Project) {
         .unwrap()
         .to_string();
     assert_eq!(curl(&brief, &"x".repeat(17 * 1024), false).0, 413);
+    // Without a key a body is small: refused before it is read (the daemon may face the internet).
+    let base = brief.split("/v1/hooks/").next().unwrap_or("").to_string();
+    assert_eq!(
+        curl(&format!("{base}/v1/notes"), &"x".repeat(100 * 1024), false).0,
+        413
+    );
+    assert_eq!(
+        curl(
+            &format!("{base}/v1/hooks/nosuch"),
+            &"x".repeat(17 * 1024),
+            false
+        )
+        .0,
+        413,
+        "the size before the token"
+    );
     std::thread::sleep(Duration::from_millis(1500));
     assert_eq!(curl(&brief, "late", false).0, 404, "expired");
     p.ok(&["webhook", "rm", "mailbox", "flood"]);
@@ -1872,6 +1888,9 @@ fn graph_reads(p: &Project) {
         "B=../opt/ooz/bin/ooz-bridge; $B children > ../children.txt; $B leaves --limit 100 > ../leaves.txt; \
          $B lineage {a} > ../lineage.txt; $B verdict {b} > ../verdict.txt; $B cat {a}:idea.txt > ../cat.txt; \
          $B cat {a}:missing.txt 2> ../cat-missing.txt; $B cat {a}:/run/ooz/session.json 2> ../cat-ooz.txt; \
+         curl -s -o /dev/null -w '%{{http_code}}' -H \"Authorization: Bearer $OOZ_SESSION_TOKEN\" \
+         -H 'Content-Type: application/json' -d '{{\"to\":\"@x\",\"text\":\"t\",\"via\":\"channel\"}}' \
+         $OOZ_URL/v1/bridge/post > ../via.txt; \
          touch ../done; while true; do sleep 0.2; done"
     );
     let s = p.ok(&["run", &r0, "--task", &task, "-d", "-q"]);
@@ -1927,6 +1946,11 @@ fn graph_reads(p: &Project) {
         read("cat-ooz.txt").contains("cat does not read /run/ooz"),
         "ooz's own session file: {}",
         read("cat-ooz.txt")
+    );
+    assert_eq!(
+        read("via.txt"),
+        "400",
+        "an agent cannot post a channel answer"
     );
     p.ok(&["stop", &s]);
     p.json(&["wait", &s]);

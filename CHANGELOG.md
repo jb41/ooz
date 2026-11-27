@@ -45,6 +45,12 @@ release, the commit and when it was built. How releases are made: docs/DECISIONS
 - A machine restored only to be read (`ooz judge`, `ooz diff`, `ooz-bridge cat`) has the agent's processes stopped
   first: from a sleeping agent's node they came back and ran (a bot polled its chat) for as long as the read took.
 - `ooz-bridge cat` refuses `/run/ooz` (ooz's session files), `/proc` and `/sys`.
+- Request bodies are limited by key before they are read: 256 MB with the project or proxy key, 16 MB with a session
+  token, 64 KB without a key, 16 KB for a webhook. Every request could carry 256 MB, buffered before any key was
+  checked, so anyone who reached a daemon behind the tunnel could make it run out of memory.
+- An agent's post (`/v1/bridge/post`) is `via: cli` or `mcp`; `via: channel` is refused. It marks the answer that
+  handles a message, so one agent could answer another agent's message in its place and have the real answer
+  dropped.
 
 ## 0.5.1 (2026-11-27)
 
