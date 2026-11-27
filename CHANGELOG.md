@@ -4,6 +4,14 @@ What changed in each release of `ooz` and `ooz-bridge`, newest first, in the for
 [Keep a Changelog](https://keepachangelog.com). `ooz --version` and `ooz version` show which build you run: the
 release, the commit and when it was built. How releases are made: docs/DECISIONS.md, "Versions".
 
+## Unreleased
+
+### Added
+
+- Where a session's time went: `ooz ps` has a MODEL column (the share of its time inside model calls), and
+  `ooz show` of a session or a node adds the median and slowest call, time to first token, the longest stretch
+  without a call, tokens (and how many came from the cache) and dollars an hour.
+
 ## 0.5.1 (2026-11-27)
 
 An agent runs one session at a time, and every built-in harness, Hermes too, knows about `ooz-bridge` (and its MCP

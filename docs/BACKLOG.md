@@ -135,7 +135,8 @@ not recorded at all.
 
 Work, smallest first:
 
-1. **Show what is already recorded.** Per session: the share of its wall time spent inside model calls, and the rest
+1. **Show what is already recorded** (built 2026-11-27: the MODEL column in `ooz ps`, the time and tokens lines in
+   `ooz show`, `telemetry` in their JSON). Per session: the share of its wall time spent inside model calls, and the rest
    (tools, the harness, waiting), in `ooz ps` and `ooz show`, e.g. `41m, model 38%, 212 calls`. The time between two
    calls comes from the entries' times and `latency_ms`, so this needs no new record. Also: tokens in, out and cached,
    dollars per hour, the slowest calls, and "no model call for N minutes" (a session stuck in a tool).

@@ -243,6 +243,16 @@ fn messages_api(p: &Project, n0: &str) {
         history.contains("Hello there"),
         "recorded as an OpenAI Chat conversation: {history}"
     );
+    let t = &show["made_by"]["telemetry"];
+    assert!(
+        t["calls"] == 2
+            && t["model_share"]
+                .as_f64()
+                .is_some_and(|x| (0.0..=1.0).contains(&x))
+            && t["latency_ms_median"].is_number()
+            && t["tokens"]["in"].as_u64().is_some_and(|n| n > 0),
+        "telemetry of the session that made the node: {t}"
+    );
     println!(
         "ok   /v1/messages on an OpenAI Chat route: an answer and a stream in Messages' shape, the call recorded"
     );

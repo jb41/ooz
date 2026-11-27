@@ -696,21 +696,35 @@ Global options:
 ## ooz show
 
 ```text
-Show a node, session, entry or note and what is linked to it
+Show a node, session, entry or note and what is linked to it.
+
+For a session, and for a node through the session that made it, also where its time, tokens and money went, from what each model call recorded: the share of its wall time inside model calls (the rest is tools, the harness and waiting), the median call, time to first token and slowest call, the longest stretch without a call, tokens in (and from the cache) and out, and dollars an hour. `--json` has them under `telemetry` (a node: `made_by.telemetry`).
 
 Usage: ooz show [OPTIONS] <ID>
 
 Arguments:
-  <ID>  
+  <ID>
+          
 
 Options:
-  -h, --help  Print help
+  -h, --help
+          Print help (see a summary with '-h')
 
 Global options:
-  -C <DIR>            Run as if started in DIR
-      --json          Print JSON instead of text
-  -q, --quiet         Print only IDs
-      --color <WHEN>  Color on a terminal: auto (not with NO_COLOR or TERM=dumb), always or never; --json and -q never are [default: auto] [possible values: auto, always, never]
+  -C <DIR>
+          Run as if started in DIR
+
+      --json
+          Print JSON instead of text
+
+  -q, --quiet
+          Print only IDs
+
+      --color <WHEN>
+          Color on a terminal: auto (not with NO_COLOR or TERM=dumb), always or never; --json and -q never are
+          
+          [default: auto]
+          [possible values: auto, always, never]
 ```
 
 ## ooz lineage
@@ -806,19 +820,34 @@ Global options:
 ## ooz ps
 
 ```text
-List sessions (running by default)
+List sessions (running by default; -a all), like `docker ps`.
+
+Columns: STATUS (running, quiet, asleep, or how it ended), FROM (the node it started from), SPENT / BUDGET, CALLS (model calls), TIME / TIMEOUT (wall time), MODEL (the share of that time inside model calls; the rest went to tools, the harness and waiting), MACHINE (while it runs) and NODE (what it wrote, once ended). `ooz show <session>` has the rest of its numbers: median and slowest call, the longest stretch without a call, tokens, dollars an hour.
 
 Usage: ooz ps [OPTIONS]
 
 Options:
-  -a, --all   All sessions
-  -h, --help  Print help
+  -a, --all
+          All sessions
+
+  -h, --help
+          Print help (see a summary with '-h')
 
 Global options:
-  -C <DIR>            Run as if started in DIR
-      --json          Print JSON instead of text
-  -q, --quiet         Print only IDs
-      --color <WHEN>  Color on a terminal: auto (not with NO_COLOR or TERM=dumb), always or never; --json and -q never are [default: auto] [possible values: auto, always, never]
+  -C <DIR>
+          Run as if started in DIR
+
+      --json
+          Print JSON instead of text
+
+  -q, --quiet
+          Print only IDs
+
+      --color <WHEN>
+          Color on a terminal: auto (not with NO_COLOR or TERM=dumb), always or never; --json and -q never are
+          
+          [default: auto]
+          [possible values: auto, always, never]
 ```
 
 ## ooz log

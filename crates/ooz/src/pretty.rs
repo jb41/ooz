@@ -223,6 +223,9 @@ pub fn show(v: &Value) {
     if let Some(stop) = v.pointer("/made_by/stop").filter(|x| !x.is_null()) {
         print!("  made by ");
         record_line(&serde_json::json!({"kind": "session", "rec": stop}));
+        for l in telemetry_lines(&v["made_by"]["telemetry"]) {
+            println!("  {l}");
+        }
     }
     for st in v["sessions_from"].as_array().into_iter().flatten() {
         print!("  started here ");
@@ -337,6 +340,74 @@ pub fn dur(secs: u64) -> String {
     }
 }
 
+/// `1234567` → `1.2M`, `45300` → `45k`, `812` → `812`.
+fn count(n: u64) -> String {
+    match n {
+        0..1_000 => n.to_string(),
+        1_000..1_000_000 => format!("{}k", (n + 500) / 1000),
+        _ => format!("{:.1}M", n as f64 / 1e6),
+    }
+}
+
+/// Milliseconds as seconds with one decimal: `4120` → `4.1s`.
+fn secs1(ms: &Value) -> String {
+    ms.as_f64()
+        .map(|m| format!("{:.1}s", m / 1000.0))
+        .unwrap_or_else(|| "-".into())
+}
+
+/// The share of a session's time inside model calls, for `ooz ps`: `38%`, `-` before the first call.
+fn model_share(t: &Value) -> String {
+    match (t["calls"].as_u64(), t["model_share"].as_f64()) {
+        (Some(c), Some(sh)) if c > 0 => format!("{:.0}%", sh * 100.0),
+        _ => "-".into(),
+    }
+}
+
+/// Telemetry lines for `ooz show` (session or node): where the time, the tokens and the money went.
+fn telemetry_lines(t: &Value) -> Vec<String> {
+    let calls = t["calls"].as_u64().unwrap_or(0);
+    if t.is_null() || calls == 0 {
+        return Vec::new();
+    }
+    let wall = t["wall_s"].as_u64().unwrap_or(0);
+    let share = t["model_share"].as_f64().unwrap_or(0.0) * 100.0;
+    let tin = t.pointer("/tokens/in").and_then(Value::as_u64).unwrap_or(0);
+    let cached = t
+        .pointer("/tokens/cached")
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    let out = t
+        .pointer("/tokens/out")
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    let cache = if tin > 0 && cached > 0 {
+        format!(
+            " ({:.0}% from the cache)",
+            cached as f64 * 100.0 / tin as f64
+        )
+    } else {
+        String::new()
+    };
+    vec![
+        format!(
+            "  time   {share:.0}% of {} inside {calls} model call{} (median {}, first token {}, slowest {}); longest without a call {}",
+            dur(wall),
+            if calls == 1 { "" } else { "s" },
+            secs1(&t["latency_ms_median"]),
+            secs1(&t["ttft_ms_median"]),
+            secs1(&t["slowest"]["ms"]),
+            dur(t["longest_gap_s"].as_u64().unwrap_or(0)),
+        ),
+        format!(
+            "  tokens {} in{cache}, {} out; ${:.4} an hour",
+            count(tin),
+            count(out),
+            t["usd_per_hour"].as_f64().unwrap_or(0.0)
+        ),
+    ]
+}
+
 /// A session's status: running/starting/stopping while live, else how it ended (`exit 0`, `limit`, `killed`, …).
 fn session_status(x: &Value) -> String {
     let stop = &x["stop"];
@@ -408,6 +479,7 @@ pub fn sessions(v: &Value) {
                 spent,
                 x["calls"].as_u64().unwrap_or(0).to_string(),
                 time,
+                model_share(&x["telemetry"]),
                 if x["stop"].is_null() {
                     trunc(s(x, "/start/sandbox"), 12)
                 } else {
@@ -432,6 +504,7 @@ pub fn sessions(v: &Value) {
         "SPENT / BUDGET",
         "CALLS",
         "TIME / TIMEOUT",
+        "MODEL",
         "MACHINE",
     ];
     if ended {
@@ -493,6 +566,9 @@ fn show_session(v: &Value) {
         "  spent {spent}   calls {calls}   time {time}   entries {}",
         v["entries"]
     );
+    for l in telemetry_lines(&v["telemetry"]) {
+        println!("{l}");
+    }
     if let Some(served) = v["served_by"].as_object().filter(|m| !m.is_empty()) {
         let hosts: Vec<String> = served.iter().map(|(h, n)| format!("{h} {n}")).collect();
         let pin: Vec<&str> = v["pin"]

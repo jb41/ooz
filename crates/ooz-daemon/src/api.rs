@@ -415,8 +415,14 @@ async fn show(State(app): S, h: HeaderMap, Path(id): Path<String>) -> ApiResult<
                 .collect();
             out["sessions_from"] = serde_json::to_value(started)?;
             if let Some(sid) = n.by.strip_prefix("session:") {
+                let stop = st.session_stop(sid);
+                let telemetry = crate::telemetry::session(
+                    &st.entries_by(&format!("session:{sid}")),
+                    record_ms(sid),
+                    end_ms(stop),
+                );
                 out["made_by"] =
-                    json!({"start": st.session_start(sid), "stop": st.session_stop(sid)});
+                    json!({"start": st.session_start(sid), "stop": stop, "telemetry": telemetry});
             }
         }
         Record::Session(s) => {
@@ -554,6 +560,19 @@ fn live_view(app: &App) -> std::collections::HashMap<String, LiveInfo> {
 
 /// One session as `ps`, `show` and `wait` read it: its records, its status, and what it used against its limits
 /// (live numbers while it runs, the stop record's after).
+/// When a record was written, from its ID.
+fn record_ms(id: &str) -> i64 {
+    ooz_types::id_millis(id).unwrap_or(0) as i64
+}
+
+/// When a session ended (its stop record), or now while it runs.
+fn end_ms(stop: Option<&Session>) -> i64 {
+    match stop {
+        Some(s @ Session::Stop { .. }) => record_ms(s.id()),
+        _ => chrono::Utc::now().timestamp_millis(),
+    }
+}
+
 fn session_view(
     st: &ooz_store::Store,
     live: &std::collections::HashMap<String, LiveInfo>,
@@ -604,7 +623,9 @@ fn session_view(
         _ => Vec::new(),
     };
     let outside = served.keys().any(|p| ooz_types::outside_pin(p, &pin));
+    let telemetry = crate::telemetry::session(&entries, record_ms(id), end_ms(stop));
     json!({
+        "telemetry": telemetry,
         "start": start,
         "stop": stop,
         "status": status,

@@ -274,6 +274,13 @@ with machines of their own (E2B). Verdicts print in the order of the nodes given
         under: Option<String>,
     },
     /// Show a node, session, entry or note and what is linked to it
+    #[command(
+        long_about = "Show a node, session, entry or note and what is linked to it.\n\nFor a session, and for a node \
+through the session that made it, also where its time, tokens and money went, from what each model call recorded: \
+the share of its wall time inside model calls (the rest is tools, the harness and waiting), the median call, time to \
+first token and slowest call, the longest stretch without a call, tokens in (and from the cache) and out, and dollars \
+an hour. `--json` has them under `telemetry` (a node: `made_by.telemetry`)."
+    )]
     Show { id: String },
     /// Show the nodes from the first one to NODE
     Lineage { node: String },
@@ -313,6 +320,13 @@ no changes. Text files show as a unified diff (up to 100 files of 256 KB each; n
         ignore: Vec<String>,
     },
     /// List sessions (running by default)
+    #[command(
+        long_about = "List sessions (running by default; -a all), like `docker ps`.\n\nColumns: STATUS (running, \
+quiet, asleep, or how it ended), FROM (the node it started from), SPENT / BUDGET, CALLS (model calls), TIME / TIMEOUT \
+(wall time), MODEL (the share of that time inside model calls; the rest went to tools, the harness and waiting), \
+MACHINE (while it runs) and NODE (what it wrote, once ended). `ooz show <session>` has the rest of its numbers: \
+median and slowest call, the longest stretch without a call, tokens, dollars an hour."
+    )]
     Ps {
         /// All sessions
         #[arg(short, long)]

@@ -1,15 +1,29 @@
-Show a node, session, entry or note and what is linked to it
+Show a node, session, entry or note and what is linked to it.
+
+For a session, and for a node through the session that made it, also where its time, tokens and money went, from what each model call recorded: the share of its wall time inside model calls (the rest is tools, the harness and waiting), the median call, time to first token and slowest call, the longest stretch without a call, tokens in (and from the cache) and out, and dollars an hour. `--json` has them under `telemetry` (a node: `made_by.telemetry`).
 
 Usage: ooz show [OPTIONS] <ID>
 
 Arguments:
-  <ID>  
+  <ID>
+          
 
 Options:
-  -h, --help  Print help
+  -h, --help
+          Print help (see a summary with '-h')
 
 Global options:
-  -C <DIR>            Run as if started in DIR
-      --json          Print JSON instead of text
-  -q, --quiet         Print only IDs
-      --color <WHEN>  Color on a terminal: auto (not with NO_COLOR or TERM=dumb), always or never; --json and -q never are [default: auto] [possible values: auto, always, never]
+  -C <DIR>
+          Run as if started in DIR
+
+      --json
+          Print JSON instead of text
+
+  -q, --quiet
+          Print only IDs
+
+      --color <WHEN>
+          Color on a terminal: auto (not with NO_COLOR or TERM=dumb), always or never; --json and -q never are
+          
+          [default: auto]
+          [possible values: auto, always, never]

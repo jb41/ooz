@@ -151,8 +151,10 @@ ooz wait $S
 ```
 
 - `-d` returns the session IDs at once (`-q` prints only them). A session is one run; its node exists only when it
-  ends. `ooz ps` shows each running session's spend against its budget, its model calls and its time against the
-  timeout; `ooz show <session>` the same for one session, also after it ended. `ooz wait` runs nothing: it watches until the sessions end (at once if they already have) and prints their
+  ends. `ooz ps` shows each running session's spend against its budget, its model calls, its time against the
+  timeout and how much of that time went into model calls (MODEL; the rest is tools and the harness);
+  `ooz show <session>` the same for one session, also after it ended, with the median and slowest call, the longest
+  stretch without a call, tokens and dollars an hour. `ooz wait` runs nothing: it watches until the sessions end (at once if they already have) and prints their
   nodes. Commands that take a node also take an ended session's ID and use the node it wrote.
 - Without `-d`, `ooz run` and `ooz fork` print the session IDs on stderr as soon as the sessions start, with the
   `ooz wait …` command that watches them again, also with `--json` and `-q` (stdout keeps only the result). Ctrl-C

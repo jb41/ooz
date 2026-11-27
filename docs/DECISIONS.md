@@ -89,6 +89,13 @@ lines between them. The node is what matters most.
   harness (Claude Code) on Claude goes through untouched; a Messages harness on any other model is translated to Chat
   and back, so a cheap model can run under Claude Code. Records stay OpenAI Chat. Anthropic's answers carry tokens by
   kind but no cost, so the cost comes from `[prices]`, with `cache_write` for cache writes (default 1.25 × input).
+- Telemetry, step 1 as built (Michał 2026-11-27): computed when asked from what each model call already records (its
+  response entry's `latency_ms`, `ttft_ms`, usage and cost; the entry ID's time as the call's end), nothing new
+  stored. `ooz ps` gets one column, MODEL: the share of the session's wall time inside model calls, overlapping calls
+  counted once. `ooz show` of a session, and of a node through the session that made it, adds the median call, time to
+  first token, slowest call, the longest stretch without a call, tokens in, cached and out, and dollars an hour; the
+  JSON has them under `telemetry`. The first look at real data: both Opus 5.5 sessions of the c4 test spent 27% of
+  their time in model calls, the rest in their own referee games.
 - The ooz line and MCP (Michał 2026-11-27): every built-in harness gets the one line "Other agents work in copies of
   this machine; run ooz-bridge --skill to learn how to work with them", and with `mcp = true` one sentence more that
   names the MCP tools as the same as its commands; the pointer to the skill stays, since the skill teaches how to work

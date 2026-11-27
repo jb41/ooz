@@ -11,6 +11,7 @@ mod mcp;
 mod ops;
 mod plugin;
 pub mod schema;
+mod telemetry;
 mod webhooks;
 
 pub use app::{DaemonConfig, Limits, PluginsReload};
