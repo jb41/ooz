@@ -62,6 +62,7 @@ pub async fn serve(
         pools: Mutex::new(HashMap::new()),
         live: Mutex::new(HashMap::new()),
         tokens: Mutex::new(HashMap::new()),
+        retired: Mutex::new(HashMap::new()),
         alarms: Mutex::new(HashMap::new()),
         inboxes: Mutex::new(HashMap::new()),
         hooks: Mutex::new(HashMap::new()),

@@ -26,7 +26,8 @@ through the provider API (via the world plugin). The daemon and the proxy may al
 - **Three kinds of keys:**
   - project key: a human, a script, an orchestrator agent; the full daemon API within its project;
   - session token: issued at session start, valid until the session stops; a $ limit, bridge permissions; after copies
-    are restored from RAM, each copy gets a new one and the old one is revoked;
+    are restored from RAM, each copy gets a new one and the old one is revoked (a fork of a running agent gives the
+    original a new one too, so no snapshot holds a live token);
   - model and sandbox provider keys: only in `.env` next to `ooz.toml`, read by the proxy and the daemon (which passes
     the sandbox key to the plugin), never in a machine.
 

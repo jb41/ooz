@@ -19,6 +19,15 @@ release, the commit and when it was built. How releases are made: docs/DECISIONS
 
 - The built-in claude-code harness pins Claude Code 2.1.332 (was 2.1.331).
 
+### Security
+
+- A fork of a running agent (`ooz-bridge fork`) gives the original a new session token: the old one, which the
+  fork's snapshot holds, is revoked, so a copy, `ooz-bridge cat`, `ooz judge` or `ooz diff` of that node can no
+  longer act as the original or spend its budget.
+- A machine restored only to be read (`ooz judge`, `ooz diff`, `ooz-bridge cat`) has the agent's processes stopped
+  first: from a sleeping agent's node they came back and ran (a bot polled its chat) for as long as the read took.
+- `ooz-bridge cat` refuses `/run/ooz` (ooz's session files), `/proc` and `/sys`.
+
 ## 0.5.1 (2026-11-27)
 
 An agent runs one session at a time, and every built-in harness, Hermes too, knows about `ooz-bridge` (and its MCP

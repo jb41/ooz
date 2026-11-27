@@ -262,6 +262,21 @@ async fn cat_inner(app: &Arc<App>, id: &str, path: &str) -> ApiResult<Value> {
     if full.contains('\'') || full.split('/').any(|c| c == "..") {
         return Err(ApiError::invalid(format!("bad path {path:?}")));
     }
+    // ooz's own session files (the session token) and the throwaway machine's processes are not the node's disk.
+    let parts: Vec<&str> = full
+        .split('/')
+        .filter(|c| !c.is_empty() && *c != ".")
+        .collect();
+    if matches!(
+        parts.as_slice(),
+        ["run", "ooz", ..] | ["proc", ..] | ["sys", ..]
+    ) {
+        return Err(ApiError::new(
+            axum::http::StatusCode::FORBIDDEN,
+            "forbidden",
+            format!("{full}: cat does not read /run/ooz, /proc or /sys"),
+        ));
+    }
     let pool = app.pool(&world.backend)?;
     let meta = json!({"purpose": "cat", "name": format!("cat-{}", ops::short_id(id)), "node": id});
     let lives = pool.restore(&world.snapshot, 1, &meta).await?;
@@ -269,6 +284,7 @@ async fn cat_inner(app: &Arc<App>, id: &str, path: &str) -> ApiResult<Value> {
         .into_iter()
         .next()
         .ok_or_else(|| ApiError::internal("restore returned no machine"))?;
+    ops::still(&pool, &live).await;
     let read = async {
         // From `/`, relative: the same command works in worlds that map the machine's root.
         let size = pool

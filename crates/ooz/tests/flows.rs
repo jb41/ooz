@@ -1713,6 +1713,42 @@ fn forks(p: &Project) {
     );
     let copy = p.json(&["show", "self-1"]);
     assert_eq!(copy["record"]["rec"]["data"]["live_fork"], true, "{copy}");
+    // The snapshot holds the original's session file; the original moved to a new token, so the one in the snapshot
+    // (which `cat`, `judge` and `diff` of the node could read) opens nothing.
+    let session_file = |d: PathBuf| -> Value {
+        serde_json::from_str(
+            &std::fs::read_to_string(d.join("run/ooz/session.json")).unwrap_or_default(),
+        )
+        .unwrap_or(Value::Null)
+    };
+    let snap = copy["record"]["rec"]["world"]["snapshot"]
+        .as_str()
+        .unwrap_or("");
+    let held = session_file(p.root.join(".fake-world/snapshots").join(snap));
+    let now = session_file(machine_dir(&s));
+    let (old, new) = (
+        held["session_token"].as_str().unwrap_or(""),
+        now["session_token"].as_str().unwrap_or(""),
+    );
+    assert!(
+        !old.is_empty() && !new.is_empty() && old != new,
+        "{held} {now}"
+    );
+    assert_eq!(now["session_id"], s.as_str());
+    let whoami = |tok: &str| -> String {
+        let o = Command::new("curl")
+            .args(["-s", "-o", "/dev/null", "-w", "%{http_code}", "-H"])
+            .arg(format!("Authorization: Bearer {tok}"))
+            .arg(format!(
+                "{}/v1/bridge/whoami",
+                now["daemon_url"].as_str().unwrap_or("")
+            ))
+            .output()
+            .expect("curl");
+        String::from_utf8_lossy(&o.stdout).to_string()
+    };
+    assert_eq!(whoami(old), "401", "the token in the snapshot is revoked");
+    assert_eq!(whoami(new), "200");
     let starts = copy["sessions_from"]
         .as_array()
         .cloned()
@@ -1755,7 +1791,7 @@ fn forks(p: &Project) {
     }
     println!(
         "ok   forks: the agent copied itself from inside (2 copies, each answers its own messages, the original goes \
-         on); ooz fork of the sleeping agent with --label: hx-1, hx-2 answer; a taken label is refused"
+         on with a new token, the one in the snapshot is revoked); ooz fork of the sleeping agent with --label: hx-1, hx-2 answer; a taken label is refused"
     );
 }
 
@@ -1808,7 +1844,8 @@ fn graph_reads(p: &Project) {
     let task = format!(
         "B=../opt/ooz/bin/ooz-bridge; $B children > ../children.txt; $B leaves --limit 100 > ../leaves.txt; \
          $B lineage {a} > ../lineage.txt; $B verdict {b} > ../verdict.txt; $B cat {a}:idea.txt > ../cat.txt; \
-         $B cat {a}:missing.txt 2> ../cat-missing.txt; touch ../done; while true; do sleep 0.2; done"
+         $B cat {a}:missing.txt 2> ../cat-missing.txt; $B cat {a}:/run/ooz/session.json 2> ../cat-ooz.txt; \
+         touch ../done; while true; do sleep 0.2; done"
     );
     let s = p.ok(&["run", &r0, "--task", &task, "-d", "-q"]);
     let s = s.trim().to_string();
@@ -1858,6 +1895,11 @@ fn graph_reads(p: &Project) {
         read("cat-missing.txt").contains("no file /work/missing.txt"),
         "{}",
         read("cat-missing.txt")
+    );
+    assert!(
+        read("cat-ooz.txt").contains("cat does not read /run/ooz"),
+        "ooz's own session file: {}",
+        read("cat-ooz.txt")
     );
     p.ok(&["stop", &s]);
     p.json(&["wait", &s]);

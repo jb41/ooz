@@ -772,12 +772,9 @@ async fn mark_call(State(app): S, h: HeaderMap, b: Bytes) -> ApiResult<Json<Valu
 async fn record_call(State(app): S, h: HeaderMap, b: Bytes) -> ApiResult<Json<Value>> {
     app.check_proxy(&h)?;
     let req: CallReq = body(&b)?;
+    // A token retired while its call ran (a fork of the live agent) still has the call recorded.
     let sid = app
-        .tokens
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .get(&req.token)
-        .cloned()
+        .session_of_token(&req.token, true)
         .ok_or_else(|| ApiError::not_found("unknown or expired token"))?;
     let messages = req
         .request
@@ -1052,7 +1049,12 @@ async fn bridge_fork_state(
     h: HeaderMap,
     Path(id): Path<String>,
 ) -> ApiResult<Json<Value>> {
-    let sid = app.session_of(&h)?;
+    // The fork gave this session a new token while the bridge waited with the old one (an older bridge does not read
+    // the session file again), so the old one may still ask how its fork went.
+    let tok = crate::app::bearer(&h).ok_or_else(ApiError::unauthorized)?;
+    let sid = app
+        .session_of_token(tok, true)
+        .ok_or_else(ApiError::unauthorized)?;
     let state = app
         .forks
         .lock()

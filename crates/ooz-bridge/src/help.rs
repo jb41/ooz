@@ -137,8 +137,8 @@ Examples:
         summary: "a text file from another node's disk, e.g. a sibling's bot.py",
         flags: &[],
         text: "Prints a file as it is on NODE's disk (a node ID or a label), like `git show REV:PATH`. A relative PATH \
-is in that node's work directory. Up to 256 KB of text. Each read starts a machine from that node's snapshot, so it \
-takes a few seconds; one at a time, 10 a minute.
+is in that node's work directory. Up to 256 KB of text; not /run/ooz (ooz's session files), /proc or /sys. Each \
+read starts a machine from that node's snapshot, so it takes a few seconds; one at a time, 10 a minute.
 
 Examples:
   ooz-bridge cat 01JABCDEF:bot.py

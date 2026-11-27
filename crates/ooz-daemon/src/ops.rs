@@ -557,6 +557,10 @@ async fn copy_live(
             "the backend kept only the disk, so there is no process to copy",
         ));
     }
+    // The snapshot holds the original's session file, and so its token: anyone who restores the node (its copies
+    // until each gets its own token, `cat`, `judge`, `diff`) would act as the original. The original moves to a new
+    // token now, so the one in the snapshot is dead.
+    let token_id = rotate_token(app, pool, sid, &sandbox).await?;
     let n = labels.len();
     let node = Node {
         id: new_id(),
@@ -573,7 +577,8 @@ async fn copy_live(
             holds,
             recipe: world.recipe.clone(),
         }),
-        data: obj(json!({"proc": proc, "relay": relay, "live_fork": true})),
+        // `token_id`: the original's token from here on, for a daemon that restarts while it runs.
+        data: obj(json!({"proc": proc, "relay": relay, "live_fork": true, "token_id": token_id})),
     };
     app.append(Record::Node(Box::new(node.clone())))?;
     for l in labels.iter().flatten() {
@@ -608,6 +613,85 @@ async fn copy_live(
         }
     }
     Ok((node.id, copies))
+}
+
+const SESSION_FILE: &str = "/run/ooz/session.json";
+
+/// Give a running session a new token: the session file in its machine names it (the relay, `ooz-bridge` and the
+/// MCP endpoint read the file at every call), and the old one is retired. Answers the new token's fingerprint.
+async fn rotate_token(app: &App, pool: &Pool, sid: &str, sandbox: &str) -> ApiResult<String> {
+    let mut file: Value = serde_json::from_slice(&pool.read(sandbox, SESSION_FILE).await?)
+        .map_err(|e| ApiError::internal(format!("the machine's session file: {e}")))?;
+    let new = new_secret("ooz_s_");
+    file["session_token"] = json!(new);
+    // Valid before the file names it, so no call of the original falls between the two.
+    app.tokens
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(new.clone(), sid.to_string());
+    let written = pool
+        .write(
+            sandbox,
+            SESSION_FILE,
+            serde_json::to_string_pretty(&file)?.as_bytes(),
+            Some("644"),
+        )
+        .await;
+    let old = match written {
+        Ok(()) => app
+            .live
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get_mut(sid)
+            .map(|l| (std::mem::replace(&mut l.token, new.clone()), l.relay)),
+        Err(e) => {
+            app.tokens
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove(&new);
+            return Err(e.into());
+        }
+    };
+    let Some((old, relay)) = old else {
+        app.tokens
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&new);
+        return Err(ApiError::invalid("the session ended"));
+    };
+    app.retire_token(old, sid);
+    tracing::info!(
+        "session {}: new session token {} (the old one stays in the fork's snapshot, revoked){}",
+        short_id(sid),
+        fingerprint(&new),
+        if relay {
+            ""
+        } else {
+            "; no relay in this machine, so the harness's model calls carry the old token and fail"
+        }
+    );
+    Ok(fingerprint(&new))
+}
+
+/// Stop the agent's processes in a machine restored only to be looked at (`judge`, `diff`, `cat`). A node that holds
+/// memory brings them back where they were (on Morph and Blaxel every snapshot does): a bot would poll its chat again,
+/// a harness call the model. They are the processes with a session token in their environment (the harness and what
+/// it started) and `ooz-bridge` (relay, deliver); never PID 1 or this command. From `/` with relative paths: a world
+/// that maps the machine's root has no `proc` there. The pattern `ooz-[b]ridge` does not match this command's own line.
+const STILL_SH: &str = concat!(
+    r#"for d in ./proc/[0-9]*; do p=${d#./proc/}; case "$p" in 1|"$$"|"$PPID") continue;; esac; "#,
+    r#"if tr '\0' '\n' < "$d/environ" 2>/dev/null | grep -q '^OOZ_SESSION_TOKEN=' "#,
+    r#"|| tr '\0' ' ' < "$d/cmdline" 2>/dev/null | grep -q 'ooz-[b]ridge'; "#,
+    r#"then kill -9 "$p" 2>/dev/null; fi; done; true"#
+);
+
+pub(crate) async fn still(pool: &Pool, live: &str) {
+    if let Err(e) = pool.exec(live, STILL_SH, &json!({}), Some("/"), 30).await {
+        tracing::warn!(
+            "machine {}: cannot stop the agent's processes: {e}",
+            crate::plugin::short(live)
+        );
+    }
 }
 
 /// A node that holds a machine's memory (a sleeping agent): a session from it resumes the processes.
@@ -842,7 +926,7 @@ async fn resume(
     });
     pool.write(
         sandbox,
-        "/run/ooz/session.json",
+        SESSION_FILE,
         serde_json::to_string_pretty(&session_json)?.as_bytes(),
         Some("644"),
     )
@@ -1017,7 +1101,7 @@ async fn launch(
     });
     pool.write(
         sandbox,
-        "/run/ooz/session.json",
+        SESSION_FILE,
         serde_json::to_string_pretty(&session_json)?.as_bytes(),
         Some("644"),
     )
@@ -1625,10 +1709,23 @@ async fn finish(
                 .unwrap_or_default()
         );
     }
-    app.live
+    // The token as it is now (a fork of the live agent may have replaced it since the start of this function), and
+    // the ones it retired.
+    let gone = app
+        .live
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .remove(sid);
+    if let Some(l) = gone {
+        app.tokens
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&l.token);
+    }
+    app.retired
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .retain(|_, (s, _)| s != sid);
     if let (Some(label), Some(n)) = (&advance, &node_id) {
         let _ = move_label(app, label, Some(n), &format!("session:{sid}"));
     }
@@ -1690,6 +1787,7 @@ pub async fn judge(app: &Arc<App>, node_id: &str, req: JudgeReq) -> ApiResult<No
         .into_iter()
         .next()
         .ok_or_else(|| ApiError::internal("restore returned no machine"))?;
+    still(&pool, &live).await;
     let result = async {
         for (name, v) in &spec.files {
             if name.contains('/') || name.starts_with('.') {
@@ -1929,6 +2027,7 @@ pub async fn diff(app: &Arc<App>, req: DiffReq) -> ApiResult<Value> {
             (Some(a), Some(b)) => (a, b),
             _ => return Err(ApiError::internal("restore returned no machine")),
         };
+        tokio::join!(still(&pool, &la), still(&pool, &lb));
         // `find ./` prints `.//x` on BSD; start from `.` for the whole disk.
         let script = listing_script(
             &if path == "/" {
@@ -2103,12 +2202,15 @@ pub async fn rescue_open_sessions(app: Arc<App>) {
             let st = app.store.lock().unwrap_or_else(|e| e.into_inner());
             session_heads(&st, &sid, &node.history)
         };
-        // The token the harness holds is in the machine; the start record keeps its fingerprint.
-        let token = match pool.read(&sandbox, "/run/ooz/session.json").await {
+        // The token the harness holds is in the machine; the start record keeps its fingerprint, and each fork of the
+        // live agent the fingerprint of the token it moved to.
+        let known = token_ids(&app, &sid, &data);
+        let token = match pool.read(&sandbox, SESSION_FILE).await {
             Ok(b) => serde_json::from_slice::<Value>(&b).ok().filter(|v| {
-                v["session_token"].as_str().is_some_and(|t| {
-                    Some(fingerprint(t).as_str()) == data.get("token_id").and_then(Value::as_str)
-                }) && v["daemon_url"].as_str() == Some(app.public_urls(&backend).0.as_str())
+                v["session_token"]
+                    .as_str()
+                    .is_some_and(|t| known.contains(&fingerprint(t)))
+                    && v["daemon_url"].as_str() == Some(app.public_urls(&backend).0.as_str())
             }),
             Err(_) => None,
         }
@@ -2223,6 +2325,28 @@ pub async fn rescue_open_sessions(app: Arc<App>) {
             }
         }
     }
+}
+
+/// Fingerprints of the tokens a session had: the one it started with, and one per fork of it while it ran.
+fn token_ids(app: &App, sid: &str, start: &Data) -> Vec<String> {
+    let by = format!("session:{sid}");
+    let st = app.store.lock().unwrap_or_else(|e| e.into_inner());
+    start
+        .get("token_id")
+        .and_then(Value::as_str)
+        .map(String::from)
+        .into_iter()
+        .chain(st.scan(Some(ooz_types::Kind::Node), None).filter_map(|r| {
+            match r {
+                Record::Node(n) if n.by == by => n
+                    .data
+                    .get("token_id")
+                    .and_then(Value::as_str)
+                    .map(String::from),
+                _ => None,
+            }
+        }))
+        .collect()
 }
 
 fn close_lost(app: &App, sid: &str, why: &str) {

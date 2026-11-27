@@ -24,6 +24,9 @@ pub struct App {
     pub live: Mutex<HashMap<String, Live>>,
     /// Session tokens: token → session ID. Only live sessions are here; a stopped session's token is gone.
     pub tokens: Mutex<HashMap<String, String>>,
+    /// Tokens a live session gave up (a fork of the live agent hands it a new one, because the old one is in the
+    /// snapshot): token → (session ID, when). They open nothing; a model call that started before still counts.
+    pub retired: Mutex<HashMap<String, (String, Instant)>>,
     /// Pending alarms of sleeping agents: node ID → its `wake` note.
     pub alarms: Mutex<HashMap<String, crate::alarm::Alarm>>,
     /// Messages waiting for agents with a channel: label → its inbox (the doorbell).
@@ -303,6 +306,38 @@ impl App {
             Some(k) if k == self.proxy_key => Ok(()),
             _ => Err(ApiError::unauthorized()),
         }
+    }
+
+    /// The session a token belongs to now, or belonged to until it was retired (for what was under way then: a model
+    /// call the proxy reports at its end, a bridge waiting on its fork).
+    pub fn session_of_token(&self, tok: &str, retired_too: bool) -> Option<String> {
+        if let Some(s) = self
+            .tokens
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(tok)
+        {
+            return Some(s.clone());
+        }
+        if !retired_too {
+            return None;
+        }
+        self.retired
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(tok)
+            .map(|(s, _)| s.clone())
+    }
+
+    /// A live session's old token stops opening anything; kept an hour for calls under way.
+    pub fn retire_token(&self, tok: String, sid: &str) {
+        self.tokens
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&tok);
+        let mut r = self.retired.lock().unwrap_or_else(|e| e.into_inner());
+        r.retain(|_, (_, at)| at.elapsed() < std::time::Duration::from_secs(3600));
+        r.insert(tok, (sid.to_string(), Instant::now()));
     }
 
     /// The live session behind a session token.

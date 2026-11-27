@@ -16,7 +16,9 @@ on your money is counted. It is a tool for one person or one team, not a multi-t
   stored.
 - **Machines get a session token instead.** It works only at the ooz proxy and the daemon's agent endpoints, only
   for its session, and it is revoked when the session ends. The proxy turns it into the node's model route and stops
-  calls past the session's budget.
+  calls past the session's budget. A snapshot holds no live token: a fork of a running agent moves the original to a
+  new one, and a machine restored only to be read (`ooz judge`, `ooz diff`, `ooz-bridge cat`) has the agent's
+  processes stopped first.
 - **The proxy is the boundary for model traffic.** A harness cannot reach a provider with your key except through it.
 - **The daemon's API needs the project key** (`.ooz/keys/project.key`); the proxy uses its own key. A webhook's URL
   carries a token that can only post a message to one agent, and only its hash is stored.

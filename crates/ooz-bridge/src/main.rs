@@ -79,8 +79,11 @@ fn enc(s: &str) -> String {
 
 impl Ctx {
     fn call(&self, method: &str, path: &str, body: Option<Value>) -> Result<Value, Fail> {
-        let url = format!("{}{path}", self.url.trim_end_matches('/'));
-        let auth = format!("Bearer {}", self.token);
+        // The session file as it is now: a fork of this machine gives the original a new token while a command (the
+        // fork itself) waits.
+        let (base, token) = session().unwrap_or_else(|_| (self.url.clone(), self.token.clone()));
+        let url = format!("{}{path}", base.trim_end_matches('/'));
+        let auth = format!("Bearer {token}");
         let res = match body {
             Some(b) => self
                 .agent
