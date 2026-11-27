@@ -12,45 +12,90 @@
 //! real key and the route's model name, entries are recorded, 401 for a missing key, 402 past the budget), many
 //! sessions recording calls while `ps`, `show` and `log` poll, and the refusal when the proxy is down.
 //!
-//! `cargo test -p ooz --test flows`; a watchdog fails the run after 180 s (a deadlock shows up as that).
+//! Two tests: `flows` (this, `cargo test -p ooz --test flows`) and `docker_smoke` (ignored: it needs Docker,
+//! `cargo test -p ooz -- --ignored`). The command line is libtest's (`--exact`, `--skip`, `--list`, `--ignored`, as
+//! nextest calls it), from libtest-mimic. A watchdog fails a test that has no result after [`WATCHDOG`] (a deadlock
+//! shows up as that).
 
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock, mpsc};
 use std::time::{Duration, Instant};
 
 const OOZ: &str = env!("CARGO_BIN_EXE_ooz");
 const COST: f64 = 0.2;
+const WATCHDOG: Duration = Duration::from_secs(300);
 
 fn main() {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    if args.first().map(String::as_str) == Some("--fake-world") {
+    if std::env::args().nth(1).as_deref() == Some("--fake-world") {
         fake_world::serve();
         return;
     }
-    // Behave like a libtest binary: `cargo test <filter>` skips unless the filter matches, `cargo test -- --ignored`
-    // runs the Docker smoke test instead (it needs Docker, like the other ignored tests).
-    let filters: Vec<&String> = args.iter().filter(|a| !a.starts_with('-')).collect();
-    let wanted =
-        |name: &str| filters.is_empty() || filters.iter().any(|f| name.contains(f.as_str()));
-    if args.iter().any(|a| a == "--ignored") {
-        if wanted("docker_smoke") {
+    // One test at a time unless --test-threads says otherwise: each starts a daemon and has its own watchdog.
+    let mut args = libtest_mimic::Arguments::from_args();
+    args.test_threads = Some(args.test_threads.unwrap_or(1));
+    let tests = vec![
+        libtest_mimic::Trial::test("flows", || {
+            flows();
+            Ok(())
+        }),
+        libtest_mimic::Trial::test("docker_smoke", || {
             docker_smoke();
-        }
-        return;
-    }
-    if !wanted("flows") {
-        println!("flows: skipped");
-        return;
-    }
+            Ok(())
+        })
+        .with_ignored_flag(true),
+    ];
+    libtest_mimic::run(&args, tests).exit();
+}
+
+/// The native `ooz-bridge` for the fake world's machines (they run on this computer), built with this test's profile:
+/// `cargo test -p ooz` does not build another package's binary, and one left from an older build would test old code.
+/// Cargo does nothing when it is up to date.
+fn native_bridge() -> PathBuf {
+    static BRIDGE: OnceLock<PathBuf> = OnceLock::new();
+    BRIDGE
+        .get_or_init(|| {
+            // CARGO_BIN_EXE_ooz is target/<profile dir>/ooz; the dev profile's directory is called debug.
+            let profile = match Path::new(OOZ).parent().and_then(Path::file_name) {
+                Some(d) if d != "debug" => d.to_string_lossy().into_owned(),
+                _ => "dev".to_string(),
+            };
+            let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
+            let o = Command::new(cargo)
+                .args(["build", "-p", "ooz-bridge", "--bin", "ooz-bridge"])
+                .args(["--profile", &profile, "--message-format", "json"])
+                .current_dir(env!("CARGO_MANIFEST_DIR"))
+                .output()
+                .expect("run cargo");
+            assert!(
+                o.status.success(),
+                "cargo build -p ooz-bridge failed:\n{}",
+                String::from_utf8_lossy(&o.stderr)
+            );
+            String::from_utf8_lossy(&o.stdout)
+                .lines()
+                .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+                .find(|m| m["reason"] == "compiler-artifact" && m["target"]["name"] == "ooz-bridge")
+                .and_then(|m| m["executable"].as_str().map(PathBuf::from))
+                .expect("cargo build -p ooz-bridge named no executable")
+        })
+        .clone()
+}
+
+fn flows() {
     let t0 = Instant::now();
+    let bridge = native_bridge();
+    assert!(bridge.is_file(), "{}", bridge.display());
     let up = Upstream::start();
     let p = Project::new(up.port);
-    let guard = Down(p.root.clone());
-    watchdog(p.root.clone(), Duration::from_secs(300));
+    let _watchdog = watchdog(p.root.clone(), false);
+    let guard = Down {
+        root: p.root.clone(),
+        docker: false,
+    };
 
     p.ok(&["up", "-d"]);
     assert!(
@@ -1505,15 +1550,7 @@ fn alarm(p: &Project, n0: &str) {
 /// answers nothing.
 fn doorbell(p: &Project) {
     // The machine needs the bridge (`ooz-bridge deliver`): the native one, the fake world runs on this computer.
-    let bridge = PathBuf::from(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../target/debug/ooz-bridge"
-    ));
-    if !bridge.is_file() {
-        println!("skip doorbell: no target/debug/ooz-bridge (cargo test builds it)");
-        return;
-    }
-    let file = format!("{}:/opt/ooz/bin/ooz-bridge", bridge.display());
+    let file = format!("{}:/opt/ooz/bin/ooz-bridge", native_bridge().display());
     p.json(&[
         "create",
         "--image",
@@ -1708,10 +1745,6 @@ fn curl(url: &str, body: &str, json_type: bool) -> (u16, Value) {
 /// Webhooks (M2.md, step 8): a URL rings an agent like `ooz post`; a person makes one with `ooz webhook create`, the
 /// agent its own with `ooz-bridge webhook create`; limits, removal, expiry and a restart.
 fn webhooks(p: &Project) {
-    if p.run(&["show", "answerer"]).status.code() != Some(0) {
-        println!("skip webhooks: no agent with a channel (the doorbell flow did not run)");
-        return;
-    }
     let answer_to = |id: &str| -> Value {
         let t0 = Instant::now();
         loop {
@@ -1854,10 +1887,6 @@ fn webhooks(p: &Project) {
 /// own label and answers its own messages. (The fake world cannot clone a process: copies after the first start the
 /// harness's command again; E2B copies the process itself.)
 fn forks(p: &Project) {
-    if p.run(&["show", "answerer"]).status.code() != Some(0) {
-        println!("skip forks: no agent with a channel (the doorbell flow did not run)");
-        return;
-    }
     let ask = |to: &str, text: &str| -> String {
         let o = p.run(&["post", to, text, "--wait", "--wait-timeout", "30s"]);
         assert!(
@@ -1982,15 +2011,7 @@ fn forks(p: &Project) {
 /// Graph reads for agents (BACKLOG.md, Swarm): from inside its machine an agent reads its siblings (`children`), the
 /// best results (`leaves`), the path to a node (`lineage`), a verdict and a file from another node's disk (`cat`).
 fn graph_reads(p: &Project) {
-    let bridge = PathBuf::from(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../target/debug/ooz-bridge"
-    ));
-    if !bridge.is_file() {
-        println!("skip graph reads: no target/debug/ooz-bridge (cargo test builds it)");
-        return;
-    }
-    let file = format!("{}:/opt/ooz/bin/ooz-bridge", bridge.display());
+    let file = format!("{}:/opt/ooz/bin/ooz-bridge", native_bridge().display());
     let r0 = p.json(&[
         "create",
         "--image",
@@ -2449,7 +2470,10 @@ fn down_and_reattach(p: &Project, n0: &str) {
 fn up_guards(p: &Project, upstream: u16) {
     std::thread::sleep(Duration::from_millis(5));
     let q = Project::new(upstream);
-    let _guard = Down(q.root.clone());
+    let _guard = Down {
+        root: q.root.clone(),
+        docker: false,
+    };
     let own = std::fs::read_to_string(q.root.join("ooz.toml")).unwrap();
     std::fs::copy(p.root.join("ooz.toml"), q.root.join("ooz.toml")).unwrap();
     let t0 = Instant::now();
@@ -2557,8 +2581,11 @@ fn docker_smoke() {
         "cat /work/seen.txt; n=$(grep -c child /work/child.txt); echo \"{\\\"score\\\": 0.75, \\\"n\\\": $n}\"\n",
     )
     .unwrap();
-    let guard = Down(p.root.clone());
-    watchdog(p.root.clone(), Duration::from_secs(300));
+    let _watchdog = watchdog(p.root.clone(), true);
+    let guard = Down {
+        root: p.root.clone(),
+        docker: true,
+    };
     let conformance = p.ok(&["backend", "test", "docker"]);
     assert!(conformance.contains("all checks passed"), "{conformance}");
     println!("ok   ooz backend test docker");
@@ -2684,16 +2711,7 @@ fn docker_smoke() {
         "ok   docker run, fork -n 2, judge, label, stop ({:.0}s)",
         t0.elapsed().as_secs_f64()
     );
-    // Remove the snapshot images this test made.
-    let nodes = p.json(&["ls", "--all"]);
-    let snaps: Vec<&str> = nodes
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|n| n.pointer("/world/snapshot").and_then(Value::as_str))
-        .collect();
-    drop(guard);
-    let _ = Command::new("docker").arg("rmi").args(&snaps).output();
+    drop(guard); // also removes the snapshot images this test made
     let _ = std::fs::remove_dir_all(&p.root);
     println!("docker_smoke: passed in {:.1}s", t0.elapsed().as_secs_f64());
 }
@@ -2899,46 +2917,103 @@ curl -s -w '\nHTTP %{http_code}\n' "$OPENAI_BASE_URL/chat/completions" \
     }
 }
 
-/// `ooz down` when the test ends, also on a panic; a daemon that does not stop (a deadlock) and the fake machines'
-/// processes are killed.
-struct Down(PathBuf);
+/// The clean-up when a test ends, also on a panic and from the watchdog: `ooz down`; a daemon that does not stop (a
+/// deadlock) and the fake machines' running processes are killed. With `docker`, also the containers of the project's
+/// running sessions (`ooz down` leaves them for the next `ooz up` to re-attach) and its nodes' snapshot images: only
+/// what this project's daemon lists, never other ooz machines on the same Docker.
+struct Down {
+    root: PathBuf,
+    docker: bool,
+}
 
 impl Drop for Down {
     fn drop(&mut self) {
-        let _ = Command::new(OOZ)
-            .arg("-C")
-            .arg(&self.0)
-            .arg("down")
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
+        let ooz = |args: &[&str]| {
+            let mut c = Command::new(OOZ);
+            c.arg("-C").arg(&self.root).args(args);
+            c
+        };
+        let list = |args: &[&str], at: &str| -> Vec<String> {
+            let mut c = ooz(args);
+            c.arg("--json").stdout(Stdio::piped());
+            let v: Value = run_for(c, Duration::from_secs(20))
+                .and_then(|o| serde_json::from_slice(&o).ok())
+                .unwrap_or_default();
+            v.as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|r| r.pointer(at)?.as_str().map(String::from))
+                .collect()
+        };
+        let (containers, images) = if self.docker {
+            (
+                list(&["ps"], "/start/sandbox"),
+                list(&["ls", "--all"], "/world/snapshot"),
+            )
+        } else {
+            (Vec::new(), Vec::new())
+        };
+        let mut down = ooz(&["down"]);
+        down.stdout(Stdio::null());
+        let _ = run_for(down, Duration::from_secs(60));
         let kill = |pid: i32| unsafe {
             libc::kill(pid, libc::SIGKILL);
         };
-        if let Ok(pid) = std::fs::read_to_string(self.0.join(".ooz/up.pid")) {
+        if let Ok(pid) = std::fs::read_to_string(self.root.join(".ooz/up.pid")) {
             pid.trim().parse().into_iter().for_each(kill);
         }
-        let machines = self.0.join(".fake-world/machines");
+        let machines = self.root.join(".fake-world/machines");
         for m in std::fs::read_dir(machines).into_iter().flatten().flatten() {
-            let procs = m.path().join("var/lib/ooz/proc");
-            for f in std::fs::read_dir(procs).into_iter().flatten().flatten() {
-                if f.path().extension().is_some_and(|x| x == "pid")
-                    && let Ok(pid) = std::fs::read_to_string(f.path())
-                {
-                    pid.trim().parse::<i32>().into_iter().for_each(|p| kill(-p));
-                }
-            }
+            fake_world::pids(&m.path())
+                .into_iter()
+                .for_each(|p| kill(-p));
         }
+        let docker = |args: &[&str], ids: &[String]| {
+            if !ids.is_empty() {
+                let _ = Command::new("docker").args(args).args(ids).output();
+            }
+        };
+        docker(&["rm", "-f"], &containers);
+        docker(&["rmi"], &images);
     }
 }
 
-fn watchdog(root: PathBuf, limit: Duration) {
-    std::thread::spawn(move || {
-        std::thread::sleep(limit);
-        eprintln!("flows: no result after {limit:?} (a deadlock?); stopping");
-        drop(Down(root));
-        std::process::exit(1);
+/// Runs `c` (stdin and stderr closed) for at most `limit`, so a hung daemon cannot hang the clean-up: what it printed
+/// on stdout when `c` set it to a pipe, None when it did not finish.
+fn run_for(mut c: Command, limit: Duration) -> Option<Vec<u8>> {
+    let mut child = c.stdin(Stdio::null()).stderr(Stdio::null()).spawn().ok()?;
+    let out = child.stdout.take().map(|mut o| {
+        std::thread::spawn(move || {
+            let mut b = Vec::new();
+            let _ = o.read_to_end(&mut b);
+            b
+        })
     });
+    let t0 = Instant::now();
+    while t0.elapsed() < limit {
+        if let Ok(Some(_)) = child.try_wait() {
+            return Some(out.and_then(|t| t.join().ok()).unwrap_or_default());
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+    None
+}
+
+/// Fails the run when a test has no result after [`WATCHDOG`]: it cleans up like [`Down`] and exits. The test ending
+/// (the returned value dropped) stops it.
+#[must_use]
+fn watchdog(root: PathBuf, docker: bool) -> mpsc::Sender<()> {
+    let (tx, rx) = mpsc::channel::<()>();
+    std::thread::spawn(move || {
+        if rx.recv_timeout(WATCHDOG) == Err(mpsc::RecvTimeoutError::Timeout) {
+            eprintln!("flows: no result after {WATCHDOG:?} (a deadlock?); stopping");
+            drop(Down { root, docker });
+            std::process::exit(1);
+        }
+    });
+    tx
 }
 
 // ---------- the fake model provider ----------
@@ -3186,14 +3261,17 @@ mod fake_world {
         }
     }
 
-    /// Process groups of a machine's spawned processes.
-    fn pids(root: &Path) -> Vec<i32> {
+    /// Process groups of a machine's spawned processes that still run. One that wrote its `.exit` has ended: its number
+    /// may belong to another process group by now (PIDs are reused), so it is never signalled.
+    pub fn pids(root: &Path) -> Vec<i32> {
         std::fs::read_dir(at(root, "/var/lib/ooz/proc"))
             .into_iter()
             .flatten()
             .flatten()
-            .filter(|e| e.path().extension().is_some_and(|x| x == "pid"))
-            .filter_map(|e| std::fs::read_to_string(e.path()).ok()?.trim().parse().ok())
+            .map(|e| e.path())
+            .filter(|f| f.extension().is_some_and(|x| x == "pid"))
+            .filter(|f| !f.with_extension("exit").exists())
+            .filter_map(|f| std::fs::read_to_string(f).ok()?.trim().parse().ok())
             .collect()
     }
 
@@ -3244,10 +3322,13 @@ mod fake_world {
                     std::fs::create_dir_all(at(&root, dir)).unwrap();
                     return Ok(json!({"exit": 0, "stdout": "", "stderr": ""}));
                 }
+                // Its own process group, so the timeout stops what the command started too (and the pipes close),
+                // like `timeout N sh -c` in the minimal plugin of `ooz help backends`.
                 let mut child = sh(&root, cmd, p)
                     .stdin(Stdio::null())
                     .stdout(Stdio::piped())
                     .stderr(Stdio::piped())
+                    .process_group(0)
                     .spawn()
                     .map_err(|e| (-32003, e.to_string()))?;
                 let read = |mut r: Box<dyn Read + Send>| {
@@ -3266,7 +3347,10 @@ mod fake_world {
                         break s.code().unwrap_or(-1);
                     }
                     if Instant::now() > deadline {
-                        let _ = child.kill();
+                        unsafe {
+                            libc::kill(-(child.id() as i32), libc::SIGKILL);
+                        }
+                        let _ = child.wait();
                         break 124;
                     }
                     std::thread::sleep(Duration::from_millis(10));
