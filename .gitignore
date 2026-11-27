@@ -6,3 +6,5 @@ __pycache__/
 *.pyc
 .ooz/
 demo/run-*/
+# Local state of coding agents (CLAUDE.md is the shared part)
+.claude/

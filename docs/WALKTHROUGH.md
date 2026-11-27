@@ -30,6 +30,8 @@ All of `ooz.toml`, the variables in the machine and who talks to whom: [SPECS.md
 
 ## Setup
 
+The commands assume your clone of ooz is in `~/code/ooz`; change the path where yours differs.
+
 ```sh
 cd ~/code/ooz && cargo build --release && export PATH="$HOME/code/ooz/target/release:$PATH"
 ls target/bridge/*/ooz-bridge || scripts/build-bridge.sh       # static bridge binaries for the machines

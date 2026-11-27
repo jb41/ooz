@@ -2,6 +2,11 @@
 name = "ooz-bridge"
 version.workspace = true
 edition.workspace = true
+authors.workspace = true
+description.workspace = true
+repository.workspace = true
+homepage.workspace = true
+publish.workspace = true
 
 # Runs inside machines: static musl build, few dependencies (scripts/build-bridge.sh).
 [dependencies]

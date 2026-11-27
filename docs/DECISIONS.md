@@ -348,7 +348,7 @@ One exception to "as their authors ship them" (Michał, 2026-11-26): the `hermes
 5 minutes and refuse the command: the agent would stall on exactly the work it was given. `[harnesses.hermes] env =
 { HERMES_YOLO_MODE = "" }` turns approvals back on.
 
-The same for every built-in harness (Michał, 2026-11-26: "YOLO mode … w każdym harness'ie"): each preset runs without
+The same for every built-in harness (Michał, 2026-11-26: "YOLO mode … in every harness"): each preset runs without
 approvals, and its help topic shows the one setting that turns them back on. `claude-code` passes
 `CLAUDE_PERMISSION_MODE` (default `bypassPermissions`, with `IS_SANDBOX=1` since machines run as root) to
 `--permission-mode`; `[harnesses.claude-code] env = { CLAUDE_PERMISSION_MODE = "default" }` restores Claude Code's

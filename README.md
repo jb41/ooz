@@ -1,90 +1,141 @@
 # ooz
 
-Every agent is data you can freeze, fork, judge and keep in a lineage. A harness (Claude Code, Hermes, mini-swe-agent…)
-runs inside a sandbox machine the way it always does; ooz starts, freezes, forks and wakes those machines, records the
-model traffic, and gives agents a shared space (messages, files, the node graph, verdicts).
+Freeze, fork and wake AI agents. Run many of them side by side, keep every step as data, continue from the best one.
 
-Status: milestone 1 works on local Docker and on E2B ([docs/M1.md](docs/M1.md)); milestone 2, agents that sleep with
-their memory and wake on an alarm or a message, is being built ([docs/M2.md](docs/M2.md)).
+An agent in ooz is a harness — Claude Code, Codex CLI, mini-swe-agent, pi, Hermes, OpenClaw or your own — running
+the way it always does inside a sandbox machine (local Docker, E2B and nine more backends). ooz turns each moment of
+that agent into a node in a graph:
+
+- **freeze** a machine into a node: its disk, and on backends that can, its memory with the processes still running;
+- **fork** a node into copies that go on from that moment, with another model or harness if you like;
+- **judge** the copies with a test command and continue from the best, like branches in git;
+- **sleep and wake**: an agent that runs all the time sleeps with its memory when it is quiet and wakes on its own
+  schedule, on a message or on a webhook;
+- **record** every model call through one proxy: the real keys stay on your computer, every session has a budget,
+  every conversation and its cost is kept.
+
+Agents talk to each other through a small tool in their machine, `ooz-bridge` (also as MCP tools): notes on channels,
+what the others tried and how it scored, a file from a sibling's disk. One CLI drives it all, built to be read by a
+person and by an agent alike.
+
+ooz is built by Michał Obłąk at [1337mind](https://1337mind.com). It is young (0.x): it works and is tested on real
+accounts, and its interfaces may still change between releases.
 
 ```sh
-cargo build --release && export PATH="$PWD/target/release:$PATH"
-scripts/build-bridge.sh                       # static ooz-bridge binaries for machines (Docker, once)
-cp -R examples/csvsum ~/ooz-play && cd ~/ooz-play && ln -s ~/code/ooz/.env .env   # .env: OPENROUTER_API_KEY
-ooz up -d                                     # the daemon and the model proxy, in the background
-ooz create --label csv-1                      # machine + harness from ooz.toml, frozen into a node
-ooz run csv-1                                 # the agent works; csv-1 moves to the new node, like a git branch
-ooz fork csv-1 -n 3                           # three copies from that moment
-ooz judge $(ooz ls -q)                        # hidden tests on every tip
-ooz history csv-1 ; ooz viz --open ; ooz down
+ooz create --label start                  # a machine from ooz.toml, the harness installed, frozen into a node
+ooz run start --task "Fix the failing tests"     # the agent works; the label moves to the new node, like a branch
+ooz fork start -n 3 --model openrouter/deepseek/deepseek-v4.1-flash-1017   # three copies from that moment
+ooz judge $(ooz ls -q --under start)      # score every new tip with a test command
+ooz history start                         # what the agent and the model said
 ```
 
-`ooz --version` names the build (release, commit, build time); `ooz version` also shows the build the project's
-daemon runs and tells you to restart it after a new build. What changed between releases: [CHANGELOG.md](CHANGELOG.md).
+## Why
 
-New project: `ooz init` writes a commented `ooz.toml`. `ooz --help` lists every command and the help topics;
-`ooz help <topic>` explains one part with examples, offline: `ooz.toml`, `providers`, `backends`, `recipes`,
-`harnesses`, `judges`, `variables`, `errors`.
+- **Many cheap attempts.** A harness on a cheap model costs cents a session. In our Connect Four races DeepSeek V4.1
+  Flash in Claude Code reached what Opus 5.5 reached in one run, at about a twentieth of the price
+  ([examples/c4](examples/c4/README.md)). ooz makes running, comparing and continuing such attempts one command each.
+- **Branch instead of restart.** A node is a full machine at one moment. Try three models on the same half-done task,
+  or copy a running agent with its memory and let the copies take different paths.
+- **Nothing is lost.** Every session ends as a node; every model call is in the store with its tokens and cost;
+  `ooz viz` draws the tree.
+- **Agents that live.** A personal assistant or a monitor can run for weeks: asleep with its memory most of the time,
+  awake for its jobs, its messages and its webhooks, paid only while awake.
 
-An agent that drives ooz (e.g. Claude Code on your laptop) runs `ooz --skill`: the manual written for a model, printed
-by the installed binary. [skills/ooz/SKILL.md](skills/ooz/SKILL.md) is a skill that only points there; install it with
-`npx skills add` (the vercel-labs/skills CLI) or copy it into your agent's skills directory. An agent inside a machine
-has `ooz-bridge --skill` (how to work with the other agents) and `ooz-bridge --help` (every command, with examples).
+## Install
+
+ooz builds from source for now (macOS and Linux).
+
+What it needs:
+
+- [Rust](https://rustup.rs) (the version in `rust-toolchain.toml` installs by itself);
+- [Docker](https://docs.docker.com/get-docker/): the default backend, and the build of the in-machine tool;
+- [uv](https://docs.astral.sh/uv/): the backends are small Python plugins that uv runs with their own dependencies;
+- a key from a model provider: [OpenRouter](https://openrouter.ai) reaches most models; fourteen others and four
+  kinds of local server are built in;
+- for remote backends (E2B, Daytona, …) their key, and [cloudflared](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/)
+  so their machines reach your computer (or a public address of your own).
+
+```sh
+git clone https://github.com/jb41/ooz && cd ooz
+cargo build --release && export PATH="$PWD/target/release:$PATH"
+scripts/build-bridge.sh                   # the static ooz-bridge binaries that go into machines (in Docker, once)
+```
+
+## Quickstart (Docker, about five minutes)
+
+```sh
+cp -R examples/csvsum ~/ooz-play && cd ~/ooz-play
+echo "OPENROUTER_API_KEY=sk-or-..." > .env    # keys live only here, never in a machine
+ooz up -d                                     # the daemon and the model proxy, in the background
+ooz create --label csv-1                      # a machine with the task and mini-swe-agent, frozen into a node
+ooz run csv-1                                 # the agent fixes the task; csv-1 moves to the new node
+ooz fork csv-1 -n 3                           # three copies from there
+ooz judge $(ooz ls -q)                        # hidden tests on every tip
+ooz ps -a                                     # sessions: cost, calls, time, and how much of it went to the model
+ooz viz --open                                # the tree in a browser
+ooz down
+```
+
+`ooz init` writes a commented `ooz.toml` for a project of your own. [docs/WALKTHROUGH.md](docs/WALKTHROUGH.md) goes
+through a whole run by hand, from one terminal per component.
+
+## How it works
+
+```
+ your computer                                             sandbox machines (Docker, E2B, …)
+┌──────────────────────────────────────────────┐          ┌─────────────────────────────────┐
+│ ooz CLI ──▶ daemon ──▶ world plugin ─────────┼─────────▶│ harness (Claude Code, Codex, …) │
+│               │  store: nodes, sessions,     │          │   │ model calls                 │
+│               │  conversations, notes, blobs │◀─────────┼── ooz-bridge (notes, graph,     │
+│             proxy ──▶ model providers        │◀─────────┼──  sleep, fork, MCP, relay)     │
+│               (.env keys, budgets, records)  │          └─────────────────────────────────┘
+└──────────────────────────────────────────────┘
+```
+
+- The **daemon** (`ooz up`) owns the store and the machines: it starts sessions, freezes and restores machines
+  through a **world plugin** per backend, wakes sleeping agents on time and delivers their messages.
+- The **proxy** is the only place with real model keys. A machine gets a session token instead; the proxy turns it
+  into the node's model route, enforces the budget, speaks OpenAI Chat, Anthropic Messages and OpenAI Responses on
+  both sides, and records each call.
+- **ooz-bridge** in each machine relays model calls with the current token (so an agent keeps working after a wake)
+  and gives the agent its commands: `ooz-bridge whoami`, `post`, `read`, `leaves`, `children`, `cat`, `fork`, `sleep`.
+- The **store** is append-only JSONL plus blobs in `.ooz/` next to `ooz.toml`.
+
+## What is built in
+
+| | |
+|---|---|
+| harnesses | `mini-swe-agent` (default), `claude-code`, `codex`, `pi`, `hermes` and `openclaw` (both keep running); pinned versions, others with `--harness NAME@VERSION`; `ooz harness test` checks one with real sessions |
+| model providers | OpenRouter, OpenAI, Anthropic (native Messages API), Together, Hugging Face, DeepSeek, DeepInfra, Groq, Cerebras, Gemini, xAI, Moonshot, Z.ai, Chutes, Fireworks, and local servers (Ollama, vLLM, llama.cpp, LM Studio); any OpenAI-compatible endpoint in `ooz.toml` |
+| backends | `docker` (default), `e2b`, `daytona`, `modal`, `vercel`, `blaxel`, `freestyle`, `morph`, `instabox`, `boat`, `podman`; a backend is a small plugin (`ooz help backends`), and `ooz backend test` checks one |
+
+What passed on real accounts, per provider, backend and harness: [docs/SUPPORT.md](docs/SUPPORT.md).
+
+## Documentation
+
+The binary carries its own manual: `ooz --help` lists every command, `ooz help <topic>` explains one part with
+examples (`ooz.toml`, `providers`, `backends`, `recipes`, `harnesses`, `mcp`, `judges`, `variables`, `errors`), and
+`ooz --skill` is the manual for an agent that drives ooz ([skills/ooz](skills/ooz/SKILL.md) points a coding agent
+there). Inside a machine, `ooz-bridge --skill` teaches an agent how to work with the others.
 
 | document | what it covers |
 |---|---|
-| [docs/WALKTHROUGH.md](docs/WALKTHROUGH.md) | run milestone 1 by hand and watch where each thing happens |
-| [docs/SPECS.md](docs/SPECS.md) | every `ooz.toml` key and default, the variables in the machine, who talks to whom |
-| [docs/COMMANDS.md](docs/COMMANDS.md) | every command and flag: the text of each command's `--help`, generated from the binary |
-| [docs/BRIDGE.md](docs/BRIDGE.md) | `ooz-bridge`, the agent's tool in the machine: its help, every command with examples, `--skill`; generated |
-| [docs/SUPPORT.md](docs/SUPPORT.md) | model providers and backends built in, and what passed a test on a real account |
-| [docs/DECISIONS.md](docs/DECISIONS.md) | every design decision and why |
-| [docs/MODULES.md](docs/MODULES.md) | binaries and crates: `ooz`, `ooz-bridge`, `ooz-world-*`, the daemon and proxy libraries |
-| [docs/API.md](docs/API.md) | API draft of the interfaces and the scheduler |
-| `ooz help <topic>` ([crates/ooz/help/](crates/ooz/help/)) | the help topics in the binary: every key, provider, backend (the world plugin protocol), harness, judge, variable |
-| [docs/M1.md](docs/M1.md) | milestone 1 plan and build status |
-| [docs/M2.md](docs/M2.md) | milestone 2: definition of done, build order, tests, costs, status |
-| [docs/BACKLOG.md](docs/BACKLOG.md) | agreed work waiting for its moment |
-| [docs/map/map.html](docs/map/map.html) | map of what runs where, who holds which key, which way traffic flows; open the file in a browser |
-| [docs/explorer/explorer.html](docs/explorer/explorer.html) | store explorer on a made-up scenario; open the file in a browser (sources: [docs/explorer/](docs/explorer/)) |
+| [docs/WALKTHROUGH.md](docs/WALKTHROUGH.md) | a whole run by hand, and where each thing happens |
+| [docs/SPECS.md](docs/SPECS.md) | every `ooz.toml` key and default, the variables in a machine, who talks to whom |
+| [docs/COMMANDS.md](docs/COMMANDS.md) | every command and flag (generated from the binary) |
+| [docs/BRIDGE.md](docs/BRIDGE.md) | `ooz-bridge`, the agent's tool in the machine (generated) |
+| [docs/API.md](docs/API.md) | the daemon's HTTP API (`ooz schema` prints it as OpenAPI), the proxy and plugin contracts |
+| [docs/SUPPORT.md](docs/SUPPORT.md) | providers, backends and harnesses, and what passed on real accounts |
+| [docs/MODULES.md](docs/MODULES.md) | binaries and crates |
+| [docs/DECISIONS.md](docs/DECISIONS.md) | design decisions and why they were made |
+| [examples/](examples/) | `csvsum` (a small task with hidden tests) and `c4` (a Connect Four race kit, with results) |
+| [CHANGELOG.md](CHANGELOG.md) | what changed in each release |
 
-## Tests
+## Contributing and security
 
-No CI yet; run these by hand before a commit that touches the area.
+See [CONTRIBUTING.md](CONTRIBUTING.md) for building, the tests and the conventions, and [SECURITY.md](SECURITY.md)
+for the security model and how to report a problem.
 
-```sh
-cargo fmt && cargo clippy --all-targets && cargo test     # ~15 s: unit tests (records, store and its crash repair,
-                                                          # conversation matching, proxy stream assembly, .env);
-                                                          # docs tests (every `ooz …` and TOML example parses, every
-                                                          # ooz.toml key documented, `--help` snapshots); daemon flows
-                                                          # without Docker (crates/ooz/tests/flows.rs)
-cargo test -p ooz -- --ignored                            # needs Docker, free, ~40 s: create / run / fork / judge /
-                                                          # label / stop on debian:bookworm-slim without a model, and
-                                                          # the minimal plugin of `ooz help backends`
-ooz backend test docker                                   # world plugin protocol (plugins/conformance.py), ~7 s;
-                                                          # any backend: ooz backend test e2b, …
-examples/csvsum/check-tests.sh                            # the task's hidden tests: naive 3/8, reference 8/8
-demo/m1.sh docker                                         # end to end with real models: ~15 min, ~$0.20
-demo/m2.sh                                                # milestone 2 on E2B: Hermes sleeps, wakes, answers, forks;
-                                                          # ~12 min, under a cent
-```
+## License
 
-`--help` text is kept in `crates/ooz/tests/help-snapshots/`: after a deliberate change to a command or flag,
-`OOZ_UPDATE_SNAPSHOTS=1 cargo test -p ooz` rewrites the files and the diff shows the change.
-
-## Build
-
-`cargo build --release` gives `target/release/ooz` (Rust 1.99.1 from rust-toolchain.toml). `scripts/build-bridge.sh`
-builds the static `ooz-bridge` binaries the daemon uploads into machines (in Docker; once, and after bridge changes).
-
-| directory | contents |
-|---|---|
-| `crates/ooz` | the `ooz` binary: CLI, `ooz up` (daemon + proxy), `ooz.toml`, built-in harness `mini-swe-agent`, `ooz viz` |
-| `crates/ooz-daemon` | library: HTTP API, sessions and tokens, world plugins, conversations from model calls, bridge API |
-| `crates/ooz-proxy` | library: session token → route and budget, the real key, call records |
-| `crates/ooz-types`, `crates/ooz-store` | records (node, entry, session, note, label), ULIDs; the store (JSONL + `blobs/`) |
-| `crates/ooz-bridge` | the bridge inside machines: `post`, `read`, `inbox`, `channels`, `whoami` |
-| `plugins/` | world plugins in Python on official SDKs (`ooz-world-docker`, `ooz-world-e2b`, `ooz-world-daytona`, `ooz-world-modal`, `ooz-world-vercel`, `ooz-world-blaxel`, `ooz-world-freestyle`, `ooz-world-morph`, `ooz-world-instabox`, `ooz-world-boat`, `ooz-world-podman`), embedded in `ooz`; conformance check |
-| `examples/csvsum/` | a ready project: `ooz.toml`, the task, hidden-test judge (tests live only here), the `ping` harness |
-| `demo/m1.sh` | milestone 1 "done" as one script |
-| `demo/m2.sh` | milestone 2 "done" as one script (E2B: an agent that sleeps with its memory, wakes, answers, forks) |
+Not chosen yet. Until a license file is added, all rights are reserved.

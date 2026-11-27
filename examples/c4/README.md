@@ -50,7 +50,7 @@ One question: does the harness change the score or the cost on the same model, t
 claude-code, codex and pi, three sessions each, on DeepSeek V4.1 Flash pinned to DeepInfra (`or-ds`), all started at
 once so they share the machine's load. Their prompts differ a lot (per call: pi ~2k tokens, codex ~6k, claude-code
 ~18k). Expected cost: about $0.05 to $0.10 a session, $0.60 to $1.20 in all; about 15 minutes, then 2 minutes of
-judging per bot. Free on Docker.
+judging per bot. Free on Docker. The commands assume your clone of ooz is in `~/code/ooz`.
 
 ```sh
 cd ~/code/ooz && cargo build --release && export PATH="$HOME/code/ooz/target/release:$PATH"

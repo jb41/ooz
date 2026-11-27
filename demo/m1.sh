@@ -4,7 +4,7 @@
 #
 #   demo/m1.sh [docker|e2b]          (default docker)
 #
-# Needs OPENROUTER_API_KEY (and E2B_API_KEY for e2b) in ~/code/ooz/.env. Each run copies examples/csvsum to a fresh
+# Needs OPENROUTER_API_KEY (and E2B_API_KEY for e2b) in the .env at the top of this repository. Each run copies examples/csvsum to a fresh
 # directory demo/run-<backend>-<time>/; the daemon and the proxy run only while the script runs.
 # Spend: a few cents of model calls; on E2B also some sandbox time.
 set -eu

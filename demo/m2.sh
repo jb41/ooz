@@ -8,7 +8,7 @@
 #   DEMO_PORT=7837 demo/m2.sh       the daemon on another port (the proxy on the next), beside a running `ooz up`
 #   DEMO_MODEL=provider/name ...    another model for Hermes (default: DeepSeek v4.1 flash through OpenRouter)
 #
-# Needs OPENROUTER_API_KEY and the backend's key (E2B_API_KEY) in ~/code/ooz/.env, and jq and curl. Each run is a fresh
+# Needs OPENROUTER_API_KEY and the backend's key (E2B_API_KEY) in the .env at the top of this repository, and jq and curl. Each run is a fresh
 # project in demo/run-m2-<time>/; the daemon, the proxy and the tunnel run only while the script runs. About 12 minutes
 # and under a cent of model calls (2026-11-26: 676 s, $0.004); E2B's Hobby plan is enough (at most 3 machines at once).
 set -eu

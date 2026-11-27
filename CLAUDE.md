@@ -1,6 +1,6 @@
 # ooz: rules for agents working on this repo
 
-- Everything in this repo is English: code, comments, docs, CLI output, pages. (Chat with Michał is Polish.)
+- Everything in this repo is English: code, comments, docs, CLI output, pages.
 - The CLI is the product's interface for people and agents. Copy names, flags and layouts from big, proven tools
   (docker, docker compose, git, gh, cargo); say which tool a choice comes from. One `ooz --help` read by an average
   model must make the system clear.
