@@ -1,10 +1,12 @@
 # Built-in harness `hermes`: Hermes Agent (Nous Research) 0.23.4 as a daemon harness. `hermes gateway run` keeps
 # running and decides by itself when to call the model; its API server on localhost is its channel. Installed with
-# its official installer, pinned to the release's commit; the model goes through the relay (OPENAI_BASE_URL).
+# its official installer, pinned to the commit of the release tag v<version> (resolved at install); the model goes
+# through the relay (OPENAI_BASE_URL).
 # Hermes needs about 2 GiB of machine memory (E2B: [backends.e2b] memory_mb = 2048).
 source = "https://github.com/NousResearch/hermes-agent"
+latest = "github:NousResearch/hermes-agent" # where `ooz harness outdated` looks for new releases
 version = "0.23.4"
-install = '''command -v git >/dev/null && command -v curl >/dev/null || { apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends git curl ca-certificates >/dev/null; }; cd /root && curl -fsSL https://raw.githubusercontent.com/NousResearch/hermes-agent/8fc0374447313e276f6b9a2764bfc750190c966a/scripts/install.sh | HOME=/root bash -s -- --non-interactive --commit 8fc0374447313e276f6b9a2764bfc750190c966a > /var/log/hermes-install.log 2>&1 || { tail -40 /var/log/hermes-install.log; exit 1; }'''
+install = '''command -v git >/dev/null && command -v curl >/dev/null || { apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends git curl ca-certificates >/dev/null; }; C=$(git ls-remote https://github.com/NousResearch/hermes-agent "refs/tags/v$OOZ_HARNESS_VERSION^{}" "refs/tags/v$OOZ_HARNESS_VERSION" | sort -r -k2 | head -1 | cut -f1); [ -n "$C" ] || { echo "Hermes has no release v$OOZ_HARNESS_VERSION" >&2; exit 1; }; cd /root && curl -fsSL "https://raw.githubusercontent.com/NousResearch/hermes-agent/$C/scripts/install.sh" | HOME=/root bash -s -- --non-interactive --commit "$C" > /var/log/hermes-install.log 2>&1 || { tail -40 /var/log/hermes-install.log; exit 1; }'''
 command = "sh /opt/ooz/hermes-start.sh"
 # It keeps running: after 5 quiet minutes ooz puts it to sleep with the machine's memory (docs/M2.md).
 sleep_after = "5m"

@@ -175,7 +175,8 @@ pub fn run(exe: PathBuf, root: PathBuf, opts: Opts) -> Result<bool> {
         steps: Vec::new(),
     };
     let name = t.opts.name.clone();
-    let label = format!("harness-test-{name}");
+    // `NAME@VERSION` → `harness-test-NAME-VERSION`: an `@` in a label would read as an agent's address.
+    let label = format!("harness-test-{}", name.replace('@', "-"));
     if !t.opts.json {
         println!(
             "harness {name}{}{}",

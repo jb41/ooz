@@ -161,6 +161,7 @@ fn main() {
     watching(&p, &n0);
     error_kinds(&p, &n0);
     one_session_per_agent(&p, &n0);
+    harness_versions(&p, &n0);
     freeze_failures(&p, &n0);
     sleep_and_wake(&p, &n0);
     quiet_sleep(&p, &n0);
@@ -1007,6 +1008,38 @@ fn freeze_failures(p: &Project, n0: &str) {
 
 /// `ooz sleep` freezes the machine's memory too, and a session from that node wakes the same process where it stopped
 /// (M2.md step 4). The fake world keeps "memory" by stopping the machine's processes and moving the machine.
+/// `--harness NAME@VERSION`: the session gets OOZ_HARNESS_VERSION (what presets install from); a version that could
+/// reach a shell as something else is refused.
+fn harness_versions(p: &Project, n0: &str) {
+    let r = p.json(&[
+        "fork",
+        n0,
+        "--harness",
+        "keeps@9.9.1-rc1",
+        "--task",
+        r#"printf '%s' "$OOZ_HARNESS_VERSION""#,
+    ]);
+    let node = r[0]["node"].as_str().expect("a node").to_string();
+    let show = p.json(&["show", &node]);
+    let out = p.ok(&[
+        "cat",
+        show["made_by"]["stop"]["data"]["stdout"]
+            .as_str()
+            .unwrap_or(""),
+    ]);
+    assert_eq!(out, "9.9.1-rc1");
+    let o = p.run(&["fork", n0, "--harness", "keeps@1;rm", "--task", "true"]);
+    assert_eq!(
+        o.status.code(),
+        Some(6),
+        "{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    println!(
+        "ok   harness versions: --harness NAME@VERSION gives OOZ_HARNESS_VERSION; a version with other characters is refused (exit 6)"
+    );
+}
+
 /// `ooz run LABEL` while that agent's session runs is refused (conflict, exit 7) with the session and what to do;
 /// once it has ended, the label runs again.
 fn one_session_per_agent(p: &Project, n0: &str) {

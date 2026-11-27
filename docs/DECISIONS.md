@@ -89,6 +89,12 @@ lines between them. The node is what matters most.
   harness (Claude Code) on Claude goes through untouched; a Messages harness on any other model is translated to Chat
   and back, so a cheap model can run under Claude Code. Records stay OpenAI Chat. Anthropic's answers carry tokens by
   kind but no cost, so the cost comes from `[prices]`, with `cache_write` for cache writes (default 1.25 × input).
+- Harness versions (Michał 2026-11-27): like image tags. `[harnesses.NAME] version = "…"` over a built-in, or
+  `--harness NAME@VERSION` for one node; the daemon sets `OOZ_HARNESS_VERSION` for the install (and the sessions), and
+  every preset installs from it (Hermes resolves its release tag to the commit, as it was pinned before). Versions are
+  letters, digits and `. _ + -`, since they reach a shell. `ooz harness outdated` (like `cargo outdated`) compares
+  each pin with the newest release (`latest = "npm:…" | "pypi:…" | "github:…"`); it changes nothing. A built-in pin
+  moves only by hand, after `ooz harness test` passes on Docker and E2B, with a CHANGELOG line and SUPPORT.md.
 - Telemetry, step 1 as built (Michał 2026-11-27): computed when asked from what each model call already records (its
   response entry's `latency_ms`, `ttft_ms`, usage and cost; the entry ID's time as the call's end), nothing new
   stored. `ooz ps` gets one column, MODEL: the share of the session's wall time inside model calls, overlapping calls

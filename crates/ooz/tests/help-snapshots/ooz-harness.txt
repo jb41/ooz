@@ -3,8 +3,9 @@ Harnesses (the agent programs): list them, check one with real sessions
 Usage: ooz harness [OPTIONS] <COMMAND>
 
 Commands:
-  ls    List the built-in harnesses and those in ooz.toml: version, one-shot or keeps running, the API it speaks
-  test  Real sessions with a harness, step by step: create, a small task through the proxy (a command, a file written without approval, ooz-bridge from inside, the answer); for a harness that keeps running also a message, sleep with memory, a wake by a message and a copy that answers (minutes; a few cents of model calls)
+  ls        List the built-in harnesses and those in ooz.toml: version, one-shot or keeps running, the API it speaks
+  outdated  Compare each harness's pinned version with its newest release (npm, PyPI, GitHub), like `cargo outdated`
+  test      Real sessions with a harness, step by step: create, a small task through the proxy (a command, a file written without approval, ooz-bridge from inside, the answer); for a harness that keeps running also a message, sleep with memory, a wake by a message and a copy that answers (minutes; a few cents of model calls)
 
 Options:
   -h, --help  Print help

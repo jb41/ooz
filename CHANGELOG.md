@@ -8,6 +8,9 @@ release, the commit and when it was built. How releases are made: docs/DECISIONS
 
 ### Added
 
+- Harness versions like image tags: `[harnesses.NAME] version = "…"` or `ooz create --harness NAME@VERSION` installs
+  another version of a built-in harness (its install reads `OOZ_HARNESS_VERSION`); `ooz harness outdated` compares
+  each pinned version with the newest release.
 - Where a session's time went: `ooz ps` has a MODEL column (the share of its time inside model calls), and
   `ooz show` of a session or a node adds the median and slowest call, time to first token, the longest stretch
   without a call, tokens (and how many came from the cache) and dollars an hour.

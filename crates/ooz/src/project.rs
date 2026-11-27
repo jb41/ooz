@@ -288,6 +288,8 @@ pub struct HarnessCfg {
     pub wake_at: Option<String>,
     /// Give the harness the daemon's MCP endpoint (`OOZ_MCP_URL`).
     pub mcp: Option<bool>,
+    /// Where `ooz harness outdated` looks for its newest release: `npm:PACKAGE`, `pypi:PACKAGE` or `github:OWNER/REPO`.
+    pub latest: Option<String>,
 }
 
 #[derive(Deserialize, Clone)]
@@ -400,6 +402,7 @@ fn merge_harness(base: HarnessCfg, over: HarnessCfg) -> HarnessCfg {
         deliver: over.deliver.or(base.deliver),
         wake_at: over.wake_at.or(base.wake_at),
         mcp: over.mcp.or(base.mcp),
+        latest: over.latest.or(base.latest),
     }
 }
 
@@ -809,6 +812,7 @@ impl Project {
                 "name": name, "source": source, "version": h.version,
                 "kind": if h.deliver.is_some() || h.sleep_after.is_some() { "keeps running" } else { "one-shot" },
                 "api": h.api.clone().unwrap_or_else(|| "openai-chat".into()),
+                "latest": h.latest,
                 "default": name == default,
             })
         };
@@ -855,7 +859,16 @@ impl Project {
                 )
             }
         });
-        let (h, files, label) = match name.as_deref() {
+        // `NAME@VERSION`, like an image tag: the harness NAME with another version (its install reads it as
+        // OOZ_HARNESS_VERSION).
+        let (name, tag) = match name {
+            Some(n) if !is_path(&n) && n.contains('@') => {
+                let (base, v) = n.split_once('@').expect("checked");
+                (Some(base.to_string()), Some(v.to_string()))
+            }
+            other => (other, None),
+        };
+        let (mut h, files, label) = match name.as_deref() {
             None => (HarnessCfg::default(), Vec::new(), "flags".to_string()),
             Some(n) if preset(n).is_some() => {
                 let pr = preset(n).expect("checked");
@@ -920,6 +933,20 @@ impl Project {
                     "harness {label} has no command\n→ ooz help harnesses"
                 )
             })?;
+        if let Some(v) = tag {
+            h.version = v;
+        }
+        if !h
+            .version
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "._+-".contains(c))
+        {
+            fail!(
+                Invalid,
+                "harness {label}: version {:?} has characters other than letters, digits, . _ + -\n→ ooz help harnesses",
+                h.version
+            );
+        }
         for k in h.env.keys() {
             if k.starts_with("OOZ_") {
                 fail!(

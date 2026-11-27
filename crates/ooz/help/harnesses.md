@@ -197,6 +197,27 @@ ooz harness test codex --model openrouter/deepseek/deepseek-v4.1-flash-1017
 ooz harness test hermes --backend e2b
 ```
 
+## Versions
+
+Each built-in harness pins one version (`ooz harness ls`). Another one for a project, without copying the preset, like
+an image tag:
+
+```toml
+[harnesses.claude-code]
+version = "2.1.332"
+```
+
+```sh
+ooz create --harness claude-code@2.1.332 --label cc-next    # the same, for one node
+ooz harness outdated                                       # pinned versions against the newest releases
+```
+
+The preset's install takes the version from `OOZ_HARNESS_VERSION` (npm's `@VERSION`, PyPI's `==VERSION`, the GitHub
+release `vVERSION`; Hermes's release tag, resolved to its commit). A node keeps the version it was created with, so
+old nodes keep theirs. Another version may not fit the ooz wiring (config files and flags change between releases):
+check it with `ooz harness test NAME` before a run that matters. ooz moves a built-in pin only after
+`ooz harness test` passes on Docker and E2B, with a line in CHANGELOG.md and the result in docs/SUPPORT.md.
+
 ## Your own: `[harnesses.NAME]`
 
 ```toml
@@ -219,7 +240,9 @@ env = { MY_AGENT_TELEMETRY = "off", MY_AGENT_LOG = "/var/lib/ooz/my-agent-${OOZ_
 | `files` | `{}` | `"/path/in/machine" = "local file"`, copied at every session with `${OOZ_…}` filled |
 | `api` | `"openai-chat"` | informational: the format the harness speaks, `openai-chat`, `anthropic-messages` or `openai-responses`; the proxy serves all three |
 | `mcp` | `false` | give the harness the daemon's MCP tools: `OOZ_MCP_URL` (`ooz help mcp`); the built-in claude-code, codex and hermes connect to it then |
-| `source`, `version` | `""` | informational, kept in the node |
+| `version` | `""` | its version, kept in the node; the daemon sets `OOZ_HARNESS_VERSION` to it for `install` and `command`, and the built-in presets install that version (below, "Versions") |
+| `latest` | `""` | where `ooz harness outdated` looks for its newest release: `npm:PACKAGE`, `pypi:PACKAGE`, `github:OWNER/REPO` |
+| `source` | `""` | informational, kept in the node |
 
 One-off harnesses without a table: `ooz create --install "pip install my-agent" --command "my-agent"`.
 `ooz fork <node> --harness NAME` runs copies of a node with another harness (or an edited one): it writes a fork

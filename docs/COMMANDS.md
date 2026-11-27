@@ -45,6 +45,7 @@ and exit codes: `ooz help errors`; the manual for agents: `ooz --skill`.
 | [`ooz backend test`](#ooz-backend-test) | Run the conformance check on a backend's plugin: create a machine, exec, files, a background process, freeze, two copies that diverge, destroy everything (seconds; on a paid backend, cents) |
 | [`ooz harness`](#ooz-harness) | Harnesses (the agent programs): list them, check one with real sessions |
 | [`ooz harness ls`](#ooz-harness-ls) | List the built-in harnesses and those in ooz.toml: version, one-shot or keeps running, the API it speaks |
+| [`ooz harness outdated`](#ooz-harness-outdated) | Compare each harness's pinned version with its newest release (npm, PyPI, GitHub), like `cargo outdated` |
 | [`ooz harness test`](#ooz-harness-test) | Real sessions with a harness, step by step: create, a small task through the proxy (a command, a file written without approval, ooz-bridge from inside, the answer); for a harness that keeps running also a message, sleep with memory, a wake by a message and a copy that answers (minutes; a few cents of model calls) |
 | [`ooz help`](#ooz-help) | Show help for a command or a topic, e.g. `ooz help run`, `ooz help providers` |
 
@@ -1177,8 +1178,9 @@ Harnesses (the agent programs): list them, check one with real sessions
 Usage: ooz harness [OPTIONS] <COMMAND>
 
 Commands:
-  ls    List the built-in harnesses and those in ooz.toml: version, one-shot or keeps running, the API it speaks
-  test  Real sessions with a harness, step by step: create, a small task through the proxy (a command, a file written without approval, ooz-bridge from inside, the answer); for a harness that keeps running also a message, sleep with memory, a wake by a message and a copy that answers (minutes; a few cents of model calls)
+  ls        List the built-in harnesses and those in ooz.toml: version, one-shot or keeps running, the API it speaks
+  outdated  Compare each harness's pinned version with its newest release (npm, PyPI, GitHub), like `cargo outdated`
+  test      Real sessions with a harness, step by step: create, a small task through the proxy (a command, a file written without approval, ooz-bridge from inside, the answer); for a harness that keeps running also a message, sleep with memory, a wake by a message and a copy that answers (minutes; a few cents of model calls)
 
 Options:
   -h, --help  Print help
@@ -1205,6 +1207,34 @@ Global options:
       --json          Print JSON instead of text
   -q, --quiet         Print only IDs
       --color <WHEN>  Color on a terminal: auto (not with NO_COLOR or TERM=dumb), always or never; --json and -q never are [default: auto] [possible values: auto, always, never]
+```
+
+## ooz harness outdated
+
+```text
+Compare each harness's pinned version with its newest release, like `cargo outdated` and `npm outdated`: the built-in harnesses and those in ooz.toml with a `latest` key (`npm:PACKAGE`, `pypi:PACKAGE`, `github:OWNER/REPO`). It changes nothing. Another version for a project: `[harnesses.NAME] version = "…"` or `ooz create --harness NAME@VERSION`; check it with `ooz harness test NAME` first (`ooz help harnesses`).
+
+Usage: ooz harness outdated [OPTIONS]
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+Global options:
+  -C <DIR>
+          Run as if started in DIR
+
+      --json
+          Print JSON instead of text
+
+  -q, --quiet
+          Print only IDs
+
+      --color <WHEN>
+          Color on a terminal: auto (not with NO_COLOR or TERM=dumb), always or never; --json and -q never are
+          
+          [default: auto]
+          [possible values: auto, always, never]
 ```
 
 ## ooz harness test

@@ -109,7 +109,13 @@ async fn prepare_world(
     let mut log = String::new();
     let recipe = &req.world.recipe;
     // Setup runs from / (the workdir is for the harness and often comes from setup itself, e.g. a git clone).
-    let env = recipe.get("env").cloned().unwrap_or(json!({}));
+    let mut env = recipe.get("env").cloned().unwrap_or(json!({}));
+    // The version the harness pins, or the one asked for (`version = …`, `--harness NAME@VERSION`): presets install it.
+    if !req.harness.version.is_empty()
+        && let Some(o) = env.as_object_mut()
+    {
+        o.insert("OOZ_HARNESS_VERSION".into(), json!(req.harness.version));
+    }
     let mut steps: Vec<String> = recipe
         .get("setup")
         .and_then(Value::as_array)
@@ -994,6 +1000,9 @@ async fn launch(
     let mut ooz = Map::new();
     ooz.insert("OOZ_PROXY_URL".into(), json!(proxy_url));
     ooz.insert("OOZ_URL".into(), json!(daemon_url));
+    if !node.harness.version.is_empty() {
+        ooz.insert("OOZ_HARNESS_VERSION".into(), json!(node.harness.version));
+    }
     ooz.insert("OOZ_MODEL_NAME".into(), json!(node.model.name));
     ooz.insert("OOZ_SESSION_TOKEN".into(), json!(token));
     ooz.insert("OOZ_SESSION_ID".into(), json!(sid));

@@ -87,14 +87,6 @@ for a daemon harness also sleep, wake by its alarm and by a message, and a fork.
 providers and backends. `ooz harness test NAME` runs these steps (built 2026-11-26, `ooz help harnesses`; the alarm
 is left out, since it needs the model to schedule a job, which tests the model, not ooz).
 
-## Harness versions (later; Michał 2026-11-25)
-
-Built-in presets pin their harness: mini-swe-agent 2.4.6, Hermes 0.23.4 (commit `8fc037444`). To decide: how we bump
-those pins (who checks a new release, what is tested before the pin moves, the CHANGELOG line), and where a user picks
-another version without copying the whole preset: e.g. `[harnesses.hermes] version = "0.24.0"` over the built-in one,
-or a tag on the name like a Docker image (`--harness hermes@0.24.0`). A node already records the harness it was
-created with, so old nodes keep their version.
-
 ## Waking agents (after milestone 2; Michał 2026-11-26)
 
 ### A configurable merge window

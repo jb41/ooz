@@ -10,6 +10,7 @@ The daemon sets these for the harness process at the start of every session. `OO
 | `OOZ_RELAY_URL` | `http://127.0.0.1:7779/v1`: `ooz-bridge relay`, the model relay in the machine; unset in a machine whose bridge has none (a node made before 0.3) | nothing |
 | `OOZ_MCP_URL` | the daemon's MCP endpoint, only for a harness with `mcp = true`: `http://127.0.0.1:7779/mcp` through the relay, else the daemon's address + `/mcp` (`ooz help mcp`) | harness `mcp` |
 | `OOZ_MODEL_NAME` | the node's model name (without the provider) | `--model` at create, `fork --model` |
+| `OOZ_HARNESS_VERSION` | the harness's `version`, also while it installs; built-in presets install that version | harness `version`, `--harness NAME@VERSION` |
 | `OOZ_TASK` | instructions for this session; unset without `--task` | `ooz run --task` / `--task-file` |
 | `OOZ_SESSION_TOKEN` | this session's token, dead after the stop | nothing: made by the daemon |
 | `OOZ_SESSION_ID` | ULID of the session | nothing |

@@ -4,8 +4,9 @@
 # 24.16+), pinned. Its model goes through the relay as an OpenAI Chat provider (/root/.openclaw/openclaw.json, written
 # at every session). It needs about 2 GiB of memory for itself (E2B: [backends.e2b] memory_mb = 4096).
 source = "https://openclaw.ai"
+latest = "npm:openclaw" # where `ooz harness outdated` looks for new releases
 version = "2026.11.10"
-install = '''command -v curl >/dev/null || { apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends curl ca-certificates >/dev/null; }; case "$(uname -m)" in x86_64|amd64) A=x64;; aarch64|arm64) A=arm64;; *) echo "Node.js has no build for $(uname -m)" >&2; exit 1;; esac; curl -fsSL "https://nodejs.org/dist/v24.22.1/node-v24.22.1-linux-$A.tar.gz" | tar -xz -C /opt && N=/opt/node-v24.22.1-linux-$A/bin && ln -sf $N/node /usr/local/bin/node && ln -sf $N/npm /usr/local/bin/npm && npm install -g openclaw@2026.11.10 --allow-scripts=openclaw > /var/log/openclaw-install.log 2>&1 || { tail -30 /var/log/openclaw-install.log; exit 1; }; ln -sf $N/openclaw /usr/local/bin/openclaw && openclaw --version'''
+install = '''command -v curl >/dev/null || { apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends curl ca-certificates >/dev/null; }; case "$(uname -m)" in x86_64|amd64) A=x64;; aarch64|arm64) A=arm64;; *) echo "Node.js has no build for $(uname -m)" >&2; exit 1;; esac; curl -fsSL "https://nodejs.org/dist/v24.22.1/node-v24.22.1-linux-$A.tar.gz" | tar -xz -C /opt && N=/opt/node-v24.22.1-linux-$A/bin && ln -sf $N/node /usr/local/bin/node && ln -sf $N/npm /usr/local/bin/npm && npm install -g "openclaw@$OOZ_HARNESS_VERSION" --allow-scripts=openclaw > /var/log/openclaw-install.log 2>&1 || { tail -30 /var/log/openclaw-install.log; exit 1; }; ln -sf $N/openclaw /usr/local/bin/openclaw && openclaw --version'''
 command = "sh /opt/ooz/openclaw-start.sh"
 # It keeps running: after 5 quiet minutes ooz puts it to sleep with the machine's memory.
 sleep_after = "5m"

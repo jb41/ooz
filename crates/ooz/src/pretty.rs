@@ -757,6 +757,58 @@ pub fn provider_test(v: &Value) {
 }
 
 /// `ooz backend ls`: one row per backend, like `docker plugin ls`.
+/// `ooz harness outdated`.
+pub fn outdated(v: &Value) {
+    let rows: Vec<Vec<String>> = v
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|x| {
+            vec![
+                s(x, "/name").to_string(),
+                s(x, "/pinned").to_string(),
+                s(x, "/latest").to_string(),
+                s(x, "/status").to_string(),
+                s(x, "/source").to_string(),
+            ]
+        })
+        .collect();
+    let head = ["NAME", "PINNED", "LATEST", "STATUS", "SOURCE"];
+    let w: Vec<usize> = (0..head.len())
+        .map(|i| {
+            rows.iter()
+                .map(|r| r[i].chars().count())
+                .chain([head[i].len()])
+                .max()
+                .unwrap_or(0)
+        })
+        .collect();
+    let line = |cells: &[String]| {
+        let last = cells.len() - 1;
+        let parts: Vec<String> = cells
+            .iter()
+            .enumerate()
+            .map(|(i, c)| {
+                if i == last {
+                    c.clone()
+                } else {
+                    format!("{c:<0$}", w[i])
+                }
+            })
+            .collect();
+        println!("{}", parts.join("  "));
+    };
+    line(&head.map(String::from));
+    for r in &rows {
+        line(r);
+    }
+    if rows.iter().any(|r| r[3] != "up to date") {
+        println!(
+            "another version for this project: [harnesses.NAME] version = \"…\" or --harness NAME@VERSION; test it first: ooz harness test NAME"
+        );
+    }
+}
+
 /// `ooz harness ls`.
 pub fn harnesses(v: &Value) {
     let rows: Vec<Vec<String>> = v

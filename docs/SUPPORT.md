@@ -99,6 +99,9 @@ A harness counts as done when real sessions pass with it (docs/BACKLOG.md), now 
 | `hermes` | passes message, file, bridge; sleep, wake and the copy skipped (Docker keeps only the disk) | passes all 8 steps: message, sleep with memory (4 s), file, bridge, wake by a message (41 s), a copy of the sleeping agent answers (9 s) |
 | `openclaw` | passes message, file, bridge; sleep, wake and the copy skipped; a new session from its stopped node releases the old gateway lock and answers | passes all 8 steps (sleep 8 s, wake by a message 58 s, the copy 23 s); the alarm: the agent scheduled a job 7 minutes ahead, slept, woke by itself 90 s before it, and the job ran on time (with 4 GiB machines) |
 
+On 2026-11-27, after every preset's install began to read `OOZ_HARNESS_VERSION`, all six passed `ooz harness test` on
+E2B again (openclaw and hermes all 8 steps), and `ooz create --harness claude-code@2.1.332` installed 2.1.332.
+
 The daemon's MCP tools (`mcp = true`, 2026-11-26, Docker): `claude-code` on Claude Haiku 5.5 (the server
 `connected`, `mcp__ooz__whoami` and `mcp__ooz__post` called), `codex` on DeepSeek V4.1 Flash (its `whoami` and `post`
 MCP calls, 3 model calls), `hermes` on DeepSeek V4.1 Flash (answered with the budget whoami gave, the post recorded

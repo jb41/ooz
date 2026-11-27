@@ -476,6 +476,14 @@ enum ProviderCmd {
 enum HarnessCmd {
     /// List the built-in harnesses and those in ooz.toml: version, one-shot or keeps running, the API it speaks
     Ls,
+    /// Compare each harness's pinned version with its newest release (npm, PyPI, GitHub), like `cargo outdated`
+    #[command(
+        long_about = "Compare each harness's pinned version with its newest release, like `cargo outdated` and \
+`npm outdated`: the built-in harnesses and those in ooz.toml with a `latest` key (`npm:PACKAGE`, `pypi:PACKAGE`, \
+`github:OWNER/REPO`). It changes nothing. Another version for a project: `[harnesses.NAME] version = \"…\"` or \
+`ooz create --harness NAME@VERSION`; check it with `ooz harness test NAME` first (`ooz help harnesses`)."
+    )]
+    Outdated,
     /// Real sessions with a harness, step by step: create, a small task through the proxy (a command, a file written
     /// without approval, ooz-bridge from inside, the answer); for a harness that keeps running also a message, sleep
     /// with memory, a wake by a message and a copy that answers (minutes; a few cents of model calls)
@@ -1087,7 +1095,7 @@ async fn run() -> Result<()> {
         return backend(&p, &out, cmd);
     }
     if let Cmd::Harness { cmd } = &cmd {
-        return harness(&p, &out, cmd);
+        return harness(&p, &out, cmd).await;
     }
     match cmd {
         Cmd::Up {
@@ -1243,11 +1251,35 @@ fn backend(p: &Project, out: &Out, cmd: &BackendCmd) -> Result<()> {
 }
 
 /// `ooz provider …`: works from ooz.toml and .env, without the daemon.
-fn harness(p: &Project, out: &Out, cmd: &HarnessCmd) -> Result<()> {
+async fn harness(p: &Project, out: &Out, cmd: &HarnessCmd) -> Result<()> {
     match cmd {
         HarnessCmd::Ls => {
             let v = Value::Array(p.harness_rows()?);
             out.show(&v, |v| ids_of(v, "/name"), pretty::harnesses);
+        }
+        HarnessCmd::Outdated => {
+            let http = reqwest::Client::builder()
+                .timeout(Duration::from_secs(20))
+                .user_agent(concat!("ooz/", env!("CARGO_PKG_VERSION")))
+                .build()?;
+            let mut rows = Vec::new();
+            for r in p.harness_rows()? {
+                let (pinned, source) = (s_of(&r, "version"), s_of(&r, "latest"));
+                if source.is_empty() {
+                    continue;
+                }
+                let (latest, status) = match newest_release(&http, &source).await {
+                    Ok(l) if l == pinned => (l, "up to date".to_string()),
+                    Ok(l) => (l.clone(), format!("{l} is out")),
+                    Err(e) => (String::new(), format!("cannot check: {e}")),
+                };
+                rows.push(
+                    json!({"name": r["name"], "pinned": pinned, "latest": latest, "source": source,
+                                 "status": status, "up_to_date": status == "up to date"}),
+                );
+            }
+            let v = Value::Array(rows);
+            out.show(&v, |v| ids_of(v, "/name"), pretty::outdated);
         }
         HarnessCmd::Test {
             name,
@@ -1273,6 +1305,49 @@ fn harness(p: &Project, out: &Out, cmd: &HarnessCmd) -> Result<()> {
         }
     }
     Ok(())
+}
+
+fn s_of(v: &Value, k: &str) -> String {
+    v[k].as_str().unwrap_or("").to_string()
+}
+
+/// The newest release of a harness, from `npm:PACKAGE` (its `latest` tag), `pypi:PACKAGE` or `github:OWNER/REPO`
+/// (the latest release that is not a pre-release, its tag without a leading `v`).
+async fn newest_release(http: &reqwest::Client, source: &str) -> Result<String> {
+    let (kind, name) = source.split_once(':').ok_or_else(|| {
+        failure!(
+            Invalid,
+            "latest = {source:?}: want npm:PACKAGE, pypi:PACKAGE or github:OWNER/REPO"
+        )
+    })?;
+    let (url, pointer) = match kind {
+        "npm" => (
+            format!(
+                "https://registry.npmjs.org/-/package/{}/dist-tags",
+                name.replace('/', "%2f")
+            ),
+            "/latest",
+        ),
+        "pypi" => (
+            format!("https://pypi.org/pypi/{name}/json"),
+            "/info/version",
+        ),
+        "github" => (
+            format!("https://api.github.com/repos/{name}/releases/latest"),
+            "/tag_name",
+        ),
+        _ => fail!(Invalid, "latest = {source:?}: want npm:, pypi: or github:"),
+    };
+    let resp = http.get(&url).send().await?;
+    if !resp.status().is_success() {
+        fail!(Failed, "{url} answered {}", resp.status());
+    }
+    let v: Value = resp.json().await?;
+    let tag = v
+        .pointer(pointer)
+        .and_then(Value::as_str)
+        .ok_or_else(|| failure!(Failed, "{url} names no release"))?;
+    Ok(tag.strip_prefix('v').unwrap_or(tag).to_string())
 }
 
 async fn provider(p: &Project, out: &Out, cmd: &ProviderCmd) -> Result<()> {
