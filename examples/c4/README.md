@@ -43,6 +43,39 @@ What the runs showed:
 - Opus measured the run-to-run noise by itself and kept the original bot in 2 of 4 round-2 sessions: "none of the
   changes I tried beat the original by more than run-to-run noise".
 
+## Harness race (2026-11-27): the same model in four harnesses
+
+One question: does the harness change the score or the cost on the same model, task, budget and judge? mini-swe-agent,
+claude-code, codex and pi, three sessions each, on DeepSeek V4.1 Flash pinned to DeepInfra (`or-ds`), all started at
+once so they share the machine's load. Their prompts differ a lot (per call: pi ~2k tokens, codex ~6k, claude-code
+~18k). Expected cost: about $0.05 to $0.10 a session, $0.60 to $1.20 in all; about 15 minutes, then 2 minutes of
+judging per bot. Free on Docker.
+
+```sh
+cd ~/code/ooz && cargo build --release && export PATH="$HOME/code/ooz/target/release:$PATH"
+rm -rf ~/ooz-race3 && cp -R ~/code/ooz/examples/c4 ~/ooz-race3 && cd ~/ooz-race3 && ln -s ~/code/ooz/.env .env
+ooz up                                           # T1; the kit listens on 7787/7788: stop another race's ooz first
+```
+
+In another terminal, in `~/ooz-race3`:
+
+```sh
+ooz create --label start-mini                    # ~1.5 min each, claude-code up to 3
+ooz create --harness claude-code --label start-cc
+ooz create --harness codex --label start-codex
+ooz create --harness pi --label start-pi
+M=or-ds/deepseek/deepseek-v4.1-flash-1017
+for h in mini cc codex pi; do ooz fork start-$h --model $M -n 3 --why "harness race" -d -q; done > r1.txt
+ooz ps                                           # MODEL: how much of each session's time goes into model calls
+ooz wait $(cat r1.txt) -q > nodes.txt            # until all twelve end
+ooz judge $(cat nodes.txt)                       # one at a time
+./board.sh                                       # score ± noise per bot, with its harness
+ooz ps -a                                        # calls, cost, time and MODEL per session
+```
+
+`ooz show <node>` adds where one session's time went: the median and slowest call, the longest stretch without a
+call (its own referee games), tokens and dollars an hour.
+
 ## Kit for race 3 (2026-11-26): what changed after the races so far
 
 | change | why |

@@ -1,6 +1,6 @@
 #!/bin/sh
 # Leaderboard of every judged node in this project, best first.
-#   ./board.sh                      print: score ± noise, vs greedy / minimax-2 / -4 / -6, model, node; plus model spend
+#   ./board.sh                      print: score ± noise, vs greedy / minimax-2 / -4 / -6, harness, model, node; plus model spend
 #   ./board.sh -q                   node IDs only, best first
 #   ./board.sh --parents [N]        the nodes to continue from (at most N, default 3): best first, only those the judge
 #                                   cannot tell from the best (score at least the best minus twice its noise), and no
@@ -38,13 +38,15 @@ fi
 out=""
 while IFS="$tab" read -r score noise sub node; do
   [ -n "$node" ] || continue
-  model=$(ooz show "$node" --json | jq -r '.record.rec.model.name' | sed 's#.*/##')
-  out="$out$(printf '%-7s ±%-6s %-24s %-28s %s' "$score" "$noise" "$sub" "$model" "$node")
+  rec=$(ooz show "$node" --json)
+  model=$(printf '%s' "$rec" | jq -r '.record.rec.model.name' | sed 's#.*/##')
+  harness=$(printf '%s' "$rec" | jq -r '.record.rec.harness.name')
+  out="$out$(printf '%-7s ±%-6s %-24s %-15s %-28s %s' "$score" "$noise" "$sub" "$harness" "$model" "$node")
 "
 done <<ROWS
 $rows
 ROWS
-printf 'score   noise   greedy/mm2/mm4/mm6       model                        node\n%s' "$out"
+printf 'score   noise   greedy/mm2/mm4/mm6       harness         model                        node\n%s' "$out"
 echo "model spend so far: \$$(ooz ps -a --json | jq '[.[] | .stop.data.usd.model // 0] | add // 0')"
 if [ "${1:-}" = "--post" ]; then
   ooz post '#c4' "$(printf '%s leaderboard (score 0..1 ± noise; vs greedy / minimax-2 / -4 / -6):\n%s' "${2:-}" "$out" | head -n 11 | head -c 1900)" >/dev/null
