@@ -227,7 +227,7 @@ pub fn ops() -> Vec<Op> {
                 ("advance", s("agent label that moves to each new node (n = 1)"), false),
                 ("label", s("make each copy an agent: NAME (n = 1) or NAME-1 … NAME-n"), false),
             ]))
-            .returns("{sessions: [{session, ...}], fork_node?}"),
+            .returns("{sessions: [session ID], fork_node?, errors?: [why a session did not start; the others run]}"),
         op("POST", "/v1/nodes/{id}/judge", "judge", Project, "Score a node with a test command in a fresh copy (`ooz judge`)")
             .params(vec![path("id", "node ID")])
             .body(object(&[(
@@ -399,7 +399,7 @@ pub fn ops() -> Vec<Op> {
             .tool("cat"),
         op("GET", "/v1/bridge/fork/{id}", "bridge_fork_state", Session, "Where a fork from inside stands: the original or which copy (`ooz-bridge fork`)")
             .params(vec![path("id", "fork ID")])
-            .returns("{state, copy?}"),
+            .returns("{session, status: freezing|done|failed, node?, copies?: [{session, label}], errors?, error?}"),
         op("POST", "/v1/bridge/webhooks", "bridge_webhook_create", Session, "Make a URL that rings your agent from anywhere (at most 5)")
             .body(object(&[
                 ("name", s("a name for it"), true),

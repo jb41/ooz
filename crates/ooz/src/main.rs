@@ -157,7 +157,7 @@ generators. The operations marked `x-mcp-tool` are the tools an agent gets from 
     },
     /// Run several sessions from one node, optionally with another model or harness
     #[command(
-        long_about = "Run several sessions from one node, optionally with another model or harness; prints the new nodes when they end.\n\nThe sessions run in the daemon; `ooz fork` only watches them, like `ooz wait`. Their IDs print on stderr as soon as they start, with the `ooz wait` command that watches them again. Ctrl-C stops the watching, not the sessions (`ooz stop` stops them). With -d it prints the session IDs and returns at once; with --wait-timeout or --any it returns like `ooz wait --timeout` / `--any` (exit code 124 when the time ran out). Fork never moves an existing label: every session is a new branch.\n\nWith --label NAME each copy becomes an agent of its own, named like `docker compose --scale` names containers: NAME with -n 1, NAME-1 … NAME-N otherwise. Its label moves with it as `ooz run` moves one, so it can sleep, wake and get messages (`ooz post @NAME-1`). From a sleeping agent's node (one that holds memory) the copies continue the same process, each with its own token."
+        long_about = "Run several sessions from one node, optionally with another model or harness; prints the new nodes when they end.\n\nThe sessions run in the daemon; `ooz fork` only watches them, like `ooz wait`. Their IDs print on stderr as soon as they start, with the `ooz wait` command that watches them again. Ctrl-C stops the watching, not the sessions (`ooz stop` stops them). With -d it prints the session IDs and returns at once; with --wait-timeout or --any it returns like `ooz wait --timeout` / `--any` (exit code 124 when the time ran out). Fork never moves an existing label: every session is a new branch. When some sessions cannot start (a provider's quota, say), the others run: their IDs print as usual, the errors on stderr, and the exit code is 8 (failed).\n\nWith --label NAME each copy becomes an agent of its own, named like `docker compose --scale` names containers: NAME with -n 1, NAME-1 … NAME-N otherwise. Its label moves with it as `ooz run` moves one, so it can sleep, wake and get messages (`ooz post @NAME-1`). From a sleeping agent's node (one that holds memory) the copies continue the same process, each with its own token."
     )]
     Fork {
         /// Node ID, label, or the ID of an ended session (its node)
@@ -2268,6 +2268,31 @@ async fn finish(c: &Client, out: &Out, started: Value, s: &SessionArgs, any: boo
                 .collect()
         })
         .unwrap_or_default();
+    // Sessions that could not start, while the others run (`ooz fork -n N`): said at once, and the exit code says it
+    // at the end, as `docker compose up --scale` does.
+    let errors: Vec<String> = started["errors"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(|v| v.as_str().map(String::from))
+                .collect()
+        })
+        .unwrap_or_default();
+    for e in &errors {
+        eprintln!("did not start: {e}");
+    }
+    let not_started = || -> Result<()> {
+        if errors.is_empty() {
+            return Ok(());
+        }
+        fail!(
+            Failed,
+            "{} of {} sessions did not start: {}",
+            errors.len(),
+            errors.len() + ids.len(),
+            errors[0]
+        )
+    };
     // Without -d the IDs go to stderr at the start in every mode (stdout keeps only the result at the end), so a
     // watcher that is cut off or stopped can still follow its sessions with `ooz wait`.
     if (!detach || (!out.quiet && !out.json))
@@ -2289,9 +2314,10 @@ async fn finish(c: &Client, out: &Out, started: Value, s: &SessionArgs, any: boo
                 }
             },
         );
-        return Ok(());
+        return not_started();
     }
-    watch_and_show(c, out, &ids, s.wait_timeout.as_deref(), any).await
+    watch_and_show(c, out, &ids, s.wait_timeout.as_deref(), any).await?;
+    not_started()
 }
 
 async fn follow_log(

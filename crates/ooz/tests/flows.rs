@@ -160,6 +160,7 @@ fn main() {
     fork_judge_label(&p);
     watching(&p, &n0);
     error_kinds(&p, &n0);
+    fork_partial(&p, &n0);
     one_session_per_agent(&p, &n0);
     harness_versions(&p, &n0);
     freeze_failures(&p, &n0);
@@ -911,6 +912,32 @@ fn error_kinds(p: &Project, n0: &str) {
 
 /// A freeze that fails is tried again; one that keeps failing keeps the machine and the open session, and `ooz stop`
 /// tries again, so the agent's work is not lost (M2.md, step 1).
+/// A fork whose copies cannot all start (one restore fails, as on a provider's quota): the other runs and its ID
+/// prints, the error goes to stderr, the exit code is 8 (failed).
+fn fork_partial(p: &Project, n0: &str) {
+    std::fs::write(p.root.join(".fake-world/restore-fails-once"), "").unwrap();
+    let o = p.run(&["fork", n0, "-n", "2", "--task", "exit 0", "-d", "-q"]);
+    let (out, err) = (
+        String::from_utf8_lossy(&o.stdout).to_string(),
+        String::from_utf8_lossy(&o.stderr).to_string(),
+    );
+    let ids: Vec<&str> = out.split_whitespace().collect();
+    assert_eq!(o.status.code(), Some(8), "{out} {err}");
+    assert_eq!(
+        ids.len(),
+        1,
+        "the copy that started is reported: {out} {err}"
+    );
+    assert!(
+        err.contains("did not start: ") && err.contains("1 of 2 sessions did not start"),
+        "{err}"
+    );
+    assert_eq!(p.json(&["wait", ids[0]])[0]["reason"], "exit");
+    println!(
+        "ok   fork -n 2 with one copy that cannot start: the other runs and is reported, the error on stderr, exit 8"
+    );
+}
+
 fn freeze_failures(p: &Project, n0: &str) {
     // Two failures, then the third attempt works: a normal end with a node.
     let r = p.json(&[
@@ -3139,6 +3166,14 @@ mod fake_world {
                     .join(p["snapshot"].as_str().unwrap_or(""));
                 if !snap.is_dir() {
                     return Err((NOT_FOUND, "no such snapshot".into()));
+                }
+                // A test makes one restore fail (a provider's quota): the one whose mkdir wins (a removal is not
+                // exclusive on every file system, a mkdir is).
+                if base.join("restore-fails-once").exists()
+                    && std::fs::create_dir(base.join("restore-fails-once.taken")).is_ok()
+                {
+                    let _ = std::fs::remove_file(base.join("restore-fails-once"));
+                    return Err((-32003, "fake: quota of machines reached".into()));
                 }
                 let ram = snap.with_extension("ram");
                 let held = std::fs::read_to_string(&ram).ok().map(PathBuf::from);

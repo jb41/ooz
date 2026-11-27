@@ -447,14 +447,31 @@ pub async fn fork(app: &Arc<App>, node_id: &str, req: ForkReq) -> ApiResult<Valu
             start_session(&app, base, opts).await
         }));
     }
+    // Every start is awaited: a copy that could not start (a provider's quota, say) leaves the others running, and
+    // the answer names both, so no running copy goes unreported. A harness that did not start still has its session
+    // (stop reason `error`).
+    let mut errors = Vec::new();
     for h in handles {
         match h.await {
-            Ok(Ok(sid)) => sessions.push(sid),
-            Ok(Err(e)) => return Err(e),
-            Err(e) => return Err(ApiError::internal(e.to_string())),
+            Ok(Ok(s)) => sessions.push(s.sid),
+            Ok(Err(e)) => errors.push(e),
+            Err(e) => errors.push(ApiError::internal(e.to_string())),
         }
     }
-    Ok(json!({"fork_node": fork_node, "sessions": sessions}))
+    if sessions.is_empty() && !errors.is_empty() {
+        return Err(errors.swap_remove(0));
+    }
+    let mut out = json!({"fork_node": fork_node, "sessions": sessions});
+    if !errors.is_empty() {
+        tracing::warn!(
+            "fork of {}: {} of {n} sessions did not start: {}",
+            parent.id,
+            errors.len(),
+            errors[0].message
+        );
+        out["errors"] = json!(errors.iter().map(|e| &e.message).collect::<Vec<_>>());
+    }
+    Ok(out)
 }
 
 /// A fork from inside a running machine (`ooz-bridge fork`, M2.md step 9): freeze it with its memory while it goes
@@ -506,12 +523,22 @@ pub async fn fork_live(
         let res = copy_live(&app2, &pool, &sid2, labels2).await;
         let sl = short_id(&sid2);
         let state = match res {
-            Ok((node, copies)) => {
+            Ok((node, copies, errors)) => {
                 tracing::info!(
-                    "session {sl}: forked into {} copies from node {node} while it runs on",
-                    copies.len()
+                    "session {sl}: forked into {} copies from node {node} while it runs on{}",
+                    copies.len(),
+                    if errors.is_empty() {
+                        String::new()
+                    } else {
+                        format!("; {} did not start: {}", errors.len(), errors[0])
+                    }
                 );
-                json!({"session": sid2, "status": "done", "node": node, "copies": copies})
+                let mut state =
+                    json!({"session": sid2, "status": "done", "node": node, "copies": copies});
+                if !errors.is_empty() {
+                    state["errors"] = json!(errors);
+                }
+                state
             }
             Err(e) => {
                 tracing::warn!("session {sl}: fork failed: {}", e.message);
@@ -526,12 +553,13 @@ pub async fn fork_live(
     Ok(json!({"fork": id, "n": n, "labels": labels}))
 }
 
+/// Answers the node, the copies that run and why the others did not start.
 async fn copy_live(
     app: &Arc<App>,
     pool: &Pool,
     sid: &str,
     labels: Vec<Option<String>>,
-) -> ApiResult<(String, Vec<Value>)> {
+) -> ApiResult<(String, Vec<Value>, Vec<String>)> {
     let (sandbox, from_id, heads, relay, limits, proc) = {
         let live = app.live.lock().unwrap_or_else(|e| e.into_inner());
         let l = live
@@ -601,18 +629,24 @@ async fn copy_live(
         handles.push(tokio::spawn(async move {
             start_session(&app, node, opts)
                 .await
+                .and_then(Started::running)
                 .map(|s| json!({"session": s, "label": label}))
         }));
     }
+    // Every start is awaited, so the copies that run are reported even when another one failed.
     let mut copies = Vec::new();
+    let mut errors = Vec::new();
     for h in handles {
         match h.await {
             Ok(Ok(c)) => copies.push(c),
-            Ok(Err(e)) => return Err(e),
-            Err(e) => return Err(ApiError::internal(e.to_string())),
+            Ok(Err(e)) => errors.push(e.message),
+            Err(e) => errors.push(e.to_string()),
         }
     }
-    Ok((node.id, copies))
+    if copies.is_empty() && !errors.is_empty() {
+        return Err(ApiError::internal(errors.swap_remove(0)));
+    }
+    Ok((node.id, copies, errors))
 }
 
 const SESSION_FILE: &str = "/run/ooz/session.json";
@@ -743,11 +777,35 @@ pub(crate) fn get_node(app: &App, id: &str) -> ApiResult<Node> {
         .ok_or_else(|| ApiError::not_found(format!("node {id} not found")))
 }
 
+/// A session that was started: its ID, and the error when its harness did not start (the session then ended at once
+/// with stop reason `error`, as `ooz wait` shows).
+pub struct Started {
+    pub sid: String,
+    pub error: Option<String>,
+}
+
+impl Started {
+    /// For a start nobody watches (a wake by a message or an alarm): a harness that did not start is a failed try.
+    pub fn running(self) -> ApiResult<String> {
+        match self.error {
+            None => Ok(self.sid),
+            Some(e) => Err(ApiError::new(
+                axum::http::StatusCode::BAD_GATEWAY,
+                "failed",
+                format!(
+                    "session {}: the harness did not start: {e}",
+                    short_id(&self.sid)
+                ),
+            )),
+        }
+    }
+}
+
 pub(crate) async fn start_session(
     app: &Arc<App>,
     node: Node,
     opts: SessionOpts,
-) -> ApiResult<String> {
+) -> ApiResult<Started> {
     let world = node
         .world
         .clone()
@@ -862,7 +920,7 @@ pub(crate) async fn start_session(
     } else {
         launch(app, &pool, &node, &world, &sandbox, &sid, &token, &opts).await
     };
-    match started {
+    let error = match started {
         Ok(proc) => {
             tracing::info!(
                 "session {sl}: harness running in machine {}; its model calls go through the proxy",
@@ -872,6 +930,7 @@ pub(crate) async fn start_session(
             let app2 = app.clone();
             let sid2 = sid.clone();
             tokio::spawn(async move { monitor(app2, pool, node, sid2, proc, opts.advance).await });
+            None
         }
         Err(e) => {
             let msg = e.message.clone();
@@ -884,13 +943,14 @@ pub(crate) async fn start_session(
                 None,
                 None,
                 StopReason::Error,
-                Some(msg),
+                Some(msg.clone()),
                 None,
             )
             .await;
+            Some(msg)
         }
-    }
-    Ok(sid)
+    };
+    Ok(Started { sid, error })
 }
 
 /// Wake a sleeping agent: its machine was restored from a node that holds memory, so the harness and the relay run

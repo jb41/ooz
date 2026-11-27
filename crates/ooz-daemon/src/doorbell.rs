@@ -281,7 +281,9 @@ async fn wake(app: Arc<App>, label: String, node: ooz_types::Node, ids: Vec<Stri
         trigger: Some(json!({"kind": "msg", "notes": ids})),
     };
     let res = match app.check_proxy_up().await {
-        Ok(()) => ops::start_session(&app, node.clone(), opts).await,
+        Ok(()) => ops::start_session(&app, node.clone(), opts)
+            .await
+            .and_then(ops::Started::running),
         Err(e) => Err(e),
     };
     ops::release_wake(&app, &node.id);

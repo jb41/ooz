@@ -642,7 +642,10 @@ fn run(mut args: Vec<String>) -> Result<(), Fail> {
                 }
                 Ok(s) => {
                     if ctx.json {
-                        println!("{}", json!({"copies": s["copies"], "node": s["node"]}));
+                        println!(
+                            "{}",
+                            json!({"copies": s["copies"], "node": s["node"], "errors": s["errors"]})
+                        );
                     } else {
                         let list: Vec<String> = s["copies"]
                             .as_array()
@@ -657,6 +660,18 @@ fn run(mut args: Vec<String>) -> Result<(), Fail> {
                             })
                             .collect();
                         println!("the original; copies: {}", list.join(", "));
+                    }
+                    // Some copies could not start; the ones above run (do not fork again for them).
+                    if let Some(errors) = s["errors"].as_array().filter(|e| !e.is_empty()) {
+                        return Err(fail(
+                            ErrorKind::Failed,
+                            format!(
+                                "{} of {} copies did not start ({}); the copies listed run",
+                                errors.len(),
+                                errors.len() + s["copies"].as_array().map_or(0, Vec::len),
+                                errors[0].as_str().unwrap_or("?")
+                            ),
+                        ));
                     }
                 }
             }

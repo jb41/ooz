@@ -19,6 +19,15 @@ release, the commit and when it was built. How releases are made: docs/DECISIONS
 
 - The built-in claude-code harness pins Claude Code 2.1.332 (was 2.1.331).
 
+### Fixed
+
+- A wake by a message or an alarm whose harness does not start counts as a failed try (after three, the message is
+  answered with the error, the alarm writes `wake_failed`); it was taken as a wake and tried again every second,
+  each time restoring and destroying a machine.
+- `ooz fork -n N` and `ooz-bridge fork -n N` where some copies cannot start (a provider's quota): the copies that
+  started are reported and keep running, the errors go to stderr, exit code 8. Before, the command failed without
+  naming the copies that ran on, unseen.
+
 ### Security
 
 - A fork of a running agent (`ooz-bridge fork`) gives the original a new session token: the old one, which the
