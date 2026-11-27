@@ -87,14 +87,6 @@ for a daemon harness also sleep, wake by its alarm and by a message, and a fork.
 providers and backends. `ooz harness test NAME` runs these steps (built 2026-11-26, `ooz help harnesses`; the alarm
 is left out, since it needs the model to schedule a job, which tests the model, not ooz).
 
-### One running session per agent (found 2026-11-26, to decide)
-
-`ooz run hermes-1 -d` while a session of `hermes-1` still runs starts a second one from the label's node: two Hermes
-processes, messages to `@hermes-1` reach one of them, and whichever ends last moves the label. `ooz harness test`
-found it (a leftover session took the next run's messages). Proposal: `ooz run LABEL` refuses while a session that
-advances LABEL runs, naming it and `ooz stop` / `ooz sleep`, like `git worktree add` refuses a branch checked out
-elsewhere; `ooz fork` is unaffected (copies are new branches).
-
 ## Harness versions (later; Michał 2026-11-25)
 
 Built-in presets pin their harness: mini-swe-agent 2.4.6, Hermes 0.23.4 (commit `8fc037444`). To decide: how we bump

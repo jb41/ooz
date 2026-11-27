@@ -4,6 +4,13 @@ What changed in each release of `ooz` and `ooz-bridge`, newest first, in the for
 [Keep a Changelog](https://keepachangelog.com). `ooz --version` and `ooz version` show which build you run: the
 release, the commit and when it was built. How releases are made: docs/DECISIONS.md, "Versions".
 
+## Unreleased
+
+### Changed
+
+- An agent runs one session at a time: `ooz run LABEL` while that agent's session runs is refused (exit 7) and names
+  the session to stop, sleep or wait for.
+
 ## 0.5.0 (2026-11-27)
 
 The daemon's API described once (`ooz schema`, OpenAPI 3.1) and served to agents as MCP tools (`/mcp`), which the

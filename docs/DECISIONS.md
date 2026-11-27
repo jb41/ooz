@@ -89,6 +89,11 @@ lines between them. The node is what matters most.
   harness (Claude Code) on Claude goes through untouched; a Messages harness on any other model is translated to Chat
   and back, so a cheap model can run under Claude Code. Records stay OpenAI Chat. Anthropic's answers carry tokens by
   kind but no cost, so the cost comes from `[prices]`, with `cache_write` for cache writes (default 1.25 × input).
+- One running session per agent (Michał 2026-11-27): `ooz run LABEL` while a session that moves LABEL runs is
+  refused (conflict, exit 7), naming the session and `ooz stop` / `ooz sleep` / `ooz wait`, like `git worktree add`
+  refuses a branch checked out elsewhere. A second session would start from the label's old node, take part of the
+  agent's messages and move the label back when it ended; `ooz harness test` hit exactly that. `ooz fork LABEL
+  --label NAME` makes copies, which are new agents; wakes by an alarm or a message start only a sleeping agent.
 - Remote MCP as built (Michał 2026-11-19 and 26): `POST /mcp` on the daemon with the session token, MCP over
   Streamable HTTP, stateless, JSON answers. Its tools are the agent's reads and posts (whoami, channels, read, inbox,
   post, lineage, children, leaves, verdict, cat, webhooks), run by the very handlers of `/v1/bridge/*`; `fork` and

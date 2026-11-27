@@ -160,6 +160,7 @@ fn main() {
     fork_judge_label(&p);
     watching(&p, &n0);
     error_kinds(&p, &n0);
+    one_session_per_agent(&p, &n0);
     freeze_failures(&p, &n0);
     sleep_and_wake(&p, &n0);
     quiet_sleep(&p, &n0);
@@ -996,6 +997,29 @@ fn freeze_failures(p: &Project, n0: &str) {
 
 /// `ooz sleep` freezes the machine's memory too, and a session from that node wakes the same process where it stopped
 /// (M2.md step 4). The fake world keeps "memory" by stopping the machine's processes and moving the machine.
+/// `ooz run LABEL` while that agent's session runs is refused (conflict, exit 7) with the session and what to do;
+/// once it has ended, the label runs again.
+fn one_session_per_agent(p: &Project, n0: &str) {
+    p.ok(&["label", "solo", n0]);
+    let s = p.ok(&["run", "solo", "-d", "-q", "--task", "sleep 30"]);
+    let s = s.trim();
+    let o = p.run(&["run", "solo", "-d", "--task", "true"]);
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert_eq!(o.status.code(), Some(7), "{err}");
+    assert!(
+        err.contains(&format!("agent solo already runs as session {s}"))
+            && err.contains(&format!("ooz stop {s}")),
+        "{err}"
+    );
+    p.ok(&["stop", s]);
+    p.json(&["wait", s]);
+    let s2 = p.ok(&["run", "solo", "-d", "-q", "--task", "true"]);
+    p.json(&["wait", s2.trim()]);
+    println!(
+        "ok   one running session per agent: a second ooz run of the label is refused (exit 7), and runs once the first ended"
+    );
+}
+
 fn sleep_and_wake(p: &Project, n0: &str) {
     let lines = |f: &PathBuf| -> Vec<u64> {
         std::fs::read_to_string(f)

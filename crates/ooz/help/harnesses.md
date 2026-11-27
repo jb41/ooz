@@ -266,7 +266,8 @@ A sleeping agent wakes by itself on its alarm. Just before the freeze the daemon
 crontabs (what `crontab -e` writes) and the harness's own scheduled jobs, which its `wake_at` command prints (below).
 It wakes the machine 90 s before the earliest job, because cron needs up to a minute after a wake. An agent can also ask to sleep
 until a time with `ooz-bridge sleep --until TIME` (`ooz-bridge help sleep`). `ooz ls` shows `asleep: disk+memory,
-wakes in 42m (16:58:30)`. The woken session gets the limits of the session that slept, and the agent's label moves on
+wakes in 42m (16:58:30)`. An agent runs one session at a time: `ooz run LABEL` while it runs is refused (exit 7) and
+names the session. The woken session gets the limits of the session that slept, and the agent's label moves on
 as with `ooz run`. Running the node yourself before then wakes it at once and drops the alarm. An alarm missed while
 the daemon was down rings at the next `ooz up`.
 

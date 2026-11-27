@@ -332,6 +332,28 @@ pub async fn fork(app: &Arc<App>, node_id: &str, req: ForkReq) -> ApiResult<Valu
     if let Some(h) = req.overrides.as_ref().and_then(|o| o.harness.as_ref()) {
         check_reserved(&h.env, "the harness env")?;
     }
+    // One running session per agent, like `git worktree add` refusing a branch checked out elsewhere: a second one
+    // would start from the label's old node, take half its messages and move the label back when it ends. Wakes by an
+    // alarm or a message start only a sleeping agent, which has no session.
+    if let Some(label) = req.advance.as_deref() {
+        let running = app
+            .live
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .find(|(_, l)| l.agent.as_deref() == Some(label))
+            .map(|(sid, l)| (sid.clone(), l.status.clone()));
+        if let Some((sid, status)) = running {
+            return Err(ApiError::new(
+                axum::http::StatusCode::CONFLICT,
+                "conflict",
+                format!(
+                    "agent {label} already runs as session {sid} ({status}); `ooz stop {sid}` or `ooz sleep {sid}` \
+                     first, `ooz wait {sid}` to wait for it, or `ooz fork {label} --label NAME` for a copy\n→ ooz help harnesses"
+                ),
+            ));
+        }
+    }
     if holds_ram(&parent) {
         // Restoring a memory snapshot brings its processes back, so no other harness or model can start on it.
         if req.task.is_some() || req.stdin.is_some() {
