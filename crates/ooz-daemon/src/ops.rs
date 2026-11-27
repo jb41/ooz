@@ -37,7 +37,7 @@ pub struct CreateReq {
 /// Build a world from a recipe, install the harness and the bridge, freeze the disk, write a `create` node.
 pub async fn create(app: &Arc<App>, req: CreateReq) -> ApiResult<Node> {
     check_reserved(&req.harness.env, "the harness env")?;
-    app.check_reachable(&req.world.backend)?;
+    app.check_reachable(&req.world.backend).await?;
     let pool = app.pool(&req.world.backend)?;
     let t0 = Instant::now();
     tracing::info!(
@@ -921,7 +921,7 @@ pub(crate) async fn start_session(
         .world
         .clone()
         .ok_or_else(|| ApiError::invalid("node has no world"))?;
-    app.check_reachable(&world.backend)?;
+    app.check_reachable(&world.backend).await?;
     let pool = app.pool(&world.backend)?;
     let sid = new_id();
     let sl = short_id(&sid);
@@ -1089,7 +1089,7 @@ async fn resume(
         .get("relay")
         .and_then(Value::as_bool)
         .unwrap_or(false);
-    let (daemon_url, proxy_url) = app.public_urls(&world.backend);
+    let (daemon_url, proxy_url) = app.machine_urls(&world.backend).await?;
     // `trigger` tells a waiting `ooz-bridge sleep` why it woke.
     let session_json = json!({
         "daemon_url": daemon_url, "proxy_url": proxy_url, "session_token": token, "session_id": sid,
@@ -1247,7 +1247,7 @@ async fn launch(
     token: &str,
     opts: &SessionOpts,
 ) -> ApiResult<String> {
-    let (daemon_url, proxy_url) = app.public_urls(&world.backend);
+    let (daemon_url, proxy_url) = app.machine_urls(&world.backend).await?;
     tracing::info!(
         "session {}: machine reaches the daemon at {daemon_url}, the proxy at {proxy_url}",
         short_id(sid)
@@ -2484,12 +2484,15 @@ pub async fn rescue_open_sessions(app: Arc<App>, open: Vec<OpenSession>) {
         // The token the harness holds is in the machine; the start record keeps its fingerprint, and each fork of the
         // live agent the fingerprint of the token it moved to.
         let known = token_ids(&app, &sid, &data);
+        let daemon_url = app.machine_urls(&backend).await.ok().map(|u| u.0);
         let token = match pool.read(&sandbox, SESSION_FILE).await {
             Ok(b) => serde_json::from_slice::<Value>(&b).ok().filter(|v| {
                 v["session_token"]
                     .as_str()
                     .is_some_and(|t| known.contains(&fingerprint(t)))
-                    && v["daemon_url"].as_str() == Some(app.public_urls(&backend).0.as_str())
+                    && daemon_url
+                        .as_deref()
+                        .is_some_and(|u| v["daemon_url"].as_str() == Some(u))
             }),
             Err(_) => None,
         }

@@ -58,7 +58,7 @@ ID, for a daemon that restarts while the session runs.
 
 | machine runs in | `OOZ_PROXY_URL` | `OOZ_URL` |
 |---|---|---|
-| local Docker | `http://host.docker.internal:7778/v1` (Docker's name for the host) | `http://host.docker.internal:7777` |
+| local Docker, or any backend whose plugin gives `caps.host` | `http://host.docker.internal:7778/v1` (Docker's name for the host; else the plugin's `caps.host`) | `http://host.docker.internal:7777` |
 | E2B, any other backend | `[proxy] public_url`, else the quick tunnel `https://<random>.trycloudflare.com/v1` | `[daemon] public_url`, else the tunnel |
 
 ## Who talks to whom

@@ -218,21 +218,46 @@ impl App {
         Ok(p)
     }
 
-    /// Addresses a machine of this backend uses to reach the daemon and the proxy. Docker machines reach this host
-    /// as host.docker.internal; remote worlds use the configured public URLs, else the tunnel URLs in
-    /// `<store>/tunnel.json`, read at every session start so a new tunnel needs no restart.
-    pub fn public_urls(&self, backend: &str) -> (String, String) {
-        let port = self.cfg.listen.rsplit(':').next().unwrap_or("7777");
-        if backend == "docker" {
-            return (
-                format!("http://host.docker.internal:{port}"),
-                format!("http://host.docker.internal:{}/v1", self.cfg.proxy_port),
-            );
-        }
-        let tunnel: Value = std::fs::read_to_string(self.cfg.store.join("tunnel.json"))
+    /// Addresses a machine of this backend uses to reach the daemon and the proxy. Machines that run on this computer
+    /// reach it at the name their plugin gives in `caps.host` (Docker: host.docker.internal); remote worlds use the
+    /// public addresses.
+    pub async fn machine_urls(&self, backend: &str) -> Result<(String, String), ApiError> {
+        Ok(match self.local_host(backend).await? {
+            Some(host) => (
+                format!("http://{host}:{}", self.daemon_port()),
+                format!("http://{host}:{}/v1", self.cfg.proxy_port),
+            ),
+            None => self.public_urls(),
+        })
+    }
+
+    /// The name machines of this backend use for this computer when they run on it (`caps.host`, from its plugin);
+    /// None for a remote world.
+    async fn local_host(&self, backend: &str) -> Result<Option<String>, ApiError> {
+        let caps = self.pool(backend)?.caps().await?;
+        Ok(caps["host"]
+            .as_str()
+            .filter(|h| !h.is_empty())
+            .map(String::from))
+    }
+
+    fn daemon_port(&self) -> &str {
+        self.cfg.listen.rsplit(':').next().unwrap_or("7777")
+    }
+
+    /// The quick tunnels `ooz up` opened (`<store>/tunnel.json`), read at every call so a new tunnel needs no restart.
+    fn tunnel(&self) -> Value {
+        std::fs::read_to_string(self.cfg.store.join("tunnel.json"))
             .ok()
             .and_then(|t| serde_json::from_str(&t).ok())
-            .unwrap_or(Value::Null);
+            .unwrap_or(Value::Null)
+    }
+
+    /// The daemon's and the proxy's public addresses: the configured public URLs, else the tunnel URLs, else this
+    /// computer's loopback.
+    pub fn public_urls(&self) -> (String, String) {
+        let port = self.daemon_port();
+        let tunnel = self.tunnel();
         let daemon = self
             .cfg
             .public_url
@@ -271,30 +296,17 @@ impl App {
         }
     }
 
-    /// Machines on a remote backend reach the daemon and the proxy at their public addresses. A quick tunnel that
-    /// `ooz up` opened takes one to three minutes to appear in DNS; a machine started before that reaches neither, so
-    /// none is started while the tunnel opens (`ready: false` in tunnel.json).
-    pub fn check_reachable(&self, backend: &str) -> Result<(), ApiError> {
-        if backend == "docker" || self.cfg.public_url.is_some() {
+    /// Machines on a remote backend reach the daemon and the proxy only at public addresses: see `reachable`.
+    pub async fn check_reachable(&self, backend: &str) -> Result<(), ApiError> {
+        if self.local_host(backend).await?.is_some() {
             return Ok(());
         }
-        let tunnel: Value = std::fs::read_to_string(self.cfg.store.join("tunnel.json"))
-            .ok()
-            .and_then(|t| serde_json::from_str(&t).ok())
-            .unwrap_or(Value::Null);
-        if tunnel["ready"] == false {
-            return Err(ApiError::new(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "proxy_unreachable",
-                format!(
-                    "{backend} machines cannot reach this daemon yet: its quick tunnel ({}) is not in DNS yet, which \
-                     takes 1-3 minutes after `ooz up`; try again in a minute (`ooz up -d` waits for it), or give \
-                     [daemon] public_url and [proxy] public_url in ooz.toml\n→ ooz help up",
-                    tunnel["daemon"].as_str().unwrap_or("?")
-                ),
-            ));
-        }
-        Ok(())
+        reachable(
+            backend,
+            self.cfg.public_url.is_some(),
+            self.cfg.proxy_public_url.is_some(),
+            &self.tunnel(),
+        )
     }
 
     pub fn check_project(&self, headers: &HeaderMap) -> Result<(), ApiError> {
@@ -431,6 +443,43 @@ impl From<StoreError> for ApiError {
     }
 }
 
+/// Whether remote machines can reach the daemon and the proxy, from the public URLs ooz.toml gives (`daemon_url`,
+/// `proxy_url`) and the quick tunnels `ooz up` opened. Without an address a machine would get this computer's
+/// loopback, its own; and a quick tunnel takes one to three minutes to appear in DNS (`ready: false` in tunnel.json).
+/// Either way it would reach neither, so none is started.
+fn reachable(
+    backend: &str,
+    daemon_url: bool,
+    proxy_url: bool,
+    tunnel: &Value,
+) -> Result<(), ApiError> {
+    if (!daemon_url && tunnel["daemon"].is_null()) || (!proxy_url && tunnel["proxy"].is_null()) {
+        return Err(ApiError::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "proxy_unreachable",
+            format!(
+                "{backend} machines run elsewhere (its plugin gives no `host` in caps), so they reach this daemon and \
+                 its proxy only at public addresses, and there are none: run `ooz up --tunnel` (Cloudflare quick \
+                 tunnels, needs cloudflared), or give [daemon] public_url and [proxy] public_url in ooz.toml\n\
+                 → ooz help backends"
+            ),
+        ));
+    }
+    if !daemon_url && tunnel["ready"] == false {
+        return Err(ApiError::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "proxy_unreachable",
+            format!(
+                "{backend} machines cannot reach this daemon yet: its quick tunnel ({}) is not in DNS yet, which \
+                 takes 1-3 minutes after `ooz up`; try again in a minute (`ooz up -d` waits for it), or give \
+                 [daemon] public_url and [proxy] public_url in ooz.toml\n→ ooz help up",
+                tunnel["daemon"].as_str().unwrap_or("?")
+            ),
+        ));
+    }
+    Ok(())
+}
+
 impl From<PluginError> for ApiError {
     fn from(e: PluginError) -> ApiError {
         match &e {
@@ -468,5 +517,41 @@ pub fn obj(v: Value) -> ooz_types::Data {
     match v {
         Value::Object(m) => m,
         _ => ooz_types::Data::new(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Remote machines start only with an address for both the daemon and the proxy, and not while a quick tunnel is
+    /// on its way to DNS.
+    #[test]
+    fn remote_machines_need_public_addresses() {
+        let none = Value::Null;
+        let e = reachable("e2b", false, false, &none).unwrap_err();
+        assert!(
+            e.message.contains("ooz up --tunnel") && e.message.ends_with("→ ooz help backends"),
+            "{}",
+            e.message
+        );
+        assert!(
+            reachable("e2b", true, false, &none).is_err(),
+            "no proxy address"
+        );
+        assert!(reachable("e2b", true, true, &none).is_ok());
+        let opening = json!({"daemon": "https://a.trycloudflare.com", "proxy": "https://b.trycloudflare.com/v1", "ready": false});
+        assert!(
+            reachable("e2b", false, false, &opening)
+                .unwrap_err()
+                .message
+                .contains("not in DNS yet")
+        );
+        assert!(
+            reachable("e2b", true, true, &opening).is_ok(),
+            "the configured URLs win"
+        );
+        let ready = json!({"daemon": "https://a.trycloudflare.com", "proxy": "https://b.trycloudflare.com/v1", "ready": true});
+        assert!(reachable("e2b", false, false, &ready).is_ok());
     }
 }

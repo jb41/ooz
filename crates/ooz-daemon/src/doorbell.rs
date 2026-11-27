@@ -449,7 +449,7 @@ async fn run_bridge(app: &Arc<App>, sid: &str, ids: &[String]) -> Result<(), Str
     // Relative to the workdir, like the quiet probe: the same command works in worlds that map the machine's root.
     let up = "../".repeat(workdir.split('/').filter(|c| !c.is_empty()).count());
     let cmd = format!("{up}opt/ooz/bin/ooz-bridge deliver {}", ids.join(" "));
-    let (daemon_url, _) = app.public_urls(&backend);
+    let (daemon_url, _) = app.machine_urls(&backend).await.map_err(|e| e.message)?;
     let env = json!({"OOZ_URL": daemon_url, "OOZ_SESSION_TOKEN": token});
     let proc = pool
         .spawn(&sandbox, &cmd, &env, Some(&workdir), None)

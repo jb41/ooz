@@ -40,10 +40,12 @@ cpu = 2
 memory_mb = 4096
 ```
 
-Machines on any backend other than `docker` are remote: they reach the daemon and the proxy through
-`[daemon] public_url` and `[proxy] public_url`, or, without them, through Cloudflare quick tunnels that `ooz up`
-opens (needs `cloudflared`). `ooz up --tunnel` opens them for a docker default too. A quick tunnel's names take 1-3
-minutes to reach DNS: until then the daemon starts no remote machine (it says so), and `ooz up -d` waits for them.
+Machines on `docker` run on this computer and reach the daemon and the proxy at `host.docker.internal`. The other
+built-in backends are remote: their machines reach them through `[daemon] public_url` and `[proxy] public_url`, or,
+without them, through Cloudflare quick tunnels that `ooz up` opens when `defaults.backend` is not `docker` (needs
+`cloudflared`); `ooz up --tunnel` opens them for a docker default too. Without either the daemon starts no remote
+machine and says so. A quick tunnel's names take 1-3 minutes to reach DNS: until then the daemon starts no remote
+machine either, and `ooz up -d` waits for them. A plugin says which kind it is with `caps.host` (below).
 
 ## Add a backend
 
@@ -70,7 +72,9 @@ minutes to reach DNS: until then the daemon starts no remote machine (it says so
    ```
 
 4. Use it: `ooz create --backend my-world --image python:3.12-slim-bookworm --label w`. A running daemon reads
-   `ooz.toml` again when it meets a backend it does not know, so no restart is needed.
+   `ooz.toml` again when it meets a backend it does not know, so no restart is needed. The minimal plugin's machines
+   run on this computer (`caps.host`), so they need no tunnel; machines at a provider need `ooz up --tunnel` or the
+   public URLs, like `e2b`'s.
 
 ## What a provider must offer
 
@@ -95,7 +99,7 @@ environment, so it reads its provider key there.
 
 | method | params | result |
 |---|---|---|
-| `caps` | – | `{backend, disk_snapshot, ram_snapshot, fork_max, screen, gpu, os, arch}` |
+| `caps` | – | `{backend, disk_snapshot, ram_snapshot, fork_max, screen, gpu, os, arch, host?}` |
 | `create` | `recipe` (`image`, `workdir`, `setup`, `env`, `files`, `config`), `meta?` | `{live}` |
 | `exec` | `live`, `cmd` (a string for `sh -c`), `env?`, `workdir?`, `timeout?` (s) | `{exit, stdout, stderr}` |
 | `spawn` | `live`, `cmd`, `env?`, `workdir?`, `stdin?` (text) | `{proc}` |
@@ -119,6 +123,9 @@ environment, so it reads its provider key there.
 Rules:
 - `live` and `snapshot` are the plugin's own IDs (strings); the daemon only stores and passes them back.
 - `caps.arch` is the machines' CPU (`x86_64` or `aarch64`): the daemon uploads the `ooz-bridge` binary built for it.
+- `caps.host` only when the machines run on the computer that runs ooz: the name they reach it by (Docker's
+  `host.docker.internal`, which a container resolves with `--add-host host.docker.internal:host-gateway`). They then
+  reach the daemon and the proxy there. Leave it out for machines at a provider: they get the public addresses.
 - `create` needs only `image` and `config` (the `[backends.NAME]` table). The daemon itself creates `workdir`,
   writes `files` and runs `setup` with the recipe's `env` through `exec` and `files_write`. `recipe` has no
   provider-specific keys.

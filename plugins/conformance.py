@@ -59,7 +59,9 @@ def main():
     t0 = time.time()
     try:
         caps = pl.ok("caps")
-        check(caps.get("disk_snapshot") is True, f"caps: {caps}")
+        host = caps.get("host")  # optional: the name local machines use for this computer
+        check(caps.get("disk_snapshot") is True and (host is None or (isinstance(host, str) and host)),
+              f"caps: {caps}")
 
         live = pl.ok("create", recipe=json.loads(a.recipe))["live"]
         made_lives.append(live)

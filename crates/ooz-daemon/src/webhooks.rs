@@ -75,7 +75,7 @@ fn from_note(n: &Note) -> Option<(String, Hook)> {
 
 /// The URL others call: the daemon's public address (`[daemon] public_url` or the tunnel), else its local one.
 pub fn base_url(app: &App) -> (String, bool) {
-    let (url, _) = app.public_urls("outside");
+    let (url, _) = app.public_urls();
     let public = !url.starts_with("http://127.0.0.1") && !url.starts_with("http://localhost");
     (url, public)
 }

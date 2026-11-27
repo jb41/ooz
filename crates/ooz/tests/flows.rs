@@ -2345,9 +2345,9 @@ fn prices_and_reload(p: &Project, n0: &str) {
     std::fs::write(
         p.root.join("ooz.toml"),
         format!(
-            "{}\n[backends.fake2]\ncommand = \"{} --fake-world\"\n",
+            "{}\n[backends.fake2]\ncommand = \"{exe} --fake-world\"\n\n[backends.fakehost]\ncommand = \"{exe} --fake-world --host localhost\"\n",
             std::fs::read_to_string(p.root.join("ooz.toml")).unwrap(),
-            exe.display()
+            exe = exe.display()
         ),
     )
     .unwrap();
@@ -2361,6 +2361,46 @@ fn prices_and_reload(p: &Project, n0: &str) {
         "true",
     ]);
     assert_eq!(node["world"]["backend"], "fake2", "{node}");
+    // A plugin whose machines run on this computer (caps.host) gives them that name, not the public addresses.
+    let local = p.json(&[
+        "create",
+        "--backend",
+        "fakehost",
+        "--image",
+        "x",
+        "--command",
+        "sh -c \"$OOZ_TASK\"",
+    ]);
+    let r = p.json(&[
+        "fork",
+        local["id"].as_str().unwrap_or(""),
+        "--task",
+        "echo \"$OOZ_URL $OOZ_PROXY_URL\"",
+    ]);
+    let stdout = p.json(&["show", r[0]["node"].as_str().unwrap_or("")])["made_by"]["stop"]["data"]
+        ["stdout"]
+        .as_str()
+        .unwrap_or("")
+        .to_string();
+    let urls = p.ok(&["cat", &stdout]);
+    let toml = std::fs::read_to_string(p.root.join("ooz.toml")).unwrap();
+    let port = |section: &str| {
+        let rest = &toml[toml.find(section).unwrap()..];
+        let listen = &rest[rest.find("listen = \"127.0.0.1:").unwrap() + 20..];
+        listen[..listen.find('"').unwrap()].to_string()
+    };
+    assert_eq!(
+        urls.trim(),
+        format!(
+            "http://localhost:{} http://localhost:{}/v1",
+            port("[daemon]"),
+            port("[proxy]")
+        ),
+        "{r}"
+    );
+    println!(
+        "ok   a backend whose plugin gives caps.host: its machines reach the daemon and the proxy by that name"
+    );
     // The CLI reads the new price: no refusal.
     let (late_price, _) = fork("far/nocost-late", "sh call.sh");
     let (late_key, _) = fork_with("late/m", "sh call.sh", &["--no-budget"]);
@@ -3235,10 +3275,18 @@ mod fake_world {
 
     type R = Result<Value, (i64, String)>;
     const NOT_FOUND: i64 = -32001;
+    /// `--fake-world --host NAME`: the plugin says its machines run on this computer and reach it as NAME (caps.host).
+    static HOST: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
 
     /// State lives on disk under the plugin's working directory (the project root), because the daemon may run
     /// several copies of a plugin.
     pub fn serve() {
+        let args: Vec<String> = std::env::args().collect();
+        let host = args
+            .iter()
+            .position(|a| a == "--host")
+            .and_then(|i| args.get(i + 1).cloned());
+        HOST.set(host).unwrap();
         let base = std::env::current_dir().unwrap().join(".fake-world");
         std::fs::create_dir_all(base.join("machines")).unwrap();
         std::fs::create_dir_all(base.join("snapshots")).unwrap();
@@ -3375,10 +3423,14 @@ mod fake_world {
 
     fn handle(base: &Path, method: &str, p: &Value) -> R {
         match method {
-            "caps" => Ok(
-                json!({"backend": "fake", "disk_snapshot": true, "ram_snapshot": true, "fork_max": 64,
-                               "screen": false, "gpu": false, "os": ["linux"], "arch": "fake"}),
-            ),
+            "caps" => {
+                let mut caps = json!({"backend": "fake", "disk_snapshot": true, "ram_snapshot": true, "fork_max": 64,
+                                      "screen": false, "gpu": false, "os": ["linux"], "arch": "fake"});
+                if let Some(host) = HOST.get().cloned().flatten() {
+                    caps["host"] = json!(host);
+                }
+                Ok(caps)
+            }
             "create" => {
                 let live = new_id("m");
                 std::fs::create_dir_all(base.join("machines").join(&live)).unwrap();

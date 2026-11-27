@@ -258,7 +258,7 @@ written to `.ooz/plugins/` at `ooz up`. Protocol details: `ooz help backends`.
 
 | method | result |
 |---|---|
-| `caps()` | `{disk_snapshot, ram_snapshot, fork_max, pause, screen, input, gpu, os}` |
+| `caps()` | `{backend, disk_snapshot, ram_snapshot, fork_max, screen, gpu, os, arch, host?}`; `host` (e.g. `host.docker.internal`) when the machines run on the daemon's computer, else they get its public addresses |
 | `create(recipe, meta?)` | a live machine; `recipe` = image, workdir, setup, env, files, config (`[backends.NAME]` from `ooz.toml`) |
 | `spawn(live, cmd, env, stdin?)` | a long-running process with pipes (the harness) |
 | `proc_status(proc)`, `proc_output(proc)` | state, exit code, stdout and stderr |

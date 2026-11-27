@@ -91,6 +91,12 @@ release, the commit and when it was built. How releases are made: docs/DECISIONS
   `setup` through `exec`), and `freeze` gets `keep: true` when the daemon forks a live agent. Its minimal plugin
   reports the Docker engine's CPU (not Python's), answers an unexpected failure with -32003 instead of exiting, and
   fails `spawn` when it cannot prepare the process. `ooz help ooz.toml` lists every built-in harness and backend.
+- Sessions on a plugin whose machines run on this computer, like the minimal plugin in `ooz help backends`, reached
+  neither the daemon nor the proxy: only a backend named `docker` got `host.docker.internal`, any other `127.0.0.1`
+  (the machine itself) unless a tunnel was open, so every model call failed. A plugin now says its machines run here
+  with `caps.host`, the name they reach this computer by; the built-in `docker` and the minimal plugin give
+  `host.docker.internal`. A remote backend's machine is no longer started without a public address: with no
+  `public_url` and no tunnel, ooz says to run `ooz up --tunnel` or set `public_url` (exit 5).
 
 ### Security
 

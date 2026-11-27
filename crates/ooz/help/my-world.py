@@ -51,8 +51,10 @@ def start(image):
 def caps(p):
     engine = json.loads(run(["docker", "info", "--format", "json"]))["Architecture"]  # the machines' CPU
     arch = {"arm64": "aarch64", "amd64": "x86_64"}.get(engine, engine)
+    # `host`: machines run on this computer and reach it by this name (`--add-host` above); leave it out when they
+    # run at a provider, which makes them reach ooz at its public address.
     return {"backend": "my-world", "disk_snapshot": True, "ram_snapshot": False, "fork_max": 16,
-            "screen": False, "gpu": False, "os": ["linux"], "arch": arch}
+            "screen": False, "gpu": False, "os": ["linux"], "arch": arch, "host": "host.docker.internal"}
 
 
 def create(p):
