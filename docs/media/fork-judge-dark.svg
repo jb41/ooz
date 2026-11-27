@@ -1,0 +1,105 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 330" width="800" height="330" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
+  <title>ooz: one agent, frozen into a node, forked into four harnesses, judged; the best one goes on</title>
+  <style>
+    :root { --ink: #1f2328; --soft: #656d76; --line: #8c959f; --node: #ffffff; --run: #0969da; --best: #1a7f37; --badge: #f6f8fa; }
+    :root { --ink: #e6edf3; --soft: #9198a1; --line: #6e7681; --node: #0d1117; --run: #4493f8; --sleep: #ab7df8; --best: #3fb950; --badge: #161b22; }
+    text { fill: var(--ink); }
+    .soft { fill: var(--soft); font-size: 13px; }
+    .lbl { font-size: 14px; font-weight: 600; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+    .node { fill: var(--node); stroke: var(--line); stroke-width: 2.5; }
+    .edge { fill: none; stroke: var(--line); stroke-width: 2.5; stroke-dasharray: 400; stroke-dashoffset: 400; }
+    .badge { fill: var(--badge); stroke: var(--line); stroke-width: 1.5; }
+    .t { opacity: 0; }
+
+    /* One loop is 12 s. */
+    .a, .edge, .t, .run-dot, .best, .dim { animation-duration: 12s; animation-iteration-count: infinite; animation-timing-function: ease-out; }
+
+    @keyframes show-0  { 0%, 2% { opacity: 0 } 6%, 96% { opacity: 1 } 100% { opacity: 0 } }
+    @keyframes draw-run { 0%, 8% { stroke-dashoffset: 400 } 20%, 96% { stroke-dashoffset: 0 } 100% { stroke-dashoffset: 400 } }
+    @keyframes show-run { 0%, 18% { opacity: 0 } 21%, 96% { opacity: 1 } 100% { opacity: 0 } }
+    @keyframes dot { 0%, 8% { opacity: 0; transform: translateX(0) } 9% { opacity: 1 } 19% { opacity: 1; transform: translateX(150px) } 20%, 100% { opacity: 0; transform: translateX(150px) } }
+    @keyframes draw-fork { 0%, 24% { stroke-dashoffset: 400 } 34%, 96% { stroke-dashoffset: 0 } 100% { stroke-dashoffset: 400 } }
+    @keyframes show-fork { 0%, 31% { opacity: 0 } 35%, 96% { opacity: 1 } 100% { opacity: 0 } }
+    @keyframes show-judge { 0%, 42% { opacity: 0 } 46%, 96% { opacity: 1 } 100% { opacity: 0 } }
+    @keyframes dim { 0%, 56% { opacity: 1 } 62%, 96% { opacity: .35 } 100% { opacity: 1 } }
+    @keyframes best { 0%, 56% { stroke: var(--line); stroke-width: 2.5 } 62%, 96% { stroke: var(--best); stroke-width: 4 } 100% { stroke: var(--line) } }
+    @keyframes draw-go { 0%, 64% { stroke-dashoffset: 400 } 74%, 96% { stroke-dashoffset: 0 } 100% { stroke-dashoffset: 400 } }
+    @keyframes show-go { 0%, 72% { opacity: 0 } 76%, 96% { opacity: 1 } 100% { opacity: 0 } }
+    @keyframes caption-1 { 0%, 2% { opacity: 0 } 5%, 22% { opacity: 1 } 24%, 100% { opacity: 0 } }
+    @keyframes caption-2 { 0%, 24% { opacity: 0 } 27%, 42% { opacity: 1 } 44%, 100% { opacity: 0 } }
+    @keyframes caption-3 { 0%, 44% { opacity: 0 } 47%, 62% { opacity: 1 } 64%, 100% { opacity: 0 } }
+    @keyframes caption-4 { 0%, 64% { opacity: 0 } 67%, 96% { opacity: 1 } 100% { opacity: 0 } }
+
+    .s0 { animation-name: show-0; }
+    .er { animation-name: draw-run; }
+    .sr { animation-name: show-run; }
+    .run-dot { animation-name: dot; animation-timing-function: linear; }
+    .ef { animation-name: draw-fork; }
+    .ef2 { animation-name: draw-fork; animation-delay: .15s; }
+    .ef3 { animation-name: draw-fork; animation-delay: .3s; }
+    .ef4 { animation-name: draw-fork; animation-delay: .45s; }
+    .sf { animation-name: show-fork; }
+    .sj { animation-name: show-judge; }
+    .dim { animation-name: dim; }
+    .best { animation-name: best; }
+    .eg { animation-name: draw-go; }
+    .sg { animation-name: show-go; }
+    .c1 { animation-name: caption-1; }
+    .c2 { animation-name: caption-2; }
+    .c3 { animation-name: caption-3; }
+    .c4 { animation-name: caption-4; }
+  </style>
+
+  <!-- the start node -->
+  <g class="t s0">
+    <circle class="node" cx="60" cy="150" r="16"/>
+    <text class="lbl" x="60" y="190" text-anchor="middle">start</text>
+    <text class="soft" x="60" y="207" text-anchor="middle">a frozen machine</text>
+  </g>
+
+  <!-- the agent runs: a session, then a new node -->
+  <path class="edge er" d="M 76 150 L 214 150"/>
+  <circle class="run-dot" cx="76" cy="150" r="5" style="fill: var(--run)"/>
+  <g class="t sr">
+    <circle class="node" cx="230" cy="150" r="16"/>
+    <text class="soft" x="145" y="138" text-anchor="middle">the agent works</text>
+  </g>
+
+  <!-- fork into four harnesses, same model -->
+  <path class="edge ef"  d="M 246 150 C 320 150, 330 60, 444 60"/>
+  <path class="edge ef2" d="M 246 150 C 320 150, 330 120, 444 120"/>
+  <path class="edge ef3" d="M 246 150 C 320 150, 330 180, 444 180"/>
+  <path class="edge ef4" d="M 246 150 C 320 150, 330 240, 444 240"/>
+
+  <g class="t sf">
+    <g class="dim"><circle class="node" cx="460" cy="60" r="14"/><text class="lbl mono" x="484" y="65">claude-code</text></g>
+    <circle class="node best" cx="460" cy="120" r="14"/><text class="lbl mono" x="484" y="125">codex</text>
+    <g class="dim"><circle class="node" cx="460" cy="180" r="14"/><text class="lbl mono" x="484" y="185">mini-swe-agent</text></g>
+    <g class="dim"><circle class="node" cx="460" cy="240" r="14"/><text class="lbl mono" x="484" y="245">pi</text></g>
+  </g>
+
+  <!-- the judge scores each copy -->
+  <g class="t sj">
+    <g class="dim"><rect class="badge" x="610" y="47" width="54" height="26" rx="6"/><text class="mono" x="637" y="65" text-anchor="middle">0.77</text></g>
+    <rect class="badge best" x="610" y="107" width="54" height="26" rx="6"/><text class="mono" x="637" y="125" text-anchor="middle" style="font-weight:700">0.80</text>
+    <g class="dim"><rect class="badge" x="610" y="167" width="54" height="26" rx="6"/><text class="mono" x="637" y="185" text-anchor="middle">0.75</text></g>
+    <g class="dim"><rect class="badge" x="610" y="227" width="54" height="26" rx="6"/><text class="mono" x="637" y="245" text-anchor="middle">0.75</text></g>
+  </g>
+
+  <!-- the best one goes on -->
+  <path class="edge eg" d="M 664 120 L 742 120" style="stroke: var(--best)"/>
+  <g class="t sg">
+    <circle class="node" cx="758" cy="120" r="14" style="stroke: var(--best); stroke-width: 3"/>
+    <text class="soft" x="758" y="152" text-anchor="middle">goes on</text>
+  </g>
+
+  <!-- captions, one per step -->
+  <g font-size="15">
+    <text class="t c1" x="400" y="300" text-anchor="middle"><tspan font-weight="700">run</tspan>: a harness works in a sandbox machine; every model call is recorded</text>
+    <text class="t c2" x="400" y="300" text-anchor="middle"><tspan font-weight="700">fork</tspan>: copies of that moment, here one per harness, same model</text>
+    <text class="t c3" x="400" y="300" text-anchor="middle"><tspan font-weight="700">judge</tspan>: a test command scores every copy in a fresh machine</text>
+    <text class="t c4" x="400" y="300" text-anchor="middle"><tspan font-weight="700">continue</tspan> from the best, like a git branch</text>
+  </g>
+  <text class="soft" x="400" y="322" text-anchor="middle">A real run: DeepSeek V4.1 Flash, 12 agents in 4 harnesses, Connect Four bots, $0.29 in all</text>
+</svg>

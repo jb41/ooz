@@ -2,6 +2,13 @@
 
 Freeze, fork and wake AI agents. Run many of them side by side, keep every step as data, continue from the best one.
 
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/media/fork-judge-dark.svg">
+    <img alt="An agent runs, its machine is forked into four harnesses on the same model, a judge scores each copy, the best one goes on" src="docs/media/fork-judge-light.svg" width="800">
+  </picture>
+</p>
+
 An agent in ooz is a harness — Claude Code, Codex CLI, mini-swe-agent, pi, Hermes, OpenClaw or your own — running
 the way it always does inside a sandbox machine (local Docker, E2B and nine more backends). ooz turns each moment of
 that agent into a node in a graph:
@@ -41,6 +48,13 @@ ooz history start                         # what the agent and the model said
 - **Agents that live.** A personal assistant or a monitor can run for weeks: asleep with its memory most of the time,
   awake for its jobs, its messages and its webhooks, paid only while awake.
 
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/media/agent-life-dark.svg">
+    <img alt="An agent that keeps running works, sleeps with its memory frozen, wakes on a message, answers, and forks into two copies" src="docs/media/agent-life-light.svg" width="800">
+  </picture>
+</p>
+
 ## Install
 
 ooz builds from source for now (macOS and Linux).
@@ -75,6 +89,13 @@ ooz ps -a                                     # sessions: cost, calls, time, and
 ooz viz --open                                # the tree in a browser
 ooz down
 ```
+
+The harness race of [examples/c4](examples/c4/README.md), the same model in four harnesses, from the terminal (sped
+up; the output is from the real run):
+
+<p align="center">
+  <img alt="A terminal: twelve agents forked from four start nodes, judged, and the leaderboard with each bot's harness" src="docs/media/terminal.svg" width="900">
+</p>
 
 `ooz init` writes a commented `ooz.toml` for a project of your own. [docs/WALKTHROUGH.md](docs/WALKTHROUGH.md) goes
 through a whole run by hand, from one terminal per component.
