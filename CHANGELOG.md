@@ -30,6 +30,9 @@ release, the commit and when it was built. How releases are made: docs/DECISIONS
   agent with a channel whose last delivery (`ooz-bridge deliver`) was newer than the harness's output was taken as
   ended, frozen to its disk and its machine destroyed while it ran. The daemon now notes the harness's process ID in
   the machine (`/run/ooz/harness`).
+- `ooz create`, `ooz judge`, `ooz diff` and `ooz-bridge cat` finish (and destroy their machines) when the client goes
+  away: Ctrl-C, or `ooz-bridge cat` giving up after 30 s, stopped the work between the restore and the destroy, so
+  the machine kept running at the provider, and a cat left the session unable to read again (429).
 - A wake by a message or an alarm whose harness does not start counts as a failed try (after three, the message is
   answered with the error, the alarm writes `wake_failed`); it was taken as a wake and tried again every second,
   each time restoring and destroying a machine.

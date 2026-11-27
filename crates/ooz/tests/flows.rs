@@ -161,6 +161,7 @@ fn main() {
     watching(&p, &n0);
     error_kinds(&p, &n0);
     fork_partial(&p, &n0);
+    judge_detached(&p, &n0);
     one_session_per_agent(&p, &n0);
     harness_versions(&p, &n0);
     freeze_failures(&p, &n0);
@@ -936,6 +937,48 @@ fn fork_partial(p: &Project, n0: &str) {
     println!(
         "ok   fork -n 2 with one copy that cannot start: the other runs and is reported, the error on stderr, exit 8"
     );
+}
+
+/// A judge whose client goes away (Ctrl-C) still finishes: its verdict lands and its throwaway machine is destroyed.
+fn judge_detached(p: &Project, n0: &str) {
+    std::fs::write(
+        p.root.join("slow-judge.toml"),
+        "command = 'sleep 2; echo \"{\\\"score\\\": 0.5}\"'\ntimeout = \"30s\"\n",
+    )
+    .unwrap();
+    let machines = || {
+        std::fs::read_dir(p.root.join(".fake-world/machines"))
+            .map(|d| d.count())
+            .unwrap_or(0)
+    };
+    let verdicts = || {
+        std::fs::read_to_string(p.root.join(".ooz/notes.jsonl"))
+            .unwrap_or_default()
+            .matches("\"kind\":\"verdict\"")
+            .count()
+    };
+    let (m0, v0) = (machines(), verdicts());
+    let mut child = Command::new(OOZ)
+        .arg("-C")
+        .arg(&p.root)
+        .args(["judge", "--with", "slow-judge.toml", n0])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("ooz judge");
+    std::thread::sleep(Duration::from_millis(1000));
+    let _ = child.kill();
+    let _ = child.wait();
+    let t0 = Instant::now();
+    while (verdicts() == v0 || machines() != m0) && t0.elapsed() < Duration::from_secs(15) {
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    assert_eq!(
+        (verdicts(), machines()),
+        (v0 + 1, m0),
+        "the verdict landed and the machine is gone"
+    );
+    println!("ok   judge cut off by its client: the verdict still lands, its machine is destroyed");
 }
 
 fn freeze_failures(p: &Project, n0: &str) {

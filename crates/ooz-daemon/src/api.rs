@@ -153,6 +153,17 @@ async fn not_found(method: axum::http::Method, uri: axum::http::Uri) -> ApiError
     ))
 }
 
+/// Run work that holds a machine (a restore, then a destroy) in a task of its own. When the client goes away (Ctrl-C,
+/// its timeout) axum drops the handler, and work run inside it would stop between the two, leaving the machine
+/// running at the provider.
+pub(crate) async fn detached<T: Send + 'static>(
+    work: impl std::future::Future<Output = ApiResult<T>> + Send + 'static,
+) -> ApiResult<T> {
+    tokio::spawn(work)
+        .await
+        .map_err(|e| ApiError::internal(e.to_string()))?
+}
+
 fn body<T: for<'de> Deserialize<'de>>(bytes: &Bytes) -> ApiResult<T> {
     if bytes.is_empty() {
         return Ok(serde_json::from_str("{}")?);
@@ -168,7 +179,8 @@ async fn health(State(app): S) -> Json<Value> {
 
 async fn create(State(app): S, h: HeaderMap, b: Bytes) -> ApiResult<Json<Value>> {
     app.check_project(&h)?;
-    let node = ops::create(&app, body(&b)?).await?;
+    let req = body(&b)?;
+    let node = detached(async move { ops::create(&app, req).await }).await?;
     Ok(Json(serde_json::to_value(node)?))
 }
 
@@ -189,13 +201,17 @@ async fn judge(
     b: Bytes,
 ) -> ApiResult<Json<Value>> {
     app.check_project(&h)?;
-    let note = ops::judge(&app, &id, body(&b)?).await?;
+    let req = body(&b)?;
+    let note = detached(async move { ops::judge(&app, &id, req).await }).await?;
     Ok(Json(serde_json::to_value(note)?))
 }
 
 async fn diff(State(app): S, h: HeaderMap, b: Bytes) -> ApiResult<Json<Value>> {
     app.check_project(&h)?;
-    Ok(Json(ops::diff(&app, body(&b)?).await?))
+    let req = body(&b)?;
+    Ok(Json(
+        detached(async move { ops::diff(&app, req).await }).await?,
+    ))
 }
 
 #[derive(Deserialize)]

@@ -224,16 +224,22 @@ pub async fn cat(app: &Arc<App>, sid: &str, node: &str, path: &str) -> ApiResult
         l.reading = true;
         l.reads.push(Instant::now());
     }
-    let res = cat_inner(app, &id, path).await;
-    if let Some(l) = app
-        .live
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .get_mut(sid)
-    {
-        l.reading = false;
-    }
-    res
+    // In a task of its own: when the bridge gives up (it waits 30 s), the machine is still destroyed and the session
+    // may read again.
+    let (app, sid, path) = (app.clone(), sid.to_string(), path.to_string());
+    crate::api::detached(async move {
+        let res = cat_inner(&app, &id, &path).await;
+        if let Some(l) = app
+            .live
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get_mut(&sid)
+        {
+            l.reading = false;
+        }
+        res
+    })
+    .await
 }
 
 async fn cat_inner(app: &Arc<App>, id: &str, path: &str) -> ApiResult<Value> {
