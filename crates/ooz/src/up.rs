@@ -227,6 +227,64 @@ fn port_of(listen: &str) -> String {
     listen.rsplit(':').next().unwrap_or("").to_string()
 }
 
+fn wants(services: &[String], s: &str) -> bool {
+    services.is_empty() || services.iter().any(|x| x == s)
+}
+
+/// Whether `ooz up` opens quick tunnels: remote worlds need public addresses, and ooz.toml does not give them.
+fn opens_tunnel(p: &Project, services: &[String], tunnel: bool) -> bool {
+    (tunnel || p.backend(None) != "docker")
+        && wants(services, "daemon")
+        && (p.cfg.daemon.public_url.is_none() || p.cfg.proxy.public_url.is_none())
+}
+
+/// Whether a daemon's `/v1/health` answer comes from this project's daemon: another project's daemon may hold the port.
+fn same_store(health: &serde_json::Value, p: &Project) -> bool {
+    health["store"]
+        .as_str()
+        .is_some_and(|s| Path::new(s).canonicalize().ok() == p.store.canonicalize().ok())
+}
+
+/// `.ooz/up.pid`, locked (flock) for as long as ooz is up. Only the lock says ooz is up: a pid in a file nobody holds
+/// is left from a crash or a reboot, and that number may belong to another process by now.
+fn lock_pid_file(p: &Project) -> Result<std::fs::File> {
+    use std::io::Write;
+    use std::os::fd::AsRawFd;
+    let mut f = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(pid_file(p))?;
+    if unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
+        let pid = std::fs::read_to_string(pid_file(p)).unwrap_or_default();
+        fail!(
+            Conflict,
+            "ooz is already up in this project (pid {}); `ooz down` stops it",
+            pid.trim()
+        );
+    }
+    f.set_len(0)?;
+    write!(f, "{}", std::process::id())?;
+    Ok(f)
+}
+
+/// Removes the files `ooz up` keeps in the store while it runs, however it ends (an error too).
+struct UpFiles<'a>(&'a Project);
+
+impl Drop for UpFiles<'_> {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(self.0.store.join("tunnel.json"));
+        let _ = std::fs::remove_file(pid_file(self.0));
+    }
+}
+
+/// A local address another program listens on (often another project's ooz), like `docker run -p`'s "port is already
+/// allocated". Other bind errors are left to the service, which reports them.
+fn port_taken(listen: &str) -> bool {
+    std::net::TcpListener::bind(listen).is_err_and(|e| e.kind() == std::io::ErrorKind::AddrInUse)
+}
+
 pub async fn up(p: &Project, services: &[String], detach: bool, tunnel: bool) -> Result<()> {
     for s in services {
         if !SERVICES.contains(&s.as_str()) {
@@ -236,7 +294,7 @@ pub async fn up(p: &Project, services: &[String], detach: bool, tunnel: bool) ->
             );
         }
     }
-    let want = |s: &str| services.is_empty() || services.iter().any(|x| x == s);
+    let want = |s: &str| wants(services, s);
     std::fs::create_dir_all(&p.store)?;
     if let Some(pid) = running_pid(p) {
         fail!(
@@ -244,23 +302,35 @@ pub async fn up(p: &Project, services: &[String], detach: bool, tunnel: bool) ->
             "ooz is already up in this project (pid {pid}); `ooz down` stops it"
         );
     }
+    for (svc, listen) in [
+        ("daemon", &p.cfg.daemon.listen),
+        ("proxy", &p.cfg.proxy.listen),
+    ] {
+        if want(svc) && port_taken(listen) {
+            fail!(
+                Conflict,
+                "{listen} is taken by another program (another project's ooz? `ooz status` there names it); \
+stop it, or give this project another port: [{svc}] listen in ooz.toml\n→ ooz help ooz.toml"
+            );
+        }
+    }
     if detach {
         return spawn_detached(p, services, tunnel).await;
     }
+    let _pid = lock_pid_file(p)?;
+    let _files = UpFiles(p);
+    // A tunnel.json left by an ooz that did not stop cleanly would hold back remote machines (`ready: false`) or send
+    // them to dead addresses; this run writes its own if it opens a tunnel.
+    let _ = std::fs::remove_file(p.store.join("tunnel.json"));
     init_logging(p, std::env::var("OOZ_UP_CHILD").is_err())?;
-    std::fs::write(pid_file(p), std::process::id().to_string())?;
     let (tx, rx) = tokio::sync::watch::channel(false);
     let stop = |mut rx: tokio::sync::watch::Receiver<bool>| async move {
         let _ = rx.changed().await;
     };
     let mut tasks = Vec::new();
     // Remote worlds need public addresses; a quick tunnel stands in when ooz.toml does not give them.
-    let remote = p.backend(None) != "docker";
     let mut tunnels = Vec::new();
-    if (tunnel || remote)
-        && want("daemon")
-        && (p.cfg.daemon.public_url.is_none() || p.cfg.proxy.public_url.is_none())
-    {
+    if opens_tunnel(p, services, tunnel) {
         let (c1, u1) = open_tunnel(&port_of(&p.cfg.daemon.listen)).await?;
         let (c2, u2) = open_tunnel(&port_of(&p.cfg.proxy.listen)).await?;
         // A quick tunnel's name reaches DNS a minute or three after cloudflared prints it; until then the daemon
@@ -393,19 +463,22 @@ pub async fn up(p: &Project, services: &[String], detach: bool, tunnel: bool) ->
         }
     };
     let mut first_error = None;
+    let mut ended = None;
     tokio::select! {
         _ = signal => tracing::info!("stopping"),
-        r = futures_util::future::select_all(tasks.iter_mut()) => {
-            if let (Ok(Err(e)), _, _) = r { first_error = Some(e); }
+        (r, i, _) = futures_util::future::select_all(tasks.iter_mut()) => {
+            ended = Some(i);
+            if let Ok(Err(e)) = r { first_error = Some(e); }
         }
     }
     let _ = tx.send(true);
-    for t in tasks {
-        let _ = tokio::time::timeout(Duration::from_secs(5), t).await;
+    // The others; the one that ended is done (a JoinHandle must not be polled again).
+    for (i, t) in tasks.into_iter().enumerate() {
+        if Some(i) != ended {
+            let _ = tokio::time::timeout(Duration::from_secs(5), t).await;
+        }
     }
     drop(tunnels);
-    let _ = std::fs::remove_file(p.store.join("tunnel.json"));
-    let _ = std::fs::remove_file(pid_file(p));
     match first_error {
         Some(e) => Err(e),
         None => Ok(()),
@@ -434,25 +507,63 @@ async fn spawn_detached(p: &Project, services: &[String], tunnel: bool) -> Resul
             Ok(())
         });
     }
-    let child = cmd.spawn()?;
+    let up_out = logs_dir(p).join("up.out");
+    let from = std::fs::metadata(&up_out).map(|m| m.len()).unwrap_or(0);
+    let mut child = cmd.spawn()?;
+    // What this child wrote (up.out keeps earlier runs too).
+    let died = |st: std::process::ExitStatus| {
+        let mut text = String::new();
+        if let Ok(mut f) = std::fs::File::open(&up_out)
+            && f.seek(SeekFrom::Start(from)).is_ok()
+        {
+            let _ = f.read_to_string(&mut text);
+        }
+        let lines: Vec<&str> = text.lines().collect();
+        failure!(
+            Failed,
+            "ooz exited while starting ({st}):\n{}\nsee {}",
+            lines[lines.len().saturating_sub(10)..].join("\n"),
+            up_out.display()
+        )
+    };
     let http = reqwest::Client::builder()
         .timeout(Duration::from_millis(500))
         .build()?;
-    for _ in 0..100 {
+    // The child opens quick tunnels before it serves, each allowed 60 s (`open_tunnel`): wait that long too.
+    let limit = if opens_tunnel(p, services, tunnel) {
+        20 + 2 * 60
+    } else {
+        20
+    };
+    let t0 = std::time::Instant::now();
+    while t0.elapsed() < Duration::from_secs(limit) {
         tokio::time::sleep(Duration::from_millis(200)).await;
-        let daemon_ok = http
-            .get(format!("{}/v1/health", p.daemon_url()))
+        if let Some(st) = child.try_wait()? {
+            return Err(died(st));
+        }
+        // The listen address, not `OOZ_URL`, and this project's store: another daemon's answer is not ours.
+        let health: Option<serde_json::Value> = match http
+            .get(format!(
+                "{}/v1/health",
+                Project::local_url(&p.cfg.daemon.listen)
+            ))
             .send()
             .await
-            .is_ok_and(|r| r.status().is_success());
+        {
+            Ok(r) if r.status().is_success() => r.json().await.ok(),
+            _ => None,
+        };
+        let daemon_ok = health.is_some_and(|h| same_store(&h, p));
         let proxy_ok = http
             .get(format!("{}/health", p.proxy_url()))
             .send()
             .await
             .is_ok_and(|r| r.status().is_success());
-        let want = |s: &str| services.is_empty() || services.iter().any(|x| x == s);
+        let want = |s: &str| wants(services, s);
         if (!want("daemon") || daemon_ok) && (!want("proxy") || proxy_ok) {
-            wait_for_tunnel(p).await;
+            if let Some(st) = wait_for_tunnel(p, &mut child).await? {
+                return Err(died(st));
+            }
             println!(
                 "ooz is up in the background (pid {}): `ooz logs -f` to watch, `ooz down` to stop",
                 child.id()
@@ -460,16 +571,23 @@ async fn spawn_detached(p: &Project, services: &[String], tunnel: bool) -> Resul
             return Ok(());
         }
     }
+    // A failure leaves nothing running: the child leads its own process group (setsid), with its tunnels.
+    unsafe {
+        libc::kill(-(child.id() as i32), libc::SIGTERM);
+    }
     fail!(
         Failed,
-        "ooz did not come up within 20 s; see {}",
-        logs_dir(p).join("up.out").display()
+        "ooz did not come up within {limit} s and was stopped; see {}",
+        up_out.display()
     )
 }
 
 /// `ooz up -d` returns once remote machines can reach the daemon: a quick tunnel's names are in DNS (like
-/// `docker compose up --wait`).
-async fn wait_for_tunnel(p: &Project) {
+/// `docker compose up --wait`). The exit status if the child ended meanwhile.
+async fn wait_for_tunnel(
+    p: &Project,
+    child: &mut std::process::Child,
+) -> Result<Option<std::process::ExitStatus>> {
     let ready = || -> Option<bool> {
         let t: serde_json::Value =
             serde_json::from_str(&std::fs::read_to_string(p.store.join("tunnel.json")).ok()?)
@@ -477,31 +595,42 @@ async fn wait_for_tunnel(p: &Project) {
         Some(t["ready"] != false)
     };
     if ready() != Some(false) {
-        return;
+        return Ok(None);
     }
     eprintln!(
         "waiting for the tunnel's names to reach DNS, so that remote machines reach ooz (1-3 minutes) …"
     );
     let t0 = std::time::Instant::now();
     while ready() == Some(false) && t0.elapsed() < Duration::from_secs(TUNNEL_WAIT_S + 10) {
+        if let Some(st) = child.try_wait()? {
+            return Ok(Some(st));
+        }
         tokio::time::sleep(Duration::from_secs(1)).await;
     }
-    eprintln!("tunnel ready after {}s", t0.elapsed().as_secs());
+    if ready() == Some(false) {
+        eprintln!(
+            "the tunnel's names are not in DNS after {}s; remote machines may not reach ooz yet",
+            t0.elapsed().as_secs()
+        );
+    } else {
+        eprintln!("tunnel ready after {}s", t0.elapsed().as_secs());
+    }
+    Ok(None)
 }
 
+/// The pid of the ooz that is up in this project: the process holding `.ooz/up.pid`'s lock.
 fn running_pid(p: &Project) -> Option<i32> {
-    let pid: i32 = std::fs::read_to_string(pid_file(p))
+    use std::os::fd::AsRawFd;
+    let f = std::fs::File::open(pid_file(p)).ok()?;
+    if unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_SH | libc::LOCK_NB) } == 0 {
+        // Nobody holds it: left from a crash or a reboot.
+        return None;
+    }
+    std::fs::read_to_string(pid_file(p))
         .ok()?
         .trim()
         .parse()
-        .ok()?;
-    let alive = unsafe { libc::kill(pid, 0) } == 0;
-    if alive {
-        Some(pid)
-    } else {
-        let _ = std::fs::remove_file(pid_file(p));
-        None
-    }
+        .ok()
 }
 
 pub async fn down(p: &Project) -> Result<()> {
@@ -617,8 +746,11 @@ pub async fn status(p: &Project, json: bool) -> Result<()> {
             .send()
             .await
             .is_ok_and(|r| r.status().is_success());
+    let pid = running_pid(p);
+    // Without a running ooz, a tunnel.json is left from a crash: its addresses are dead.
     let tunnel: serde_json::Value = std::fs::read_to_string(p.store.join("tunnel.json"))
         .ok()
+        .filter(|_| pid.is_some())
         .and_then(|t| serde_json::from_str(&t).ok())
         .unwrap_or(serde_json::Value::Null);
     let count = |f: &str| {
@@ -640,7 +772,7 @@ pub async fn status(p: &Project, json: bool) -> Result<()> {
         }
     }
     let v = serde_json::json!({
-        "project": p.root, "pid": running_pid(p),
+        "project": p.root, "pid": pid,
         "daemon": {"url": p.daemon_url(), "up": daemon_ok,
                    "build": if daemon_ok { health.as_ref().map(|h| h["build"].clone()) } else { None }},
         "proxy": {"url": p.proxy_url(), "up": proxy_ok},

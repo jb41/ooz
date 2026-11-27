@@ -39,6 +39,16 @@ release, the commit and when it was built. How releases are made: docs/DECISIONS
 - `ooz fork -n N` and `ooz-bridge fork -n N` where some copies cannot start (a provider's quota): the copies that
   started are reported and keep running, the errors go to stderr, exit code 8. Before, the command failed without
   naming the copies that ran on, unseen.
+- `ooz up` refuses at once (exit 7) when another program, often another project's ooz, listens on its daemon or
+  proxy address. `ooz up -d` no longer takes such a program's answer for its own: it counts only a daemon with this
+  project's store, stops waiting when the background ooz exits (and shows what it wrote), waits long enough for two
+  quick tunnels to open, and stops the background ooz when it gives up, so a reported failure leaves nothing running.
+- `ooz down` and `ooz status` trust `.ooz/up.pid` only while ooz holds a lock on it: after a crash or a reboot, `ooz
+  down` no longer signals whatever process has that number now, and `ooz up` is not refused. A `tunnel.json` left
+  behind is removed by the next `ooz up`, so `ooz up -d` does not wait 5 minutes for it and the daemon does not hold
+  back remote machines or send them to dead addresses.
+- `ooz up` reports a service that cannot start (an address it cannot listen on) instead of crashing with "JoinHandle
+  polled after completion".
 
 ### Security
 

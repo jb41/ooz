@@ -81,6 +81,7 @@ fn main() {
     println!(
         "ok   --version, ooz version, ooz status: the release, commit and build of the CLI and the daemon"
     );
+    up_guards(&p, up.port);
     let providers = p.json(&["provider", "ls"]);
     let row = |n: &str| {
         providers
@@ -2343,6 +2344,65 @@ fn down_and_reattach(p: &Project, n0: &str) {
     assert_eq!(k[0]["reason"], "killed", "{k}");
     assert!(k[0]["node"].is_string(), "{k}");
     println!("ok   down --stop: running sessions frozen into nodes first");
+}
+
+/// `ooz up` in a second project: ports another project's ooz holds are refused before anything starts; a pid file and
+/// a tunnel.json left by a crash (the pid now another process's) neither hold `up` back nor make `down` signal that
+/// process.
+fn up_guards(p: &Project, upstream: u16) {
+    std::thread::sleep(Duration::from_millis(5));
+    let q = Project::new(upstream);
+    let _guard = Down(q.root.clone());
+    let own = std::fs::read_to_string(q.root.join("ooz.toml")).unwrap();
+    std::fs::copy(p.root.join("ooz.toml"), q.root.join("ooz.toml")).unwrap();
+    let t0 = Instant::now();
+    let o = q.run(&["up", "-d"]);
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert!(
+        o.status.code() == Some(7) && err.contains("is taken by another program"),
+        "{err}"
+    );
+    assert!(t0.elapsed() < Duration::from_secs(5), "{:?}", t0.elapsed());
+    std::fs::write(q.root.join("ooz.toml"), own).unwrap();
+    // A crash's leftovers: the pid of a live process that is not ooz, a tunnel still opening.
+    let mut other = Command::new("sleep").arg("60").spawn().unwrap();
+    std::fs::write(q.root.join(".ooz/up.pid"), other.id().to_string()).unwrap();
+    std::fs::write(
+        q.root.join(".ooz/tunnel.json"),
+        r#"{"daemon": "https://gone.trycloudflare.com", "proxy": "https://gone2.trycloudflare.com/v1", "ready": false}"#,
+    )
+    .unwrap();
+    let st = q.json(&["status"]);
+    assert!(st["pid"].is_null() && st["tunnel"].is_null(), "{st}");
+    assert!(q.ok(&["down"]).contains("not running"));
+    let t0 = Instant::now();
+    q.ok(&["up", "-d"]);
+    assert!(
+        t0.elapsed() < Duration::from_secs(15),
+        "up -d waited for the old tunnel: {:?}",
+        t0.elapsed()
+    );
+    let st = q.json(&["status"]);
+    assert!(
+        st["daemon"]["up"] == true
+            && st["pid"]
+                .as_u64()
+                .is_some_and(|x| x != u64::from(other.id()))
+            && st["tunnel"].is_null(),
+        "{st}"
+    );
+    assert!(!q.root.join(".ooz/tunnel.json").exists());
+    q.ok(&["down"]);
+    assert!(
+        other.try_wait().unwrap().is_none(),
+        "ooz down signalled a process that is not ooz"
+    );
+    let _ = other.kill();
+    assert!(!q.root.join(".ooz/up.pid").exists());
+    println!(
+        "ok   up guards: ports of another project's ooz refused at once (conflict, 7); a crash's up.pid (another \
+process's pid now) and tunnel.json neither hold up -d back nor reach that process"
+    );
 }
 
 fn proxy_down(p: &Project, n0: &str) {

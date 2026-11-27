@@ -615,7 +615,7 @@ impl Project {
         })
     }
 
-    fn local_url(listen: &str) -> String {
+    pub fn local_url(listen: &str) -> String {
         let l = listen
             .replace("0.0.0.0", "127.0.0.1")
             .replace("[::]", "127.0.0.1");
