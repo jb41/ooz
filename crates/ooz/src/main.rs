@@ -1004,6 +1004,76 @@ impl Out {
     }
 }
 
+/// One request per ID, like `docker stop a b c`: every ID is tried, and a failure becomes a row `{KEY: id, "error": …}`
+/// (`--json` shows it; the text and `-q` show what worked). Once all are done, the command fails with the failures,
+/// with the first one's kind (its exit code).
+struct EachId {
+    key: &'static str,
+    rows: Vec<Value>,
+    failed: Vec<(String, anyhow::Error)>,
+}
+
+impl EachId {
+    fn new(key: &'static str) -> EachId {
+        EachId {
+            key,
+            rows: Vec::new(),
+            failed: Vec::new(),
+        }
+    }
+
+    fn push(&mut self, id: &str, r: Result<Value>) {
+        match r {
+            Ok(v) => self.rows.push(v),
+            Err(e) => {
+                self.rows
+                    .push(json!({self.key: id, "error": format!("{e:#}")}));
+                self.failed.push((id.to_string(), e));
+            }
+        }
+    }
+
+    fn value(&self) -> Value {
+        Value::Array(self.rows.clone())
+    }
+
+    /// `what` says what went wrong, e.g. "sessions did not stop".
+    fn finish(mut self, what: &str) -> Result<()> {
+        let total = self.rows.len();
+        match self.failed.len() {
+            0 => Ok(()),
+            1 if total == 1 => Err(self.failed.remove(0).1),
+            n => {
+                let kind = error::kind_of(&self.failed[0].1);
+                let lines: Vec<String> = self
+                    .failed
+                    .iter()
+                    .map(|(id, e)| format!("  {} {id}: {e:#}", self.key))
+                    .collect();
+                Err(error::of(
+                    kind,
+                    format!("{n} of {total} {what}:\n{}", lines.join("\n")),
+                ))
+            }
+        }
+    }
+}
+
+/// The rows of a per-ID command that worked (`EachId`: a failure carries `error`).
+fn worked(v: &Value) -> impl Iterator<Item = &Value> {
+    v.as_array()
+        .into_iter()
+        .flatten()
+        .filter(|r| r.get("error").is_none())
+}
+
+/// `-q` of a per-ID command: the IDs at `key` in the rows that worked.
+fn worked_ids(v: &Value, key: &str) -> Vec<String> {
+    worked(v)
+        .filter_map(|r| r.pointer(key).and_then(Value::as_str).map(String::from))
+        .collect()
+}
+
 fn ids_of(v: &Value, key: &str) -> Vec<String> {
     let get = |x: &Value| {
         if key.is_empty() {
@@ -1746,17 +1816,19 @@ async fn command(p: &Project, c: &Client, out: &Out, cmd: Cmd) -> Result<()> {
             finish(c, out, started, &s, any).await?;
         }
         Cmd::Stop { sessions } => {
-            let sessions = split_ids(sessions);
-            let mut res = Vec::new();
-            for s in sessions {
-                res.push(c.post(&format!("/v1/sessions/{s}/stop"), json!({})).await?);
+            let mut each = EachId::new("session");
+            for s in split_ids(sessions) {
+                each.push(
+                    &s,
+                    c.post(&format!("/v1/sessions/{s}/stop"), json!({})).await,
+                );
             }
-            let v = Value::Array(res);
+            let v = each.value();
             out.show(
                 &v,
-                |v| ids_of(v, "/session"),
+                |v| worked_ids(v, "/session"),
                 |v| {
-                    for s in v.as_array().into_iter().flatten() {
+                    for s in worked(v) {
                         let id = s["session"].as_str().unwrap_or("");
                         if s["retrying_freeze"] == true {
                             println!(
@@ -1768,21 +1840,22 @@ async fn command(p: &Project, c: &Client, out: &Out, cmd: Cmd) -> Result<()> {
                     }
                 },
             );
+            each.finish("sessions did not stop")?;
         }
         Cmd::Sleep { sessions } => {
-            let mut res = Vec::new();
+            let mut each = EachId::new("session");
             for s in split_ids(sessions) {
-                res.push(
-                    c.post(&format!("/v1/sessions/{s}/sleep"), json!({}))
-                        .await?,
+                each.push(
+                    &s,
+                    c.post(&format!("/v1/sessions/{s}/sleep"), json!({})).await,
                 );
             }
-            let v = Value::Array(res);
+            let v = each.value();
             out.show(
                 &v,
-                |v| ids_of(v, "/session"),
+                |v| worked_ids(v, "/session"),
                 |v| {
-                    for s in v.as_array().into_iter().flatten() {
+                    for s in worked(v) {
                         let id = s["session"].as_str().unwrap_or("");
                         println!(
                             "session {id} goes to sleep: its disk and memory freeze into a node (`ooz wait {id}` \
@@ -1797,6 +1870,7 @@ a wake its model calls carry the old token and fail"
                     }
                 },
             );
+            each.finish("sessions did not go to sleep")?;
         }
         Cmd::Wait {
             sessions,
@@ -1829,25 +1903,33 @@ a wake its model calls carry the old token and fail"
             let talk = !out.quiet && !out.json && total > 1;
             let body = json!({"judge": judge});
             // At most `jobs` verdicts at once; results keep the order of the nodes given.
-            let res: Vec<Value> = futures_util::stream::iter(ids.into_iter().enumerate())
-                .map(|(i, id)| {
-                    let body = body.clone();
-                    async move {
-                        if talk {
-                            eprintln!("judging {id} ({}/{total})", i + 1);
+            let res: Vec<(String, Result<Value>)> =
+                futures_util::stream::iter(ids.into_iter().enumerate())
+                    .map(|(i, id)| {
+                        let body = body.clone();
+                        async move {
+                            if talk {
+                                eprintln!("judging {id} ({}/{total})", i + 1);
+                            }
+                            let url = format!("{}/v1/nodes/{id}/judge", c.url);
+                            let r = c.send(c.http.post(url).json(&body)).await;
+                            (id, r)
                         }
-                        let url = format!("{}/v1/nodes/{id}/judge", c.url);
-                        match c.send(c.http.post(url).json(&body)).await {
-                            Ok(v) => v,
-                            Err(e) => json!({"node": id, "error": e.to_string()}),
-                        }
-                    }
-                })
-                .buffered(jobs as usize)
-                .collect()
-                .await;
-            let v = Value::Array(res);
-            out.show(&v, |v| ids_of(v, "/id"), pretty::verdicts);
+                    })
+                    .buffered(jobs as usize)
+                    .collect()
+                    .await;
+            let mut each = EachId::new("node");
+            for (id, r) in res {
+                each.push(&id, r);
+            }
+            let v = each.value();
+            out.show(
+                &v,
+                |v| worked_ids(v, "/id"),
+                |v| pretty::verdicts(&Value::Array(worked(v).cloned().collect())),
+            );
+            each.finish("nodes were not judged")?;
         }
         Cmd::Label { name, node, delete } => match (name, node, delete) {
             (None, _, _) => {
@@ -2013,15 +2095,17 @@ a wake its model calls carry the old token and fail"
             }
             let v = c.get(&format!("/v1/records?{}", q.join("&"))).await?;
             let mut recs = v.as_array().cloned().unwrap_or_default();
-            if let Some(n) = limit {
-                recs = recs.split_off(recs.len().saturating_sub(n));
-            }
+            // -f goes on after the newest record read, whatever -n shows (`-n 0 -f`: only new ones, like
+            // `tail -n 0 -f`).
             let last = recs
                 .last()
                 .and_then(|r| r.pointer("/rec/id"))
                 .and_then(Value::as_str)
                 .map(String::from)
                 .or(after);
+            if let Some(n) = limit {
+                recs = recs.split_off(recs.len().saturating_sub(n));
+            }
             out.show(
                 &Value::Array(recs),
                 |v| ids_of(v, "/rec/id"),

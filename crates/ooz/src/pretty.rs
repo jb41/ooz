@@ -277,10 +277,6 @@ pub fn results(v: &Value) {
 
 pub fn verdicts(v: &Value) {
     for n in v.as_array().into_iter().flatten() {
-        if n.get("id").is_none() {
-            println!("node {}  error: {}", s(n, "/node"), s(n, "/error"));
-            continue;
-        }
         let detail = n
             .pointer("/data/result")
             .and_then(Value::as_object)

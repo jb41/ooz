@@ -49,6 +49,12 @@ release, the commit and when it was built. How releases are made: docs/DECISIONS
   back remote machines or send them to dead addresses.
 - `ooz up` reports a service that cannot start (an address it cannot listen on) instead of crashing with "JoinHandle
   polled after completion".
+- `ooz stop` and `ooz sleep` with several IDs try every one, like `docker stop a b c`: an ID that is no longer live
+  (a session that ended between `ooz ps` and `ooz stop`) no longer leaves the IDs after it running. When some fail,
+  the command shows the ones that worked and exits with the first failure's code (`ooz help errors`).
+- `ooz judge` exits with the first failure's code when a verdict request fails (it exited 0, so `ooz judge N && …`
+  went on). `--json` keeps a row with `error` for each node that was not judged.
+- `ooz log -n 0 -f` shows only new records, like `tail -n 0 -f`; it replayed the whole store.
 
 ### Security
 

@@ -333,6 +333,37 @@ fn mcp_endpoint(p: &Project, n0: &str) {
             .any(|n| n["rec"]["data"]["via"] == "mcp"),
         "the post is recorded with via: mcp"
     );
+    // `log -n 0 -f`, like `tail -n 0 -f`: only records written after it started (here labels: other sessions may
+    // still write entries).
+    let mut follow = Command::new(OOZ)
+        .arg("-C")
+        .arg(&p.root)
+        .args(["log", "-n", "0", "-f", "--kind", "label", "--json"])
+        .env_remove("OOZ_URL")
+        .env_remove("OOZ_KEY")
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    std::thread::sleep(Duration::from_millis(800));
+    p.ok(&["label", "followed", n0]);
+    std::thread::sleep(Duration::from_millis(800));
+    let _ = follow.kill();
+    let mut seen = String::new();
+    follow
+        .stdout
+        .take()
+        .unwrap()
+        .read_to_string(&mut seen)
+        .unwrap();
+    let _ = follow.wait();
+    // `--json`: the records read first (none with -n 0), then one line per new record.
+    let new: Vec<&str> = seen.lines().skip(1).collect();
+    assert!(
+        seen.starts_with("[]\n") && !new.is_empty() && new.iter().all(|l| l.contains("followed")),
+        "{seen}"
+    );
+    p.ok(&["label", "-d", "followed"]);
+    println!("ok   log -n 0 -f: only the records written after it started");
     let r = p.json(&["fork", n0, "--task", r#"printf '[%s]' "$OOZ_MCP_URL""#]);
     let show = p.json(&["show", r[0]["node"].as_str().unwrap()]);
     let out = p.ok(&[
@@ -430,7 +461,19 @@ fn stop_reasons_and_proxy(p: &Project, up: &Upstream, n0: &str) {
     ]);
     let s_fail = start(&["fork", n0, "--harness", "broken"]);
     std::thread::sleep(Duration::from_millis(1500));
-    p.ok(&["stop", &s_stop]);
+    // Several IDs, like `docker stop a b`: an ID that is not a live session fails the command at the end, and the
+    // ones after it are still stopped.
+    let o = p.run(&["stop", "01NOSUCHSESSION", &s_stop, "--json"]);
+    let rows: Value = serde_json::from_slice(&o.stdout).unwrap_or_default();
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert!(
+        o.status.code() == Some(3)
+            && rows[0]["error"].is_string()
+            && rows[1]["session"] == s_stop.as_str()
+            && rows[1].get("error").is_none()
+            && err.contains("1 of 2 sessions did not stop"),
+        "{rows} {err}"
+    );
     let all = [
         &s_exit, &s_calls, &s_budget, &s_timeout, &s_stop, &s_nokey, &s_fail,
     ];
@@ -617,6 +660,29 @@ fn fork_judge_label(p: &Project) {
     assert!(
         overlaps().contains("overlap"),
         "-j 2 runs two verdicts at once"
+    );
+    // A verdict request that fails (a judge file the daemon refuses) is a row, and the command fails with its kind.
+    std::fs::write(p.root.join(".bad.sh"), "true\n").unwrap();
+    let bad = p.root.join("bad-judge.toml");
+    std::fs::write(&bad, "files = [\".bad.sh\"]\ncommand = \"true\"\n").unwrap();
+    let o = p.run(&[
+        "judge",
+        "--with",
+        bad.to_str().unwrap(),
+        tips[0],
+        tips[1],
+        "--json",
+    ]);
+    let rows: Value = serde_json::from_slice(&o.stdout).unwrap_or_default();
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert!(
+        o.status.code() == Some(6)
+            && rows.as_array().map(Vec::len) == Some(2)
+            && rows[1]["error"]
+                .as_str()
+                .is_some_and(|e| e.contains("bad judge file name"))
+            && err.contains("2 of 2 nodes were not judged"),
+        "{rows} {err}"
     );
     p.ok(&["label", "best", tips[0]]);
     assert_eq!(p.json(&["label"])["best"], tips[0]);

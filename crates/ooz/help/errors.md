@@ -25,6 +25,11 @@ Exit codes that are not errors:
 | 124 | `ooz wait --timeout`, `ooz run` / `ooz fork --wait-timeout`: the time ran out while sessions still run (like GNU `timeout`); the output says what ended, what runs and the command that continues |
 | 130 | Ctrl-C while `run`, `fork` or `wait` watch: the sessions keep running |
 
+Commands that take several IDs and act on each (`ooz stop`, `ooz sleep`, `ooz judge`) try every ID, like
+`docker stop a b c`. When some fail, the output shows the ones that worked (`--json` also has a row
+`{"session" or "node": ID, "error": …}` for each failure), and the command then fails with the first failure's kind,
+its message listing every ID that failed.
+
 With `--json` an error goes to stderr as one JSON object; `hint` is the help to read, when there is one:
 
 ```json
