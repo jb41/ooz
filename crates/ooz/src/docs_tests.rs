@@ -321,6 +321,27 @@ fn fields<T: DeserializeOwned>() -> Vec<&'static str> {
     v
 }
 
+/// Whether `text` documents the key `k`: as `k = …` (maybe commented out) with no other key character right before it
+/// (`public_url = ` does not document `url`), or as a table `[k]` or `[k.NAME]`.
+fn documents(text: &str, k: &str) -> bool {
+    let key_char = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '-';
+    text.match_indices(&format!("{k} = "))
+        .any(|(i, _)| !text[..i].chars().next_back().is_some_and(key_char))
+        || text.contains(&format!("[{k}]"))
+        || text.contains(&format!("[{k}."))
+}
+
+#[test]
+fn documents_matches_whole_keys() {
+    assert!(documents("url = \"x\"", "url"));
+    assert!(documents("# url = \"x\"", "url"));
+    assert!(documents("[defaults]\nmodel = 1", "model"));
+    assert!(documents("[providers.groq]", "providers"));
+    assert!(!documents("public_url = \"x\"", "url"));
+    assert!(!documents("default_model = 1", "model"));
+    assert!(!documents("max-url = 1", "url"));
+}
+
 #[test]
 fn every_ooz_toml_key_is_documented() {
     let tables: &[(&str, Vec<&str>)] = &[
@@ -344,11 +365,7 @@ fn every_ooz_toml_key_is_documented() {
     for (src, text) in &docs {
         for (table, keys) in tables {
             for k in keys {
-                // A key is documented as `k = …` (maybe commented out), a table as `[k]` or `[k.NAME]`.
-                let found = text.contains(&format!("{k} = "))
-                    || text.contains(&format!("[{k}]"))
-                    || text.contains(&format!("[{k}."));
-                if !found {
+                if !documents(text, k) {
                     missing.push(format!("{src}: [{table}] {k}"));
                 }
             }
@@ -365,9 +382,11 @@ fn every_ooz_toml_key_is_documented() {
 fn help_shows_every_topic_and_command() {
     let mut cmd = cli_command();
     let long = cmd.render_long_help().to_string();
+    // Each topic and each command has its own line: `  NAME  what it is`.
+    let listed = |name: &str| long.contains(&format!("\n  {name} "));
     for t in TOPICS {
         assert!(
-            long.contains(t.name),
+            listed(t.name),
             "`ooz --help` does not list topic {}",
             t.name
         );
@@ -380,8 +399,8 @@ fn help_shows_every_topic_and_command() {
     }
     for sub in cmd.get_subcommands() {
         assert!(
-            cli_command().find_subcommand(sub.get_name()).is_some(),
-            "{}",
+            listed(sub.get_name()),
+            "`ooz --help` does not list command {}",
             sub.get_name()
         );
     }
@@ -575,34 +594,39 @@ fn cli_help_snapshots() {
             .map(|c| c.get_name().to_string()),
     );
     let mut changed = Vec::new();
+    let mut files = Vec::new();
     for name in &names {
-        let mut args = vec!["ooz"];
-        if !name.is_empty() {
-            args.push(name);
-        }
-        args.push("--help");
-        let text = match cli_command().try_get_matches_from(&args) {
-            Err(e) => e.render().to_string(),
-            Ok(_) => panic!("--help did not print help"),
-        };
-        let file = if name.is_empty() {
-            format!("{dir}/ooz.txt")
+        let (text, file) = if name.is_empty() {
+            (help_text(&[]), "ooz.txt".to_string())
         } else {
-            format!("{dir}/ooz-{name}.txt")
+            (help_text(&[name]), format!("ooz-{name}.txt"))
         };
-        let old = std::fs::read_to_string(&file).unwrap_or_default();
+        let path = format!("{dir}/{file}");
+        let old = std::fs::read_to_string(&path).unwrap_or_default();
         if old != text {
             if update {
                 std::fs::create_dir_all(&dir).unwrap();
-                std::fs::write(&file, &text).unwrap();
+                std::fs::write(&path, &text).unwrap();
             } else {
-                changed.push(file);
+                changed.push(path);
+            }
+        }
+        files.push(file);
+    }
+    // The file of a command that is gone (removed or renamed) is stale too.
+    for e in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+        let file = e.file_name().to_string_lossy().into_owned();
+        if file.ends_with(".txt") && !files.contains(&file) {
+            if update {
+                std::fs::remove_file(e.path()).unwrap();
+            } else {
+                changed.push(format!("{dir}/{file} (no such command)"));
             }
         }
     }
     assert!(
         changed.is_empty(),
-        "help text changed (OOZ_UPDATE_SNAPSHOTS=1 cargo test -p ooz rewrites the files):\n{}",
+        "help text changed (OOZ_UPDATE_SNAPSHOTS=1 cargo test -p ooz rewrites or removes the files):\n{}",
         changed.join("\n")
     );
 }
