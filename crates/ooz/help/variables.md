@@ -51,7 +51,8 @@ files = { "/opt/ooz/agent.yaml" = "agent.yaml" }    # inside: base_url: ${OPENAI
 `/run/ooz/session.json` holds `daemon_url`, `proxy_url`, `session_token`, `session_id`, `node_id` and `agent` (the
 label the session moves, if any), always for the current session; `ooz-bridge` reads it before the variables, and
 the relay reads the token from it at every call, so a process woken from a memory snapshot (whose variables are still
-its first session's) uses the new session's token without knowing it.
+its first session's) uses the new session's token without knowing it. `/run/ooz/harness` holds the harness's process
+ID, for a daemon that restarts while the session runs.
 
 ## Where the addresses point
 

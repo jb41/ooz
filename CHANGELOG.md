@@ -26,6 +26,10 @@ release, the commit and when it was built. How releases are made: docs/DECISIONS
   could a daemon restart, before the sessions it re-attaches were back. Each start now claims the agent before the
   restore (a second one is refused with exit 7, or waits for a wake), and a restarted daemon counts its open sessions
   as running before anything can wake their agents.
+- A daemon that restarts while a session runs watches its harness again, not the newest process in the machine: an
+  agent with a channel whose last delivery (`ooz-bridge deliver`) was newer than the harness's output was taken as
+  ended, frozen to its disk and its machine destroyed while it ran. The daemon now notes the harness's process ID in
+  the machine (`/run/ooz/harness`).
 - A wake by a message or an alarm whose harness does not start counts as a failed try (after three, the message is
   answered with the error, the alarm writes `wake_failed`); it was taken as a wake and tried again every second,
   each time restoring and destroying a machine.

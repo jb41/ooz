@@ -177,7 +177,8 @@ scripts keep `${HOME}`). In `command`, the shell expands `$OOZ_…` itself. `/ru
 `daemon_url`, `proxy_url`, `session_token`, `session_id`, `node_id`, `agent` (after a wake also `trigger`: why it
 woke); it is always the current session's, while a process started before a wake keeps the variables of its first
 session. So `ooz-bridge` reads it first (the variables only where it is missing), and the relay reads the token from
-it at every call.
+it at every call (a fork of the running agent gives it a new token there too). `/run/ooz/harness` holds the harness's
+process ID, which a daemon that restarts while the session runs watches again.
 
 The daemon starts `ooz-bridge relay` in every machine before the harness: the harness's model calls go to it on
 localhost, and it sends them to the proxy with the current session's token, reconnects when a freeze has dropped the

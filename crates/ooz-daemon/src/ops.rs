@@ -653,6 +653,21 @@ async fn copy_live(
 }
 
 const SESSION_FILE: &str = "/run/ooz/session.json";
+/// The harness's process ID in the machine, for a daemon that restarts while it runs: every `spawn` (the relay, each
+/// `ooz-bridge deliver`) leaves an output file, so the newest one is not always the harness.
+const HARNESS_FILE: &str = "/run/ooz/harness";
+
+async fn note_harness(pool: &Pool, sandbox: &str, sid: &str, proc: &str) {
+    if let Err(e) = pool
+        .write(sandbox, HARNESS_FILE, proc.as_bytes(), Some("644"))
+        .await
+    {
+        tracing::warn!(
+            "session {}: cannot note the harness process in the machine: {e}",
+            short_id(sid)
+        );
+    }
+}
 
 /// Give a running session a new token: the session file in its machine names it (the relay, `ooz-bridge` and the
 /// MCP endpoint read the file at every call), and the old one is retired. Answers the new token's fingerprint.
@@ -1091,6 +1106,7 @@ async fn resume(
         let (bytes, mode) = file_bytes(app, v)?;
         pool.write(sandbox, path, &bytes, mode.as_deref()).await?;
     }
+    note_harness(pool, sandbox, sid, &proc).await;
     if let Some(l) = app
         .live
         .lock()
@@ -1337,7 +1353,7 @@ async fn launch(
         .workdir
         .as_deref()
         .or_else(|| world.recipe.get("workdir").and_then(Value::as_str));
-    Ok(pool
+    let proc = pool
         .spawn(
             sandbox,
             &node.harness.command,
@@ -1345,7 +1361,9 @@ async fn launch(
             workdir,
             opts.stdin.as_deref(),
         )
-        .await?)
+        .await?;
+    note_harness(pool, sandbox, sid, &proc).await;
+    Ok(proc)
 }
 
 /// Last 6 characters of a ULID: the random part, enough to tell sessions apart in logs and container names.
@@ -2421,25 +2439,40 @@ pub async fn rescue_open_sessions(app: Arc<App>, open: Vec<OpenSession>) {
                 continue;
             }
         };
-        // Is the machine still there? Find the harness process too, for its output.
+        // Is the machine still there? Find the harness process too: the one noted in the machine at its start; for a
+        // machine started before that note, the start node's (a wake), else the newest output file.
         // Relative to `/`, so it also works in worlds that map the machine root.
         let proc = match pool
             .exec(
                 &sandbox,
-                "ls -t ./var/lib/ooz/proc/*.out 2>/dev/null | head -1",
+                &format!(
+                    "cat .{HARNESS_FILE} 2>/dev/null; echo; echo ==; ls -t ./var/lib/ooz/proc/*.out 2>/dev/null | head -1"
+                ),
                 &json!({}),
                 Some("/"),
                 30,
             )
             .await
         {
-            Ok(r) => r
-                .stdout
-                .trim()
-                .rsplit('/')
-                .next()
-                .and_then(|f| f.strip_suffix(".out"))
-                .map(String::from),
+            Ok(r) => {
+                let (noted, newest) = r.stdout.split_once("==").unwrap_or(("", &r.stdout));
+                let noted = noted.trim();
+                if !noted.is_empty() {
+                    Some(noted.to_string())
+                } else if let Some(p) = holds_ram(&node)
+                    .then(|| node.data.get("proc").and_then(Value::as_str))
+                    .flatten()
+                {
+                    Some(p.to_string())
+                } else {
+                    newest
+                        .trim()
+                        .rsplit('/')
+                        .next()
+                        .and_then(|f| f.strip_suffix(".out"))
+                        .map(String::from)
+                }
+            }
             Err(_) => {
                 tracing::info!(
                     "session {sl}: the daemon restarted and the machine is gone; closing it without a node"

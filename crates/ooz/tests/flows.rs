@@ -2226,10 +2226,16 @@ fn down_and_reattach(p: &Project, n0: &str) {
     };
     let s_long = start("sleep 5; sh call.sh");
     let s_ends = start("sleep 1; exit 5");
+    // A process that ended after the harness started leaves a newer output file (as each `ooz-bridge deliver` does):
+    // the rescue must still watch the harness, which exits 4 later, not take that one's exit 0.
+    let s_later = start(
+        "mkdir -p ../var/lib/ooz/proc; sleep 1; : > ../var/lib/ooz/proc/later.out; \
+         echo 0 > ../var/lib/ooz/proc/later.exit; sleep 4; exit 4",
+    );
     let o = p.run(&["down"]);
     let err = String::from_utf8_lossy(&o.stderr);
     assert!(
-        !o.status.success() && err.contains("2 sessions are running") && err.contains("--force"),
+        !o.status.success() && err.contains("3 sessions are running") && err.contains("--force"),
         "{err}"
     );
     p.ok(&["down", "--force"]);
@@ -2252,8 +2258,15 @@ fn down_and_reattach(p: &Project, n0: &str) {
         "{e}"
     );
     assert!(e["node"].is_string(), "{e}");
+    let later = &p.json(&["wait", &s_later])[0];
+    assert_eq!(
+        (later["reason"].as_str(), later["exit_code"].as_i64()),
+        (Some("exit"), Some(4)),
+        "the harness, not the newest process: {later}"
+    );
     println!(
-        "ok   down --force, up: a running session re-attached (its model call after the restart worked), one that ended meanwhile closed with its exit code"
+        "ok   down --force, up: a running session re-attached (its model call after the restart worked, a newer \
+         process in its machine did not fool it), one that ended meanwhile closed with its exit code"
     );
 
     let s_stop = start("sleep 30");
