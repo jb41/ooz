@@ -475,6 +475,51 @@ fn builtin_harness_presets_load() {
     }
 }
 
+/// The "Built in" tables in `ooz help ooz.toml`, docs/SPECS.md and README.md name every harness preset and every world
+/// plugin in the binary, and README.md lists every help topic.
+#[test]
+fn builtin_tables_are_complete() {
+    let section = |text: &str, from: &str| {
+        let start = text.find(from).unwrap_or_else(|| panic!("no {from:?}"));
+        let rest = &text[start + from.len()..];
+        rest[..rest.find("\n#").unwrap_or(rest.len())].to_string()
+    };
+    let tables = [
+        (
+            "ooz help ooz.toml",
+            section(&help::topic("ooz.toml").unwrap().text(), "## Built in"),
+        ),
+        (
+            "docs/SPECS.md",
+            section(&read("docs/SPECS.md"), "### Built in"),
+        ),
+        (
+            "README.md",
+            section(&read("README.md"), "## What is built in"),
+        ),
+    ];
+    let names = crate::project::PRESETS
+        .iter()
+        .map(|p| p.name)
+        .chain(crate::up::PLUGINS.iter().map(|(n, _)| *n));
+    for name in names {
+        for (doc, table) in &tables {
+            assert!(
+                table.contains(&format!("`{name}`")),
+                "the built-in table in {doc} does not name `{name}`"
+            );
+        }
+    }
+    let readme = read("README.md");
+    for t in TOPICS {
+        assert!(
+            readme.contains(&format!("`{}`", t.name)),
+            "README.md does not list the help topic {}",
+            t.name
+        );
+    }
+}
+
 /// The error table in `ooz help errors` and in docs/SPECS.md is the list in the code, row for row.
 #[test]
 fn error_kinds_are_documented() {

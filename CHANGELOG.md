@@ -84,6 +84,13 @@ release, the commit and when it was built. How releases are made: docs/DECISIONS
 - `ooz-bridge read --all` and `inbox --all` keep your place: the next plain `read` showed notes already read as new.
 - A store write that fails partway (a full disk) no longer leaves half a line that the next record is glued onto,
   which kept the daemon from opening its store.
+- `.env` is read like Docker Compose's: a comment after a value (`KEY=abc  # note`) is no longer part of the value.
+  A line of `.env.example` uncommented and filled in kept its comment in the key, and every call with it failed
+  authentication.
+- `ooz help backends` matches what the daemon sends a plugin: `create` gets no `env` of its own (the recipe's goes to
+  `setup` through `exec`), and `freeze` gets `keep: true` when the daemon forks a live agent. Its minimal plugin
+  reports the Docker engine's CPU (not Python's), answers an unexpected failure with -32003 instead of exiting, and
+  fails `spawn` when it cannot prepare the process. `ooz help ooz.toml` lists every built-in harness and backend.
 
 ### Security
 

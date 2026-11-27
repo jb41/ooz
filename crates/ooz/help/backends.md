@@ -96,14 +96,14 @@ environment, so it reads its provider key there.
 | method | params | result |
 |---|---|---|
 | `caps` | – | `{backend, disk_snapshot, ram_snapshot, fork_max, screen, gpu, os, arch}` |
-| `create` | `recipe` (`image`, `workdir`, `setup`, `env`, `files`, `config`), `env?`, `meta?` | `{live}` |
+| `create` | `recipe` (`image`, `workdir`, `setup`, `env`, `files`, `config`), `meta?` | `{live}` |
 | `exec` | `live`, `cmd` (a string for `sh -c`), `env?`, `workdir?`, `timeout?` (s) | `{exit, stdout, stderr}` |
 | `spawn` | `live`, `cmd`, `env?`, `workdir?`, `stdin?` (text) | `{proc}` |
 | `proc_status` | `live`, `proc` | `{running, exit}` (`exit` = null while the process runs) |
 | `proc_output` | `live`, `proc` | `{stdout, stderr}` |
 | `files_write` | `live`, `path`, `content_b64`, `mode?` (e.g. `"755"`) | `{}` |
 | `files_read` | `live`, `path` | `{content_b64}` |
-| `freeze` | `live`, `holds` (`["disk"]`) | `{snapshot, holds}` |
+| `freeze` | `live`, `holds` (`["disk"]` or `["disk","ram"]`), `keep?` | `{snapshot, holds}` |
 | `restore` | `snapshot`, `n`, `meta?` | `{lives: [...]}` |
 | `destroy` | `live` | `{}` |
 | `delete_snapshot` | `snapshot` | `{}` |
@@ -120,12 +120,14 @@ Rules:
 - `live` and `snapshot` are the plugin's own IDs (strings); the daemon only stores and passes them back.
 - `caps.arch` is the machines' CPU (`x86_64` or `aarch64`): the daemon uploads the `ooz-bridge` binary built for it.
 - `create` needs only `image` and `config` (the `[backends.NAME]` table). The daemon itself creates `workdir`,
-  writes `files` and runs `setup` through `exec` and `files_write`. `recipe` has no provider-specific keys.
+  writes `files` and runs `setup` with the recipe's `env` through `exec` and `files_write`. `recipe` has no
+  provider-specific keys.
 - `exec` returns a non-zero exit as a result, not an error; errors are for the call itself failing.
 - `spawn` starts the harness in the background. Write its output and exit code to files in the machine,
   `/var/lib/ooz/proc/<proc>.{out,err,exit}`, so they survive a disk freeze and look the same at every provider.
 - `freeze` with `holds: ["disk"]` saves the disk; the machine may keep running (the daemon destroys it next). Answer
-  -32002 for `"ram"` unless the provider can snapshot memory.
+  -32002 for `"ram"` unless the provider can snapshot memory. `keep: true` (a fork of a live agent) says the daemon
+  goes on using the machine: a provider whose snapshot pauses or stops the source resumes it before answering.
 - `meta` (`purpose`: create, session or judge; `session`; `node`; `name`) only helps people find machines at the
   provider (names, labels). Never depend on it.
 - The daemon may run several copies of the plugin at once, one per call in flight, and sends each copy one call at a

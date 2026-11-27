@@ -18,7 +18,7 @@ use tracing_subscriber::registry::LookupSpan;
 use tracing_subscriber::util::SubscriberInitExt;
 
 /// The world plugins built into `ooz` (`ooz help backends`): backend name and source.
-const PLUGINS: &[(&str, &str)] = &[
+pub(crate) const PLUGINS: &[(&str, &str)] = &[
     (
         "docker",
         include_str!("../../../plugins/ooz-world-docker/ooz-world-docker.py"),

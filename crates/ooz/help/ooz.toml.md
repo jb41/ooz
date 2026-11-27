@@ -7,7 +7,7 @@ cargo. `ooz init` writes a commented one. Next to it:
 | path | who writes it | what it is |
 |---|---|---|
 | `ooz.toml` | you | defaults, limits, addresses, model providers, backends, recipes, harnesses, judges |
-| `.env` | you | secrets: `OPENROUTER_API_KEY`, `E2B_API_KEY`, … Read by `ooz up`, never sent to a machine |
+| `.env` | you | secrets: `OPENROUTER_API_KEY`, `E2B_API_KEY`, … as `KEY=value` lines, read like Docker Compose's `.env` (`#` comments, also after a value). Read by `ooz up`, never sent to a machine |
 | `.ooz/` | ooz | the store (records, blobs), keys, logs, plugin scripts, tunnel URLs. Do not edit |
 
 Every key is optional; the values shown are the defaults. Unknown keys are an error, so a typo never passes silently.
@@ -105,8 +105,8 @@ node, so a node never changes when you edit a file later. To use an edited harne
 | what | names | more |
 |---|---|---|
 | providers | `openrouter`, `openai`, `anthropic`, `together`, `hf`, `deepseek`, `deepinfra`, `fireworks`, `chutes`, `groq`, `cerebras`, `moonshot`, `zai`, `gemini`, `xai`, and local `ollama`, `vllm`, `llamacpp`, `lmstudio` | `ooz help providers`, `ooz provider ls` |
-| harness | `mini-swe-agent` | `ooz help harnesses` |
-| backends | `docker`, `e2b` | `ooz help backends` |
+| harnesses | `mini-swe-agent` (default), `claude-code`, `codex`, `pi`, and `hermes` and `openclaw`, which keep running | `ooz help harnesses`, `ooz harness ls` |
+| backends | `docker` (default), `e2b`, `daytona`, `modal`, `vercel`, `blaxel`, `freestyle`, `morph`, `instabox`, `boat`, `podman` | `ooz help backends`, `ooz backend ls` |
 
 ## When ooz reads what
 

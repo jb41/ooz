@@ -259,7 +259,7 @@ written to `.ooz/plugins/` at `ooz up`. Protocol details: `ooz help backends`.
 | method | result |
 |---|---|
 | `caps()` | `{disk_snapshot, ram_snapshot, fork_max, pause, screen, input, gpu, os}` |
-| `create(recipe, env?, meta?)` | a live machine; `recipe` = image, workdir, setup, env, files, config (`[backends.NAME]` from `ooz.toml`) |
+| `create(recipe, meta?)` | a live machine; `recipe` = image, workdir, setup, env, files, config (`[backends.NAME]` from `ooz.toml`) |
 | `spawn(live, cmd, env, stdin?)` | a long-running process with pipes (the harness) |
 | `proc_status(proc)`, `proc_output(proc)` | state, exit code, stdout and stderr |
 | `exec(live, cmd, timeout)` | `{stdout, stderr, exit}` |

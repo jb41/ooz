@@ -3,7 +3,6 @@
 Keep the JSON-RPC loop and the method table; replace each `docker ...` call with your provider's API."""
 import base64
 import json
-import platform
 import shlex
 import subprocess
 import sys
@@ -44,15 +43,14 @@ def sh(live, cmd, env=None, workdir=None, data=None):
     return r.returncode, r.stdout.decode(errors="replace"), r.stderr.decode(errors="replace")
 
 
-def start(image, env=None):
+def start(image):
     args = ["docker", "run", "-d", "--label", "ooz=machine", "--add-host", "host.docker.internal:host-gateway"]
-    for k, v in (env or {}).items():
-        args += ["-e", f"{k}={v}"]
     return run(args + ["--entrypoint", "sleep", image, "infinity"]).decode().strip()
 
 
 def caps(p):
-    arch = {"arm64": "aarch64", "amd64": "x86_64"}.get(platform.machine(), platform.machine())
+    engine = json.loads(run(["docker", "info", "--format", "json"]))["Architecture"]  # the machines' CPU
+    arch = {"arm64": "aarch64", "amd64": "x86_64"}.get(engine, engine)
     return {"backend": "my-world", "disk_snapshot": True, "ram_snapshot": False, "fork_max": 16,
             "screen": False, "gpu": False, "os": ["linux"], "arch": arch}
 
@@ -61,7 +59,7 @@ def create(p):
     image = (p.get("recipe") or {}).get("image")
     if not image:
         raise RpcError(-32602, "recipe.image is required")
-    return {"live": start(image, p.get("env"))}
+    return {"live": start(image)}
 
 
 def exec_(p):
@@ -73,8 +71,10 @@ def exec_(p):
 def spawn(p):
     proc, wd = uuid.uuid4().hex[:12], shlex.quote(p.get("workdir") or "/")
     base = f"{PROC}/{proc}"
-    sh(p["live"], f"mkdir -p {PROC} {wd} && : > {base}.out && : > {base}.err && cat > {base}.in",
-       data=(p.get("stdin") or "").encode())
+    code, _, err = sh(p["live"], f"mkdir -p {PROC} {wd} && : > {base}.out && : > {base}.err && cat > {base}.in",
+                      data=(p.get("stdin") or "").encode())
+    if code != 0:
+        raise RpcError(PROVIDER, err.strip())
     wrapper = f"cd {wd} && sh -c {shlex.quote(p['cmd'])} < {base}.in > {base}.out 2> {base}.err; echo $? > {base}.exit"
     args = ["docker", "exec", "-d"] + sum((["-e", f"{k}={v}"] for k, v in (p.get("env") or {}).items()), [])
     run(args + [p["live"], "sh", "-c", wrapper])
@@ -143,8 +143,9 @@ METHODS = {"caps": caps, "create": create, "exec": exec_, "spawn": spawn, "proc_
 for line in sys.stdin:  # one JSON-RPC request per line in, one response per line out; logs go to stderr
     if not line.strip():
         continue
-    req = json.loads(line)
+    req = {}
     try:
+        req = json.loads(line)
         fn = METHODS.get(req.get("method"))
         if fn is None:
             raise RpcError(-32601, f"unknown method: {req.get('method')}")
@@ -153,4 +154,6 @@ for line in sys.stdin:  # one JSON-RPC request per line in, one response per lin
         resp = {"error": {"code": e.code, "message": str(e)}}
     except KeyError as e:
         resp = {"error": {"code": -32602, "message": f"missing param {e}"}}
+    except Exception as e:  # nothing may kill the plugin: an unexpected failure fails this call only
+        resp = {"error": {"code": PROVIDER, "message": f"{type(e).__name__}: {e}"}}
     print(json.dumps({"jsonrpc": "2.0", "id": req.get("id"), **resp}), flush=True)

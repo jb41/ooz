@@ -9,7 +9,7 @@ One project = one directory with `ooz.toml`. Next to it:
 | path | who writes it | what it is |
 |---|---|---|
 | `ooz.toml` | you (`ooz init` writes a commented one) | defaults, limits, addresses, model providers, recipes, harnesses, judges |
-| `.env` | you | secrets: `OPENROUTER_API_KEY`, `E2B_API_KEY`, … Read by `ooz up`, never sent to a machine |
+| `.env` | you | secrets: `OPENROUTER_API_KEY`, `E2B_API_KEY`, … as `KEY=value` lines, read like Docker Compose's `.env` (`#` comments, also after a value). Read by `ooz up`, never sent to a machine |
 | `.ooz/` | ooz | the store (records, blobs), keys, logs, plugin scripts, tunnel URLs. Do not edit |
 
 Every `ooz` command finds the project by walking up from the current directory (or `-C DIR`, which works like
@@ -134,7 +134,11 @@ workdir replace, setup and files add).
 |---|---|---|
 | providers | `openrouter`, `openai`, `anthropic`, `together`, `hf`, `deepseek`, `deepinfra`, `fireworks`, `chutes`, `groq`, `cerebras`, `moonshot`, `zai`, `gemini`, `xai`; local `ollama`, `vllm`, `llamacpp`, `lmstudio` (no key) | URL and key variable known (`OPENROUTER_API_KEY`, `HF_TOKEN`, `GROQ_API_KEY`, …: `ooz provider ls` lists them all); `[providers.X]` overrides or adds |
 | harness | `mini-swe-agent` | mini-swe-agent 2.4.6, one-shot; task from `--task`, else `/work/TASK.md`; trajectory in `/var/lib/ooz/trajectory-$OOZ_SESSION_ID.json` |
+| harness | `claude-code` | Claude Code 2.1.332, one-shot (`claude -p`); task from `--task`, else `/work/TASK.md`; speaks Anthropic's Messages API to the proxy, which translates it for other models (`ooz help harnesses`) |
+| harness | `codex` | Codex CLI 0.172.0, one-shot (`codex exec`); task from `--task`, else `/work/TASK.md`; speaks OpenAI's Responses API to the proxy, on any model |
+| harness | `pi` | pi 1.6.1, a minimal coding agent, one-shot (`pi --mode json`); task from `--task`, else `/work/TASK.md`; OpenAI Chat through the relay |
 | harness | `hermes` | Hermes Agent 0.23.4, a daemon harness (`hermes gateway run`); the model through the relay, its API server on `127.0.0.1:8642` in the machine as the channel; needs about 2 GiB of memory (`ooz help harnesses`) |
+| harness | `openclaw` | OpenClaw 2026.11.10, a daemon harness (`openclaw gateway run`) with scheduled jobs and memory; OpenAI Chat through the relay; installed with npm on Node.js 24 (about 650 MB) |
 | backends | `docker`, `e2b`, `daytona`, `modal`, `vercel`, `blaxel`, `freestyle`, `morph`, `instabox`, `boat`, `podman` | world plugins embedded in `ooz`, run with `uv`; `[backends.X] command` adds or replaces one; keys and settings in `ooz help backends` |
 
 ### Models
