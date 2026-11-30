@@ -9,24 +9,17 @@ Freeze, fork and wake AI agents. Run many of them side by side, keep every step 
   </picture>
 </p>
 
-An agent in ooz is a harness — Claude Code, Codex CLI, mini-swe-agent, pi, Hermes, OpenClaw or your own — running
-the way it always does inside a sandbox machine (local Docker, E2B and nine more backends). ooz turns each moment of
-that agent into a node in a graph:
+An agent in ooz is a harness — Claude Code, Codex CLI, mini-swe-agent, pi, Hermes, OpenClaw or your own — running the way it always does inside a sandbox machine (local Docker, E2B and nine more backends). ooz turns each moment of that agent into a node in a graph:
 
 - **freeze** a machine into a node: its disk, and on backends that can, its memory with the processes still running;
 - **fork** a node into copies that go on from that moment, with another model or harness if you like;
 - **judge** the copies with a test command and continue from the best, like branches in git;
-- **sleep and wake**: an agent that runs all the time sleeps with its memory when it is quiet and wakes on its own
-  schedule, on a message or on a webhook;
-- **record** every model call through one proxy: the real keys stay on your computer, every session has a budget,
-  every conversation and its cost is kept.
+- **sleep and wake**: an agent that runs all the time sleeps with its memory when it is quiet and wakes on its own schedule, on a message or on a webhook;
+- **record** every model call through one proxy: the real keys stay on your computer, every session has a budget, every conversation and its cost is kept.
 
-Agents talk to each other through a small tool in their machine, `ooz-bridge` (also as MCP tools): notes on channels,
-what the others tried and how it scored, a file from a sibling's disk. One CLI drives it all, built to be read by a
-person and by an agent alike.
+Agents talk to each other through a small tool in their machine, `ooz-bridge` (also as MCP tools): notes on channels, what the others tried and how it scored, a file from a sibling's disk. One CLI drives it all, built to be read by a person and by an agent alike.
 
-ooz is built by Michał Obłąk at [1337mind](https://1337mind.com). It is young (0.x): it works and is tested on real
-accounts, and its interfaces may still change between releases.
+It is young (0.x): it works and is tested on real accounts, and its interfaces may still change between releases.
 
 ```sh
 ooz create --label start                  # a machine from ooz.toml, the harness installed, frozen into a node
@@ -38,15 +31,10 @@ ooz history start                         # what the agent and the model said
 
 ## Why
 
-- **Many cheap attempts.** A harness on a cheap model costs cents a session. In our Connect Four races DeepSeek V4.1
-  Flash in Claude Code reached what Opus 5.5 reached in one run, at about a twentieth of the price
-  ([examples/c4](examples/c4/README.md)). ooz makes running, comparing and continuing such attempts one command each.
-- **Branch instead of restart.** A node is a full machine at one moment. Try three models on the same half-done task,
-  or copy a running agent with its memory and let the copies take different paths.
-- **Nothing is lost.** Every session ends as a node; every model call is in the store with its tokens and cost;
-  `ooz viz` draws the tree.
-- **Agents that live.** A personal assistant or a monitor can run for weeks: asleep with its memory most of the time,
-  awake for its jobs, its messages and its webhooks, paid only while awake.
+- **Many cheap attempts.** A harness on a cheap model costs cents a session. In our Connect Four races DeepSeek V4.1 Flash in Claude Code reached what Opus 5.5 reached in one run, at about a twentieth of the price ([examples/c4](examples/c4/README.md)). ooz makes running, comparing and continuing such attempts one command each.
+- **Branch instead of restart.** A node is a full machine at one moment. Try three models on the same half-done task, or copy a running agent with its memory and let the copies take different paths.
+- **Nothing is lost.** Every session ends as a node; every model call is in the store with its tokens and cost; `ooz viz` draws the tree.
+- **Agents that live.** A personal assistant or a monitor can run for weeks: asleep with its memory most of the time, awake for its jobs, its messages and its webhooks, paid only while awake.
 
 <p align="center">
   <picture>
@@ -64,10 +52,8 @@ What it needs:
 - [Rust](https://rustup.rs) (the version in `rust-toolchain.toml` installs by itself);
 - [Docker](https://docs.docker.com/get-docker/): the default backend, and the build of the in-machine tool;
 - [uv](https://docs.astral.sh/uv/): the backends are small Python plugins that uv runs with their own dependencies;
-- a key from a model provider: [OpenRouter](https://openrouter.ai) reaches most models; fourteen others and four
-  kinds of local server are built in;
-- for remote backends (E2B, Daytona, …) their key, and [cloudflared](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/)
-  so their machines reach your computer (or a public address of your own).
+- a key from a model provider: [OpenRouter](https://openrouter.ai) reaches most models; fourteen others and four kinds of local server are built in;
+- for remote backends (E2B, Daytona, …) their key, and [cloudflared](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/) so their machines reach your computer (or a public address of your own).
 
 ```sh
 git clone https://github.com/jb41/ooz && cd ooz
@@ -90,15 +76,13 @@ ooz viz --open                                # the tree in a browser
 ooz down
 ```
 
-The harness race of [examples/c4](examples/c4/README.md), the same model in four harnesses, from the terminal (sped
-up; the output is from the real run):
+The harness race of [examples/c4](examples/c4/README.md), the same model in four harnesses, from the terminal (sped up; the output is from the real run):
 
 <p align="center">
   <img alt="A terminal: twelve agents forked from four start nodes, judged, and the leaderboard with each bot's harness" src="docs/media/terminal.svg" width="900">
 </p>
 
-`ooz init` writes a commented `ooz.toml` for a project of your own. [docs/WALKTHROUGH.md](docs/WALKTHROUGH.md) goes
-through a whole run by hand, from one terminal per component.
+`ooz init` writes a commented `ooz.toml` for a project of your own. [docs/WALKTHROUGH.md](docs/WALKTHROUGH.md) goes through a whole run by hand, from one terminal per component.
 
 ## How it works
 
@@ -113,13 +97,9 @@ through a whole run by hand, from one terminal per component.
 └──────────────────────────────────────────────┘
 ```
 
-- The **daemon** (`ooz up`) owns the store and the machines: it starts sessions, freezes and restores machines
-  through a **world plugin** per backend, wakes sleeping agents on time and delivers their messages.
-- The **proxy** is the only place with real model keys. A machine gets a session token instead; the proxy turns it
-  into the node's model route, enforces the budget, speaks OpenAI Chat, Anthropic Messages and OpenAI Responses on
-  both sides, and records each call.
-- **ooz-bridge** in each machine relays model calls with the current token (so an agent keeps working after a wake)
-  and gives the agent its commands: `ooz-bridge whoami`, `post`, `read`, `leaves`, `children`, `cat`, `fork`, `sleep`.
+- The **daemon** (`ooz up`) owns the store and the machines: it starts sessions, freezes and restores machines through a **world plugin** per backend, wakes sleeping agents on time and delivers their messages.
+- The **proxy** is the only place with real model keys. A machine gets a session token instead; the proxy turns it into the node's model route, enforces the budget, speaks OpenAI Chat, Anthropic Messages and OpenAI Responses on both sides, and records each call.
+- **ooz-bridge** in each machine relays model calls with the current token (so an agent keeps working after a wake) and gives the agent its commands: `ooz-bridge whoami`, `post`, `read`, `leaves`, `children`, `cat`, `fork`, `sleep`.
 - The **store** is append-only JSONL plus blobs in `.ooz/` next to `ooz.toml`.
 
 ## What is built in
@@ -134,10 +114,7 @@ What passed on real accounts, per provider, backend and harness: [docs/SUPPORT.m
 
 ## Documentation
 
-The binary carries its own manual: `ooz --help` lists every command, `ooz help <topic>` explains one part with
-examples (`ooz.toml`, `providers`, `backends`, `recipes`, `harnesses`, `mcp`, `judges`, `variables`, `errors`), and
-`ooz --skill` is the manual for an agent that drives ooz ([skills/ooz](skills/ooz/SKILL.md) points a coding agent
-there). Inside a machine, `ooz-bridge --skill` teaches an agent how to work with the others.
+The binary carries its own manual: `ooz --help` lists every command, `ooz help <topic>` explains one part with examples (`ooz.toml`, `providers`, `backends`, `recipes`, `harnesses`, `mcp`, `judges`, `variables`, `errors`), and `ooz --skill` is the manual for an agent that drives ooz ([skills/ooz](skills/ooz/SKILL.md) points a coding agent there). Inside a machine, `ooz-bridge --skill` teaches an agent how to work with the others.
 
 | document | what it covers |
 |---|---|
@@ -155,8 +132,7 @@ there). Inside a machine, `ooz-bridge --skill` teaches an agent how to work with
 
 ## Contributing and security
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for building, the tests and the conventions, and [SECURITY.md](SECURITY.md)
-for the security model and how to report a problem.
+See [CONTRIBUTING.md](CONTRIBUTING.md) for building, the tests and the conventions, and [SECURITY.md](SECURITY.md) for the security model and how to report a problem.
 
 ## License
 
