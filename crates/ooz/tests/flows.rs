@@ -730,9 +730,12 @@ fn fork_judge_label(p: &Project) {
         "",
         "ooz judge runs one verdict at a time by default"
     );
+    let pair = p.root.join(".fake-world/judge-pair");
+    std::fs::create_dir(&pair).unwrap();
     let mut args = vec!["judge", "--with", "j", "-j", "2", "--json"];
     args.extend(&tips);
     p.json(&args);
+    std::fs::remove_dir_all(&pair).unwrap();
     assert!(
         overlaps().contains("overlap"),
         "-j 2 runs two verdicts at once"
@@ -2855,10 +2858,17 @@ curl -s -w '\nHTTP %{http_code}\n' "$OPENAI_BASE_URL/chat/completions" \
         .unwrap();
         std::fs::write(
             root.join("score.sh"),
-            // A directory as a lock in the fake world's own folder notes verdicts that overlap. It is held 1.5 s, so two
-            // verdicts started together overlap on a slow CI runner too.
-            "mkdir \"$ROOT/../../judging\" 2>/dev/null || echo overlap >> \"$ROOT/../../judge.log\"\n\
-             sleep 1.5; cat seen.txt child.txt; rmdir \"$ROOT/../../judging\" 2>/dev/null\n\
+            // A directory as a lock in the fake world's own folder notes verdicts that overlap. While the folder
+            // judge-pair exists (the -j 2 check), each verdict first waits, at most 20 s, until the other one has
+            // started too: two verdicts run at once overlap however far apart their machines' copies end (seconds on
+            // a slow CI runner), and verdicts run one after the other do not.
+            "W=\"$ROOT/../..\"\n\
+             if [ -d \"$W/judge-pair\" ]; then\n\
+               : > \"$W/judge-pair/$$\"; i=0\n\
+               while set -- \"$W/judge-pair\"/*; [ $# -lt 2 ] && [ $i -lt 200 ]; do sleep 0.1; i=$((i+1)); done\n\
+             fi\n\
+             mkdir \"$W/judging\" 2>/dev/null || echo overlap >> \"$W/judge.log\"\n\
+             sleep 1.5; cat seen.txt child.txt; rmdir \"$W/judging\" 2>/dev/null\n\
              echo '{\"score\": 0.75, \"n\": 4}'\n",
         )
         .unwrap();
