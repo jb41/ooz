@@ -117,6 +117,8 @@ release, the commit and when it was built. How releases are made: docs/DECISIONS
   billed, with no ID for the daemon to destroy them (on Docker and podman for good). Every plugin now destroys them
   before it reports the error, as Morph and Blaxel already did. Freestyle and boat also delete a VM that never
   becomes ready, and boat and InstaBox one whose container does not come back after a restore.
+- podman: destroying a machine whose container has stopped (its main process died, the host rebooted) removes it;
+  the plugin answered "no such machine" and left the container and its files on disk.
 
 ### Security
 

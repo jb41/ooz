@@ -269,7 +269,9 @@ def rm_quietly(name):
 
 
 def destroy(p):
-    run(["rm", "-f", machine(p["live"])])
+    # A stopped container too (its PID 1 died, the host rebooted): machine() would call it gone and leave it on disk.
+    run(["inspect", "--type", "container", "--format", "{{.Id}}", p["live"]])  # -32001 when there is none
+    run(["rm", "-f", p["live"]])
     return {}
 
 
