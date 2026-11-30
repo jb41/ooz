@@ -4,7 +4,11 @@ What changed in each release of `ooz` and `ooz-bridge`, newest first, in the for
 [Keep a Changelog](https://keepachangelog.com). `ooz --version` and `ooz version` show which build you run: the
 release, the commit and when it was built. How releases are made: docs/DECISIONS.md, "Versions".
 
-## Unreleased
+## 0.6.0 (2026-11-30)
+
+ooz is open source (Apache 2.0). Harness versions work like image tags, `ooz ps` and `ooz show` say where a session's
+time went, and a review of the whole codebase fixed bugs across the daemon, the CLI, the proxy, `ooz-bridge` and the
+world plugins, five of them about security.
 
 ### Added
 
