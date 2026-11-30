@@ -62,6 +62,8 @@ release, the commit and when it was built. How releases are made: docs/DECISIONS
   `docker cp`); `./run.sh` in the task failed with "Permission denied".
 - `ooz harness test --no-budget` passes the flag (and the test's 15-minute timeout and $0.50 budget) to the fork step
   too, which failed on a model without a price.
+- A store write that fails partway (a full disk) no longer leaves half a line that the next record is glued onto,
+  which kept the daemon from opening its store.
 
 ### Security
 

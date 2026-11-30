@@ -8,7 +8,7 @@ use ooz_types::{Entry, Kind, Label, Node, Note, Record, Session};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashMap};
 use std::fs::{self, File, OpenOptions};
-use std::io::Write;
+use std::io::{Seek, Write};
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, thiserror::Error)]
@@ -174,11 +174,7 @@ impl Store {
             .files
             .get_mut(&rec.kind())
             .expect("file handle per kind");
-        f.write_all(line.as_bytes())?;
-        f.write_all(b"\n")?;
-        if self.durable {
-            f.sync_data()?;
-        }
+        append_line(f, &line, self.durable)?;
         let id = self.index(rec)?;
         Ok(self.recs.get(&id).expect("just inserted"))
     }
@@ -501,6 +497,24 @@ impl Store {
     }
 }
 
+/// Append `line` and its newline in one write. On a failure (a full disk) the file is put back to its length before,
+/// so no half-written line stays for the next record to be glued onto: `open` repairs only a torn last line.
+fn append_line(f: &mut File, line: &str, durable: bool) -> std::io::Result<()> {
+    let before = f.metadata()?.len();
+    let mut buf = Vec::with_capacity(line.len() + 1);
+    buf.extend_from_slice(line.as_bytes());
+    buf.push(b'\n');
+    let res = f
+        .write_all(&buf)
+        .and_then(|()| if durable { f.sync_data() } else { Ok(()) });
+    if res.is_err() {
+        let _ = f.set_len(before);
+        // Appends go to the end anyway; this keeps the handle's offset there too (macOS checks limits against it).
+        let _ = f.seek(std::io::SeekFrom::Start(before));
+    }
+    res
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -557,6 +571,52 @@ mod tests {
             msg: json!({"role": "user", "content": text}),
             data: Data::new(),
         })
+    }
+
+    /// A write that stops partway (here a file size limit, as a full disk would) leaves no half line behind.
+    #[test]
+    fn a_failed_append_leaves_no_half_line() {
+        const CHILD: &str = "OOZ_STORE_TEST_FSIZE";
+        if std::env::var(CHILD).is_err() {
+            // The limit holds for the whole process: run this test alone in a child.
+            let ok = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "tests::a_failed_append_leaves_no_half_line"])
+                .env(CHILD, "1")
+                .status()
+                .unwrap();
+            assert!(ok.success());
+            return;
+        }
+        let dir = tmpdir("fsize");
+        let mut st = Store::open(&dir).unwrap();
+        let first = entry(None, "user", &"a".repeat(40_000));
+        let id = first.id().to_string();
+        st.append(first).unwrap();
+        let path = dir.join(Kind::Entry.file_name());
+        let len = fs::metadata(&path).unwrap().len();
+        // SAFETY: plain libc calls on this process, which runs only this test.
+        unsafe {
+            libc::signal(libc::SIGXFSZ, libc::SIG_IGN);
+            let lim = libc::rlimit {
+                rlim_cur: 64 << 10,
+                rlim_max: libc::RLIM_INFINITY,
+            };
+            assert_eq!(libc::setrlimit(libc::RLIMIT_FSIZE, &lim), 0);
+        }
+        assert!(
+            st.append(entry(Some(id.clone()), "agent", &"b".repeat(40_000)))
+                .is_err()
+        );
+        assert_eq!(
+            fs::metadata(&path).unwrap().len(),
+            len,
+            "the half line is gone"
+        );
+        st.append(entry(Some(id), "agent", "short")).unwrap();
+        drop(st);
+        let st = Store::open(&dir).unwrap();
+        assert_eq!((st.len(), st.repairs().len()), (2, 0));
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

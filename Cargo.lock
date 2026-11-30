@@ -1046,6 +1046,7 @@ name = "ooz-store"
 version = "0.5.1"
 dependencies = [
  "hex",
+ "libc",
  "ooz-types",
  "serde_json",
  "sha2",
