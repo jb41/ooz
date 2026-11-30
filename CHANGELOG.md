@@ -119,6 +119,8 @@ release, the commit and when it was built. How releases are made: docs/DECISIONS
   becomes ready, and boat and InstaBox one whose container does not come back after a restore.
 - podman: destroying a machine whose container has stopped (its main process died, the host rebooted) removes it;
   the plugin answered "no such machine" and left the container and its files on disk.
+- InstaBox: a freeze on a server that saves only stopped machines starts the machine again also when the snapshot
+  fails; the session's machine stayed stopped and every later command to it failed.
 
 ### Security
 

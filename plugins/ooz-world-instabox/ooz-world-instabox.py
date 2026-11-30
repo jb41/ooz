@@ -132,9 +132,12 @@ def vm_snapshot(live):
             raise
         # This server does not save running machines: stop, save, start again (the container restarts by itself).
         wait_op(api("POST", f"/v1/machines/{live}/stop", {}))
-        snap = api("POST", f"/v1/machines/{live}/snapshots", body, timeout=300)
-        wait_op(api("POST", f"/v1/machines/{live}/start", {}))
-        container_up(live)
+        try:
+            snap = api("POST", f"/v1/machines/{live}/snapshots", body, timeout=300)
+        finally:  # also when the snapshot fails: a stopped machine would break the session (vm_check resumes only
+            # a suspended one)
+            wait_op(api("POST", f"/v1/machines/{live}/start", {}))
+            container_up(live)
     deadline = time.time() + 1800
     while snap.get("status") == "pending" and time.time() < deadline:
         time.sleep(2)
