@@ -107,6 +107,11 @@ release, the commit and when it was built. How releases are made: docs/DECISIONS
   of staying open as "freeze failed". Daytona cannot snapshot the memory of a sandbox booted from a captured image,
   which every session's machine is; the plugin answered an error, so the freeze failed every time, also on
   `ooz stop`. It now keeps the disk and says so (`holds: ["disk"]`), which `ooz help backends` now allows.
+- Freestyle, Morph, Blaxel: a session from a node of a session that was stopped (`ooz stop`, its time or budget
+  limit) no longer has the old harness running beside the new one. Their snapshots keep memory even when only the
+  disk was asked for, so the old harness came back in every `ooz run --from` and fork of that node, worked in the
+  same /work and called the model with the new session's token. The daemon now stops the agent's processes in the
+  machine before it starts a fresh harness, as it already did before a judge, `ooz diff` or `ooz-bridge cat`.
 
 ### Security
 

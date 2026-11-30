@@ -725,9 +725,10 @@ async fn rotate_token(app: &App, pool: &Pool, sid: &str, sandbox: &str) -> ApiRe
     Ok(fingerprint(&new))
 }
 
-/// Stop the agent's processes in a machine restored only to be looked at (`judge`, `diff`, `cat`). A node that holds
-/// memory brings them back where they were (on Morph and Blaxel every snapshot does): a bot would poll its chat again,
-/// a harness call the model. They are the processes with a session token in their environment (the harness and what
+/// Stop the agent's processes in a machine restored only to be looked at (`judge`, `diff`, `cat`), or for a fresh
+/// harness (`launch`). A node that holds memory brings them back where they were (on Freestyle, Morph and Blaxel every
+/// snapshot does, also one that answered holds `["disk"]`): a bot would poll its chat again, a harness call the model.
+/// They are the processes with a session token in their environment (the harness and what
 /// it started) and `ooz-bridge` (relay, deliver); never PID 1 or this command. From `/` with relative paths: a world
 /// that maps the machine's root has no `proc` there. The pattern `ooz-[b]ridge` does not match this command's own line.
 const STILL_SH: &str = concat!(
@@ -1247,6 +1248,10 @@ async fn launch(
     token: &str,
     opts: &SessionOpts,
 ) -> ApiResult<String> {
+    // A disk-only node from a world whose snapshots keep memory anyway resumes the harness that ran when it froze (a
+    // session ended by `ooz stop` or a limit): left running, it would work in the same /work and reach the model with
+    // this session's token, which the relay reads from the session file. Stop it before anything of this session runs.
+    still(pool, sandbox).await;
     let (daemon_url, proxy_url) = app.machine_urls(&world.backend).await?;
     tracing::info!(
         "session {}: machine reaches the daemon at {daemon_url}, the proxy at {proxy_url}",
