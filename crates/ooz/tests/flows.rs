@@ -2947,17 +2947,20 @@ curl -s -w '\nHTTP %{http_code}\n' "$OPENAI_BASE_URL/chat/completions" \
         .unwrap();
         std::fs::write(
             root.join("score.sh"),
-            // A directory as a lock in the fake world's own folder notes verdicts that overlap. While the folder
-            // judge-pair exists (the -j 2 check), each verdict first waits, at most 20 s, until the other one has
-            // started too: two verdicts run at once overlap however far apart their machines' copies end (seconds on
-            // a slow CI runner), and verdicts run one after the other do not.
-            "W=\"$ROOT/../..\"\n\
+            // Overlapping verdicts, noted in the fake world's own folder: while it runs, each verdict keeps a file of
+            // its own in judging/, and one that finds another file there overlaps (of two verdicts that run at once,
+            // the second to start finds the first one's file). Not mkdir as a lock: uutils' mkdir (the coreutils of
+            // Ubuntu 26.04, GitHub's runner) lets two calls at the same instant both succeed. While the folder
+            // judge-pair exists (the -j 2 check), each verdict first waits, at most 20 s, until the other one runs
+            // too: two verdicts run at once overlap however far apart their machines' copies end (seconds on a slow
+            // CI runner), and verdicts run one after the other do not.
+            "W=\"$ROOT/../..\"; R=\"$W/judging\"\n\
+             mkdir -p \"$R\"; : > \"$R/$$\"\n\
              if [ -d \"$W/judge-pair\" ]; then\n\
-               : > \"$W/judge-pair/$$\"; i=0\n\
-               while set -- \"$W/judge-pair\"/*; [ $# -lt 2 ] && [ $i -lt 200 ]; do sleep 0.1; i=$((i+1)); done\n\
+               i=0; while set -- \"$R\"/*; [ $# -lt 2 ] && [ $i -lt 200 ]; do sleep 0.1; i=$((i+1)); done\n\
              fi\n\
-             mkdir \"$W/judging\" 2>/dev/null || echo overlap >> \"$W/judge.log\"\n\
-             sleep 1.5; cat seen.txt child.txt; rmdir \"$W/judging\" 2>/dev/null\n\
+             set -- \"$R\"/*; [ $# -gt 1 ] && echo overlap >> \"$W/judge.log\"\n\
+             sleep 1.5; cat seen.txt child.txt; rm -f \"$R/$$\"\n\
              echo '{\"score\": 0.75, \"n\": 4}'\n",
         )
         .unwrap();
