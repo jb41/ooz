@@ -360,7 +360,7 @@ ooz schema | jq -r '.paths | keys[]'                  # every path of the daemon
 curl -s -H "Authorization: Bearer $(cat .ooz/keys/project.key)" http://127.0.0.1:7777/v1/labels   # what `ooz label` reads
 ```
 
-docs/API.md has the same operations as a table, with the key each one needs.
+`ooz schema` prints every operation, with the key each one needs, as an OpenAPI document.
 
 ## Try: the proxy is down
 

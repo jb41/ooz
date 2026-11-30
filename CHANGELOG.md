@@ -4,6 +4,12 @@ What changed in each release of `ooz` and `ooz-bridge`, newest first, in the for
 [Keep a Changelog](https://keepachangelog.com). `ooz --version` and `ooz version` show which build you run: the
 release, the commit and when it was built. How releases are made: docs/DECISIONS.md, "Versions".
 
+## Unreleased
+
+### Removed
+
+- docs/API.md, a design draft from before 0.1 with a table of the HTTP API: `ooz schema` is the reference.
+
 ## 0.6.0 (2026-11-30)
 
 ooz is open source (Apache 2.0). Harness versions work like image tags, `ooz ps` and `ooz show` say where a session's

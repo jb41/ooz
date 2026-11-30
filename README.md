@@ -114,7 +114,7 @@ What passed on real accounts, per provider, backend and harness: [docs/SUPPORT.m
 
 ## Documentation
 
-The binary carries its own manual: `ooz --help` lists every command, `ooz help <topic>` explains one part with examples (`ooz.toml`, `providers`, `backends`, `recipes`, `harnesses`, `mcp`, `judges`, `variables`, `errors`), and `ooz --skill` is the manual for an agent that drives ooz ([skills/ooz](skills/ooz/SKILL.md) points a coding agent there). Inside a machine, `ooz-bridge --skill` teaches an agent how to work with the others.
+The binary carries its own manual: `ooz --help` lists every command, `ooz help <topic>` explains one part with examples (`ooz.toml`, `providers`, `backends`, `recipes`, `harnesses`, `mcp`, `judges`, `variables`, `errors`), and `ooz --skill` is the manual for an agent that drives ooz ([skills/ooz](skills/ooz/SKILL.md) points a coding agent there); `ooz schema` prints the daemon's HTTP API as an OpenAPI document. Inside a machine, `ooz-bridge --skill` teaches an agent how to work with the others.
 
 | document | what it covers |
 |---|---|
@@ -122,7 +122,6 @@ The binary carries its own manual: `ooz --help` lists every command, `ooz help <
 | [docs/SPECS.md](docs/SPECS.md) | every `ooz.toml` key and default, the variables in a machine, who talks to whom |
 | [docs/COMMANDS.md](docs/COMMANDS.md) | every command and flag (generated from the binary) |
 | [docs/BRIDGE.md](docs/BRIDGE.md) | `ooz-bridge`, the agent's tool in the machine (generated) |
-| [docs/API.md](docs/API.md) | the daemon's HTTP API (`ooz schema` prints it as OpenAPI), the proxy and plugin contracts |
 | [docs/SUPPORT.md](docs/SUPPORT.md) | providers, backends and harnesses, and what passed on real accounts |
 | [docs/MODULES.md](docs/MODULES.md) | binaries and crates |
 | [docs/DECISIONS.md](docs/DECISIONS.md) | design decisions and why they were made |

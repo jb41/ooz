@@ -1,7 +1,7 @@
 # ooz: decisions
 
-Side project of 1337mind, designed in conversations 2026-11-05 to 2026-11-17; its own repo since 2026-11-17. Tool name: `ooz` (2026-11-17). One binary `ooz` = CLI + daemon + proxy (2026-11-19). Modules and binaries: [MODULES.md](MODULES.md). API draft:
-[API.md](API.md). Explorer of the store layout: [explorer/explorer.html](explorer/explorer.html) (sources in
+Side project of 1337mind, designed in conversations 2026-11-05 to 2026-11-17; its own repo since 2026-11-17. Tool name: `ooz` (2026-11-17). One binary `ooz` = CLI + daemon + proxy (2026-11-19). Modules and binaries: [MODULES.md](MODULES.md). The HTTP API:
+`ooz schema`. Explorer of the store layout: [explorer/explorer.html](explorer/explorer.html) (sources in
 [explorer/](explorer/)). Map of what runs where: [map/map.html](map/map.html). Both open from disk in a browser.
 
 ## Why
@@ -78,7 +78,7 @@ lines between them. The node is what matters most.
   (forks inherit it); a send limit per session, long content as a file.
 - Doorbell from anywhere (Michał, 2026-11-23, milestone 2): any outside process rings an agent with one HTTP call, with
   a token that can only ring. Listeners (a serverless function, a Kafka or WebSocket consumer, a VM running code) are
-  the harness's job: the agent builds them itself; ooz only receives the ring. Details in API.md §6.
+  the harness's job: the agent builds them itself; ooz only receives the ring.
 - Anthropic's Messages API in the proxy as built (Michał 2026-11-26): the built-in `anthropic` uses Anthropic's own
   endpoints (`api = "anthropic-messages"`), so a route to Claude reaches the real Claude as its makers serve it, with
   prompt caching and thinking. The proxy speaks both formats both ways: a Chat harness on Claude gets its calls
@@ -126,7 +126,7 @@ lines between them. The node is what matters most.
   REST and REST client generators read OpenAPI (both use JSON Schema). Written as a table in Rust
   (`crates/ooz-daemon/src/schema.rs`), shorter than 48 operations of hand-written JSON and checked by the compiler; the
   handlers take loose JSON, so deriving it from types (utoipa) would need the same schemas in annotations. From it:
-  `ooz schema` (the document), docs/API.md's HTTP table (a docs test rewrites it) and the MCP tools' input schemas. A
+  `ooz schema` (the document) and the MCP tools' input schemas. A
   test reads api.rs and fails when a route is missing from the table or the table has one too many.
 - The `openclaw` harness and `wake_at` as built (Michał 2026-11-26): OpenClaw 2026.11.10, not the slower
   `extended-stable` line agreed first: 2026.10.34 still runs a heartbeat, an agent turn every 30 minutes by default,
@@ -196,8 +196,7 @@ lines between them. The node is what matters most.
   the daemon starts `ooz-bridge deliver` in the machine through the provider's API, the bridge hands the messages to
   the harness's own channel on localhost and posts the harness's answer back as a reply. For Hermes that channel is its
   API server (`POST /v1/runs`), so nothing on Hermes's side is our code. The harness's own outside channels (Hermes's
-  Telegram, Discord, …) stay its own and wake no one in milestone 2, because ooz does not see that traffic. Details in
-  API.md §6.
+  Telegram, Discord, …) stay its own and wake no one in milestone 2, because ooz does not see that traffic.
 - The doorbell as built (M2 step 7, Michał 2026-11-26):
   - The harness's channel is a key of the harness, `deliver`: a shell command run in the machine once per message
     (text on stdin, `OOZ_MSG_ID`, `OOZ_MSG_FROM`, `OOZ_MSG_THREAD`, the answer on stdout). Not a fourth kind of plugin

@@ -133,7 +133,7 @@ keeps running the build it started with: after a new build, `ooz down && ooz up 
 `hc schema`: every request, its parameters and body, the key it needs (project key, session token, proxy key) and what \
 it returns. For clients of your own (a script that talks to the daemon instead of parsing CLI output) and for code \
 generators. The operations marked `x-mcp-tool` are the tools an agent gets from the daemon's MCP endpoint \
-(`ooz help mcp`). docs/API.md has the same list as a table."
+(`ooz help mcp`)."
     )]
     Schema,
 

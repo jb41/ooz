@@ -1,7 +1,7 @@
 //! The daemon's HTTP API described once (Michał 2026-11-24): every operation with its
 //! parameters, its body, the key it needs and what it returns. From this table come the OpenAPI 3.1 document
-//! (`ooz schema`, like herdr-core's `hc schema`), the reference in docs/API.md and the MCP tools (`/mcp`), so the three
-//! never drift apart; a test checks that every route in api.rs is here and nothing else.
+//! (`ooz schema`, like herdr-core's `hc schema`) and the MCP tools (`/mcp`), so the two never drift apart;
+//! a test checks that every route in api.rs is here and nothing else.
 
 use serde_json::{Map, Value, json};
 
@@ -507,23 +507,6 @@ pub fn openapi(version: &str) -> Value {
             },
         },
     })
-}
-
-/// The reference table in docs/API.md (rewritten by `OOZ_UPDATE_SNAPSHOTS=1 cargo test`).
-pub fn markdown() -> String {
-    let mut out =
-        String::from("| method | path | key | what | MCP tool |\n|---|---|---|---|---|\n");
-    for o in ops() {
-        out += &format!(
-            "| {} | `{}` | {} | {} | {} |\n",
-            o.method,
-            o.path,
-            o.auth.label(),
-            o.summary,
-            o.tool.map(|t| format!("`{t}`")).unwrap_or_default()
-        );
-    }
-    out
 }
 
 /// The input schema of an MCP tool: its operation's query and path parameters and body fields, as one object.
