@@ -107,6 +107,9 @@ release, the commit and when it was built. How releases are made: docs/DECISIONS
   of staying open as "freeze failed". Daytona cannot snapshot the memory of a sandbox booted from a captured image,
   which every session's machine is; the plugin answered an error, so the freeze failed every time, also on
   `ooz stop`. It now keeps the disk and says so (`holds: ["disk"]`), which `ooz help backends` now allows.
+- Daytona: a new sandbox that the SDK hands back still `starting` is waited for (up to 300 s) instead of deleted as
+  failed: `ooz run` of a Hermes node failed with "daytona sandbox did not start: starting" after 14 s. A copy from a
+  memory snapshot that does not start is now deleted too; it was left running.
 - Freestyle, Morph, Blaxel: a session from a node of a session that was stopped (`ooz stop`, its time or budget
   limit) no longer has the old harness running beside the new one. Their snapshots keep memory even when only the
   disk was asked for, so the old harness came back in every `ooz run --from` and fork of that node, worked in the

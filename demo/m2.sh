@@ -22,6 +22,10 @@ case "$BACKEND" in
 memory_mb = 2048" ;;
     # A Blaxel machine keeps its files in its memory (the disk is 80% of it); Hermes needs more than 4096.
     blaxel) BACKEND_CONF="memory_mb = 8192" ;;
+    # Daytona's default sandbox (1 GB of memory, a small disk) does not hold Hermes's 2.3 GB of files.
+    daytona) BACKEND_CONF="cpu = 2
+memory_mb = 4096
+disk_gb = 10" ;;
     *) BACKEND_CONF="" ;;
 esac
 START=$(date +%s)

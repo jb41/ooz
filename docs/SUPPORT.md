@@ -48,7 +48,8 @@ row updated here.
 
 ## Backends
 
-Checked on 2026-11-24, 25 and 26. "Conformance" is `ooz backend test`. "Real session": the daemon and a Cloudflare tunnel
+Checked on 2026-11-24, 25 and 26; e2b, daytona and freestyle again on 2026-11-30 (after the review 4-plugins fixes).
+"Conformance" is `ooz backend test`. "Real session": the daemon and a Cloudflare tunnel
 (`ooz up --tunnel`), `ooz create --backend X --harness ping` (two model calls through the proxy), `ooz run`,
 `ooz fork`, `ooz judge` in a fresh copy. "Memory fork": a counter runs in the background, freeze with memory, two
 copies, the counter keeps going in both.
@@ -56,9 +57,9 @@ copies, the counter keeps going in both.
 | backend | conformance | real session | memory fork | an account needs | notes |
 |---|---|---|---|---|---|
 | `docker` | passes, 7 s | passes | no | Docker on this computer | the default |
-| `e2b` | passes, 55 s | passes | yes (also longer sleeps, tested by hand) | `E2B_API_KEY` | |
-| `daytona` | passes, 24 s | passes | yes | a v2 project key with read, write and delete on sandboxes, images, snapshots | keys from the old v0 platform do not work |
-| `freestyle` | passes, 30 s | passes | yes | `FREESTYLE_API_KEY` | the recipe image runs in Docker inside Freestyle's VM |
+| `e2b` | passes, 22 s (2026-11-30) | passes | yes (also longer sleeps, tested by hand) | `E2B_API_KEY` | |
+| `daytona` | passes, 24 s; 319 s on 2026-11-30, of which 247 s capturing the disk as an image | passes | only for the machine `ooz create` starts: a copy (every session's machine) cold-boots, and Daytona refuses its memory ("full snapshots require a resumable sandbox … create it with persistent: true"), so an agent that should sleep is stopped with its disk instead (`DEMO_BACKEND=daytona demo/m2.sh`, 2026-11-30: create and run pass, step 3 stops with that reason) | a v2 project key with read, write and delete on sandboxes, images, snapshots | keys from the old v0 platform do not work |
+| `freestyle` | passes, 26 s (2026-11-30) | passes | yes | `FREESTYLE_API_KEY` | the recipe image runs in Docker inside Freestyle's VM |
 | `morph` | passes, 41 s; copies start in 1.6 s | passes | yes | `MORPH_API_KEY` | same Docker-in-VM design |
 | `podman` | passes, 41 s (Ubuntu in a Lima VM, podman 5.7, CRIU 4.2) | not run (the daemon runs on a Mac) | yes | Linux with rootful podman and CRIU | no account |
 | `modal` | passes, 25 s | passes | no (Modal's memory snapshots end the source) | `MODAL_TOKEN_ID`, `MODAL_TOKEN_SECRET` | |

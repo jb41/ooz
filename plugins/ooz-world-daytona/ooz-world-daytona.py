@@ -15,8 +15,9 @@ as root. The key comes from DAYTONA_API_KEY (a project API key) in the environme
   disk; the sandbox pauses for the capture and resumes. `restore` resumes it in new sandboxes
   (`create_from_snapshot`), processes included. Daytona refuses it for a sandbox booted from a captured image, that
   is a copy restored from a disk-only freeze (every session's machine, since `ooz create` freezes only the disk):
-  then `freeze` captures the disk alone and answers holds ["disk"], and the daemon stops the session instead of
-  putting it to sleep.
+  "full snapshots require a resumable sandbox … this sandbox cold-booted … create it with persistent: true"
+  (2026-11-30). Then `freeze` captures the disk alone and answers holds ["disk"], and the daemon stops the session
+  instead of putting it to sleep.
 
 `[backends.daytona]` in ooz.toml arrives as `recipe.config`:
   image      a registered Daytona image (name or img_ id) to boot instead of pulling recipe.image
@@ -45,6 +46,7 @@ from daytona.v2 import Resources
 NOT_FOUND, UNSUPPORTED, PROVIDER = -32001, -32002, -32003
 PROC_DIR = "/var/lib/ooz/proc"
 LIFETIME_S = 3600
+STARTING_S = 300  # how long a new sandbox may take to start
 USER = "root"
 GONE = {"destroyed", "destroying", "error"}
 
@@ -128,18 +130,31 @@ def resources(sizes):
     return Resources(**keys) if keys else None
 
 
-def start(image, sizes, region, timeout_s, env=None, labels=None):
-    sbx = v2().create(image, env=env or None, labels=labels, resources=resources(sizes), region=region,
-                      cpu_arch="amd64", lifecycle_policy={"timeout_seconds": int(timeout_s)}, wait_seconds=300)
-    if sbx.state != "started":
-        state = sbx.state
+def started(sbx, what):
+    """The new sandbox's id once it runs. The SDK can hand it back still `starting` long before its wait is over
+    (2026-11-30: a sandbox from Hermes's 10 GB captured image, after 14 s of 300), so poll until STARTING_S; a sandbox
+    that does not start is deleted, since nobody else learns its id."""
+    deadline = time.time() + STARTING_S
+    try:
+        while sbx.state not in GONE and sbx.state != "started" and time.time() < deadline:
+            time.sleep(2)
+            sbx.refresh_data()
+        if sbx.state != "started":
+            raise RpcError(PROVIDER, f"daytona {what} did not start: {sbx.state} {sbx.error or ''}".strip())
+    except Exception:
         try:
             v2().delete(sbx.id)
         except DaytonaError:
             pass
-        raise RpcError(PROVIDER, f"daytona sandbox did not start: {state} {sbx.error or ''}".strip())
+        raise
     _sandboxes[sbx.id] = sbx
     return sbx.id
+
+
+def start(image, sizes, region, timeout_s, env=None, labels=None):
+    return started(v2().create(image, env=env or None, labels=labels, resources=resources(sizes), region=region,
+                               cpu_arch="amd64", lifecycle_policy={"timeout_seconds": int(timeout_s)},
+                               wait_seconds=STARTING_S), "sandbox")
 
 
 def create(p):
@@ -276,12 +291,8 @@ def restore(p):
 
     def one():
         if ident.startswith("snap_"):
-            sbx = v2().create_from_snapshot(ident, labels=labels, lifecycle_policy={"timeout_seconds": timeout_s},
-                                            wait_seconds=300)
-            if sbx.state != "started":
-                raise RpcError(PROVIDER, f"daytona restore did not start: {sbx.state} {sbx.error or ''}".strip())
-            _sandboxes[sbx.id] = sbx
-            return sbx.id
+            return started(v2().create_from_snapshot(ident, labels=labels, wait_seconds=STARTING_S,
+                                                     lifecycle_policy={"timeout_seconds": timeout_s}), "restore")
         return start(ident, sizes, sizes.get("region"), timeout_s, labels=labels)
 
     try:
