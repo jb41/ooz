@@ -27,7 +27,9 @@ use std::time::{Duration, Instant};
 
 const OOZ: &str = env!("CARGO_BIN_EXE_ooz");
 const COST: f64 = 0.2;
-const WATCHDOG: Duration = Duration::from_secs(300);
+/// `flows` takes about 250 s on GitHub's 2-core runner (and on Ubuntu 26.04 pinned to 2 cores), so 420 s leaves room
+/// for a slow runner while a deadlock still fails the run in minutes.
+const WATCHDOG: Duration = Duration::from_secs(420);
 
 fn main() {
     if std::env::args().nth(1).as_deref() == Some("--fake-world") {
