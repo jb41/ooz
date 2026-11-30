@@ -159,4 +159,4 @@ for the security model and how to report a problem.
 
 ## License
 
-Not chosen yet. Until a license file is added, all rights are reserved.
+ooz is licensed under the [Apache License 2.0](LICENSE).

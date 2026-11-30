@@ -6,6 +6,7 @@ members = ["crates/ooz-types", "crates/ooz-store", "crates/ooz-daemon", "crates/
 version = "0.5.1"
 edition = "2024"
 authors = ["Michał Obłąk"]
+license = "Apache-2.0"
 description = "Freeze, fork and wake AI agents: harnesses in sandbox machines, every step a node in a graph"
 repository = "https://github.com/jb41/ooz"
 homepage = "https://github.com/jb41/ooz"

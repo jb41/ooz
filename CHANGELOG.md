@@ -8,6 +8,7 @@ release, the commit and when it was built. How releases are made: docs/DECISIONS
 
 ### Added
 
+- ooz is licensed under the Apache License 2.0 (LICENSE).
 - Harness versions like image tags: `[harnesses.NAME] version = "…"` or `ooz create --harness NAME@VERSION` installs
   another version of a built-in harness (its install reads `OOZ_HARNESS_VERSION`); `ooz harness outdated` compares
   each pinned version with the newest release.

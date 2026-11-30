@@ -61,6 +61,11 @@ else.
   (`crates/ooz/src/presets/`) installs the harness as its authors ship it, pinned, plus only the ooz wiring, and passes
   `ooz harness test` on Docker and a remote backend.
 
+## License
+
+ooz is licensed under the [Apache License 2.0](LICENSE). A contribution you send is licensed the same way
+(section 5 of the license); there is nothing else to sign.
+
 ## Coding agents
 
 [CLAUDE.md](CLAUDE.md) holds the same rules for coding agents working on this repository.
