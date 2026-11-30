@@ -2580,7 +2580,7 @@ fn down_and_reattach(p: &Project, n0: &str) {
 fn up_guards(p: &Project, upstream: u16) {
     std::thread::sleep(Duration::from_millis(5));
     let q = Project::new(upstream);
-    let _guard = Down {
+    let guard = Down {
         root: q.root.clone(),
         docker: false,
     };
@@ -2630,6 +2630,8 @@ fn up_guards(p: &Project, upstream: u16) {
     );
     let _ = other.kill();
     assert!(!q.root.join(".ooz/up.pid").exists());
+    drop(guard);
+    let _ = std::fs::remove_dir_all(&q.root);
     println!(
         "ok   up guards: ports of another project's ooz refused at once (conflict, 7); a crash's up.pid (another \
 process's pid now) and tunnel.json neither hold up -d back nor reach that process"
@@ -3046,7 +3048,8 @@ curl -s -w '\nHTTP %{http_code}\n' "$OPENAI_BASE_URL/chat/completions" \
 /// The clean-up when a test ends, also on a panic and from the watchdog: `ooz down`; a daemon that does not stop (a
 /// deadlock) and the fake machines' running processes are killed. With `docker`, also the containers of the project's
 /// running sessions (`ooz down` leaves them for the next `ooz up` to re-attach) and its nodes' snapshot images: only
-/// what this project's daemon lists, never other ooz machines on the same Docker.
+/// what this project's daemon lists, never other ooz machines on the same Docker. The project's folder goes after a
+/// test that passed (the test removes it after this); a failed test keeps it for a look and says where.
 struct Down {
     root: PathBuf,
     docker: bool,
@@ -3101,6 +3104,12 @@ impl Drop for Down {
         };
         docker(&["rm", "-f"], &containers);
         docker(&["rmi"], &images);
+        if std::thread::panicking() {
+            eprintln!(
+                "flows: the project is kept in {} (daemon log: .ooz/logs/daemon.log)",
+                self.root.display()
+            );
+        }
     }
 }
 
@@ -3134,7 +3143,10 @@ fn watchdog(root: PathBuf, docker: bool) -> mpsc::Sender<()> {
     let (tx, rx) = mpsc::channel::<()>();
     std::thread::spawn(move || {
         if rx.recv_timeout(WATCHDOG) == Err(mpsc::RecvTimeoutError::Timeout) {
-            eprintln!("flows: no result after {WATCHDOG:?} (a deadlock?); stopping");
+            eprintln!(
+                "flows: no result after {WATCHDOG:?} (a deadlock?); stopping, the project is kept in {}",
+                root.display()
+            );
             drop(Down { root, docker });
             std::process::exit(1);
         }
