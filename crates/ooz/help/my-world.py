@@ -125,7 +125,15 @@ def freeze(p):
 
 
 def restore(p):
-    return {"lives": [start(p["snapshot"]) for _ in range(int(p.get("n", 1)))]}
+    lives = []
+    try:
+        for _ in range(int(p.get("n", 1))):
+            lives.append(start(p["snapshot"]))
+    except Exception:
+        for live in lives:  # all or none: the daemon never learns the IDs of these copies
+            subprocess.run(["docker", "rm", "-f", live], capture_output=True)
+        raise
+    return {"lives": lives}
 
 
 def destroy(p):
