@@ -14,3 +14,6 @@ docs/BACKLOG.md
 docs/M1.md
 docs/M2.md
 docs/research/
+
+# macOS Finder files, in any folder
+.DS_Store
