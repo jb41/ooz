@@ -108,7 +108,7 @@ environment, so it reads its provider key there.
 | `files_write` | `live`, `path`, `content_b64`, `mode?` (e.g. `"755"`) | `{}` |
 | `files_read` | `live`, `path` | `{content_b64}` |
 | `freeze` | `live`, `holds` (`["disk"]` or `["disk","ram"]`), `keep?` | `{snapshot, holds}` |
-| `restore` | `snapshot`, `n`, `meta?` | `{lives: [...]}` |
+| `restore` | `snapshot`, `n`, `config`, `meta?` | `{lives: [...]}` |
 | `destroy` | `live` | `{}` |
 | `delete_snapshot` | `snapshot` | `{}` |
 
@@ -137,6 +137,9 @@ Rules:
   disk and answer `holds: ["disk"]`: the daemon then stops the session instead of putting it to sleep. `keep: true`
   (a fork of a live agent) says the daemon goes on using the machine: a provider whose snapshot pauses or stops the
   source resumes it before answering.
+- `restore` gets `config`, the same `[backends.NAME]` table as `create`, as ooz.toml has it now: copies and wakes
+  take from it what a snapshot does not keep, such as `timeout_s` (a raised `timeout_s` also reaches agents frozen
+  before). A size the snapshot keeps may stay as frozen.
 - `restore` makes all `n` copies or none: when one fails, destroy the copies already made, then answer the error.
   The daemon never learns their IDs, so nothing else would remove them. The same for any machine a method starts and
   then fails on (a VM that never becomes ready).

@@ -297,7 +297,8 @@ def restore(p):
             raise RpcError(NOT_FOUND, f"no such snapshot: {p['snapshot']}")
         raise
     with ThreadPoolExecutor(max_workers=min(n, 8)) as ex:
-        futures = [ex.submit(vm_start, p["snapshot"], p.get("meta")) for _ in range(n)]
+        timeout_s = (p.get("config") or {}).get("timeout_s") or LIFETIME_S
+        futures = [ex.submit(vm_start, p["snapshot"], p.get("meta"), timeout_s) for _ in range(n)]
     lives, error = [], None
     for f in futures:
         try:

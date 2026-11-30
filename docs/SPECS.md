@@ -70,7 +70,7 @@ key_env = "LOCAL_LLM_KEY"             # variable in .env with its key ("" = no k
 api = "openai-chat"                   # or "anthropic-messages" (Anthropic's Messages API, as the built-in anthropic)
 params = {}                           # fields added to every request body, e.g. OpenRouter routing (ooz help providers)
 
-[backends.NAME]                       # free table, passed to that backend's world plugin as it is
+[backends.NAME]                       # free table, passed to that backend's world plugin as it is (create and restore: copies and wakes get it too)
 # command = "uv run --script my-plugin.py"   # run another plugin for this backend
 # e2b: template = "…" (a ready template instead of building one from image), cpu = 2, memory_mb = 4096, timeout_s = 3600,
 #      max_awake = "55m" (the longest a harness that keeps running stays awake in one go; Hobby kills a machine at 1 h)

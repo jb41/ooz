@@ -122,6 +122,11 @@ release, the commit and when it was built. How releases are made: docs/DECISIONS
   the plugin answered "no such machine" and left the container and its files on disk.
 - InstaBox: a freeze on a server that saves only stopped machines starts the machine again also when the snapshot
   fails; the session's machine stayed stopped and every later command to it failed.
+- Copies and wakes keep the backend's settings: a `[backends.NAME] timeout_s` above an hour (for a long-running
+  agent) applied only to the first machine; every fork, wake or session after it got the plugin's default of one
+  hour and was ended by the provider in the middle of its work (E2B, Daytona, Blaxel, Morph, Freestyle, InstaBox,
+  boat), and boat and InstaBox copies booted at the provider's default size. The daemon now sends the table to the
+  plugin's `restore` as `config`, as ooz.toml has it now, so a raised `timeout_s` also reaches agents frozen before.
 
 ### Security
 

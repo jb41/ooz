@@ -14,7 +14,7 @@ pub mod schema;
 mod telemetry;
 mod webhooks;
 
-pub use app::{DaemonConfig, Limits, PluginsReload};
+pub use app::{DaemonConfig, Limits, PluginsCfg, PluginsReload};
 
 use app::{App, new_secret};
 use ooz_store::Store;

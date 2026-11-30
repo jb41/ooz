@@ -313,7 +313,8 @@ def copies(n, make):
 def restore(p):
     n = int(p.get("n", 1))
     api("GET", f"/v5/snapshots/{p['snapshot']}")  # -32001 when it does not exist
-    return {"lives": copies(n, lambda: vm_boot(p["snapshot"], p.get("meta")))}
+    timeout_s = (p.get("config") or {}).get("timeout_s") or LIFETIME_S
+    return {"lives": copies(n, lambda: vm_boot(p["snapshot"], p.get("meta"), timeout_s))}
 
 
 def destroy(p):

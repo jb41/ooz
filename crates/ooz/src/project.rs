@@ -785,13 +785,7 @@ impl Project {
             out_files.push(local_file(f)?);
         }
         let backend = self.backend(backend);
-        let config = self
-            .cfg
-            .backends
-            .get(&backend)
-            .map(serde_json::to_value)
-            .transpose()?
-            .unwrap_or_else(|| serde_json::json!({}));
+        let config = self.backend_config(&backend)?;
         Ok(World {
             backend,
             image: r.image.unwrap_or_else(|| DEFAULT_IMAGE.into()),
@@ -802,6 +796,26 @@ impl Project {
             config,
             from,
         })
+    }
+
+    /// A backend's `[backends.NAME]` table as its plugin gets it: in the recipe of `create`, as `config` of `restore`.
+    pub fn backend_config(&self, backend: &str) -> Result<serde_json::Value> {
+        Ok(self
+            .cfg
+            .backends
+            .get(backend)
+            .map(serde_json::to_value)
+            .transpose()?
+            .unwrap_or_else(|| serde_json::json!({})))
+    }
+
+    /// Every `[backends.NAME]` table, for the daemon's `restore` calls.
+    pub fn backend_configs(&self) -> Result<HashMap<String, serde_json::Value>> {
+        self.cfg
+            .backends
+            .keys()
+            .map(|b| Ok((b.clone(), self.backend_config(b)?)))
+            .collect()
     }
 
     /// `ooz harness ls`: the built-in harnesses and those in ooz.toml.

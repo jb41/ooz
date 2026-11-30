@@ -272,16 +272,17 @@ def restore(p):
     ident, _, query = p["snapshot"].partition("?")
     sizes = dict(parse_qsl(query))
     labels = labels_of(p)
+    timeout_s = int((p.get("config") or {}).get("timeout_s", LIFETIME_S))
 
     def one():
         if ident.startswith("snap_"):
-            sbx = v2().create_from_snapshot(ident, labels=labels, lifecycle_policy={"timeout_seconds": LIFETIME_S},
+            sbx = v2().create_from_snapshot(ident, labels=labels, lifecycle_policy={"timeout_seconds": timeout_s},
                                             wait_seconds=300)
             if sbx.state != "started":
                 raise RpcError(PROVIDER, f"daytona restore did not start: {sbx.state} {sbx.error or ''}".strip())
             _sandboxes[sbx.id] = sbx
             return sbx.id
-        return start(ident, sizes, sizes.get("region"), LIFETIME_S, labels=labels)
+        return start(ident, sizes, sizes.get("region"), timeout_s, labels=labels)
 
     try:
         return {"lives": copies(n, one)}

@@ -209,6 +209,7 @@ fn flows() {
     watching(&p, &n0);
     error_kinds(&p, &n0);
     fork_partial(&p, &n0);
+    restore_config(&p, &n0);
     judge_detached(&p, &n0);
     one_session_per_agent(&p, &n0);
     harness_versions(&p, &n0);
@@ -1085,6 +1086,26 @@ fn fork_partial(p: &Project, n0: &str) {
     assert_eq!(p.json(&["wait", ids[0]])[0]["reason"], "exit");
     println!(
         "ok   fork -n 2 with one copy that cannot start: the other runs and is reported, the error on stderr, exit 8"
+    );
+}
+
+/// A restore gets the backend's table from ooz.toml as `config`, like `create` in its recipe: copies and wakes keep
+/// the settings (`timeout_s`) a snapshot does not carry.
+fn restore_config(p: &Project, n0: &str) {
+    let _ = std::fs::remove_file(p.root.join(".fake-world/restore-config.json"));
+    let sid = p.ok(&["run", n0, "--task", "exit 0", "-d", "-q"]);
+    assert_eq!(p.json(&["wait", sid.trim()])[0]["reason"], "exit");
+    let sent = std::fs::read_to_string(p.root.join(".fake-world/restore-config.json")).unwrap();
+    let config: serde_json::Value = serde_json::from_str(&sent).unwrap();
+    assert_eq!(config["timeout_s"], 7200, "{sent}");
+    assert!(
+        config["command"]
+            .as_str()
+            .is_some_and(|c| c.ends_with("--fake-world")),
+        "{sent}"
+    );
+    println!(
+        "ok   restore gets the backend's [backends.NAME] table as config (timeout_s for the copies)"
     );
 }
 
@@ -2859,6 +2880,7 @@ key_env = "MISSING_KEY"
 
 [backends.fake]
 command = "{exe} --fake-world"
+timeout_s = 7200
 
 [harnesses.broken]
 command = "FAKE_SPAWN_FAILS"
@@ -3619,6 +3641,8 @@ mod fake_world {
                 if !snap.is_dir() {
                     return Err((NOT_FOUND, "no such snapshot".into()));
                 }
+                // What the daemon passed as `config` (the [backends.fake] table), for `restore_config`.
+                std::fs::write(base.join("restore-config.json"), p["config"].to_string()).unwrap();
                 // A test makes one restore fail (a provider's quota): the one whose mkdir wins (a removal is not
                 // exclusive on every file system, a mkdir is).
                 if base.join("restore-fails-once").exists()

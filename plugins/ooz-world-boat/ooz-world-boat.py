@@ -372,8 +372,12 @@ def restore(p):
     if snap.get("status") != "ready":
         raise RpcError(NOT_FOUND, f"boat saved snapshot {p['snapshot']} is {snap.get('status')}")
 
+    config = p.get("config") or {}
+
     def one():
-        live = vm_boot(p.get("meta"), snapshot=p["snapshot"])
+        # The size only when ooz.toml sets one: without it boat picks the size, as before.
+        live = vm_boot(p.get("meta"), config.get("timeout_s") or LIFETIME_S, size=config.get("type"),
+                       snapshot=p["snapshot"])
         try:
             container_up(live)
         except Exception:

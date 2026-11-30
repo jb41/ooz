@@ -208,8 +208,10 @@ def copies(n, make):
 def restore(p):
     n = int(p.get("n", 1))
 
+    config = p.get("config") or {}
+
     def one():
-        s = Sandbox.create(p["snapshot"], timeout=LIFETIME_S, metadata=meta_of(p))
+        s = Sandbox.create(p["snapshot"], timeout=int(config.get("timeout_s", LIFETIME_S)), metadata=meta_of(p))
         _sandboxes[s.sandbox_id] = s
         return s.sandbox_id
 

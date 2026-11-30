@@ -65,18 +65,26 @@ pub struct DaemonConfig {
     pub plugins: HashMap<String, Vec<String>>,
     /// Environment for plugin processes (the project's .env).
     pub plugin_env: HashMap<String, String>,
+    /// `[backends.NAME]` tables from ooz.toml, sent as `config` with every `restore` (`create` gets the same table in
+    /// its recipe), so copies and wakes get the backend's settings too (`timeout_s`, sizes).
+    pub backend_config: HashMap<String, Value>,
     /// Directory with `<arch>/ooz-bridge` static binaries.
     pub bridge_dir: PathBuf,
     /// Who the CLI acts as in records (`user:<name>`).
     pub user: String,
-    /// Reads ooz.toml and .env again (plugin commands, plugin environment) when a backend is unknown, so a
+    /// Reads ooz.toml and .env again (plugin commands, environment, backend tables) when a backend is unknown, so a
     /// `[backends.NAME]` added while the daemon runs works without a restart.
     pub reload_plugins: Option<PluginsReload>,
 }
 
-/// Plugin commands per backend and the plugins' environment, read again from the project.
-pub type PluginsReload =
-    Arc<dyn Fn() -> Option<(HashMap<String, Vec<String>>, HashMap<String, String>)> + Send + Sync>;
+/// What the world plugins need from the project, read again: `Config::plugins`, `plugin_env`, `backend_config`.
+pub struct PluginsCfg {
+    pub plugins: HashMap<String, Vec<String>>,
+    pub env: HashMap<String, String>,
+    pub configs: HashMap<String, Value>,
+}
+
+pub type PluginsReload = Arc<dyn Fn() -> Option<PluginsCfg> + Send + Sync>;
 
 /// Limits of one session.
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -184,6 +192,7 @@ impl App {
             return Ok(p.clone());
         }
         let mut env = self.cfg.plugin_env.clone();
+        let mut config = self.cfg.backend_config.get(backend).cloned();
         let mut known: Vec<String> = self.cfg.plugins.keys().cloned().collect();
         let cmd = match self.cfg.plugins.get(backend).cloned() {
             Some(c) => Some(c),
@@ -193,10 +202,11 @@ impl App {
                 .reload_plugins
                 .as_ref()
                 .and_then(|r| r())
-                .and_then(|(plugins, e)| {
-                    known = plugins.keys().cloned().collect();
-                    env = e;
-                    plugins.get(backend).cloned()
+                .and_then(|again| {
+                    known = again.plugins.keys().cloned().collect();
+                    env = again.env;
+                    config = again.configs.get(backend).cloned();
+                    again.plugins.get(backend).cloned()
                 }),
         };
         let cmd = cmd.ok_or_else(|| {
@@ -212,6 +222,7 @@ impl App {
             backend,
             cmd,
             env,
+            config.unwrap_or_else(|| json!({})),
             self.cfg.store.parent().map(PathBuf::from),
         ));
         pools.insert(backend.to_string(), p.clone());

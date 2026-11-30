@@ -348,8 +348,11 @@ def restore(p):
     n = int(p.get("n", 1))
     api("GET", f"/v1/snapshots/{p['snapshot']}")  # -32001 when it does not exist
 
+    config = p.get("config") or {}
+
     def one():
-        live = vm_boot(p.get("meta"), snapshot=p["snapshot"])
+        live = vm_boot(p.get("meta"), config.get("timeout_s") or LIFETIME_S, snapshot=p["snapshot"],
+                       vcpus=config.get("vcpus"), memory=config.get("memory_mb"))
         try:
             container_up(live)
         except Exception:

@@ -112,7 +112,8 @@ def main():
             check(err.get("error", {}).get("code") == -32002, "freeze with ram on a disk-only world -> -32002")
 
         t1 = time.time()
-        lives = pl.ok("restore", snapshot=snap["snapshot"], n=2)["lives"]
+        config = json.loads(a.recipe).get("config") or {}  # the daemon sends the [backends.NAME] table, as to create
+        lives = pl.ok("restore", snapshot=snap["snapshot"], n=2, config=config)["lives"]
         made_lives += lives
         check(len(lives) == 2, f"restore n=2 ({time.time() - t1:.1f}s)")
         for i, lv in enumerate(lives):

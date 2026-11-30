@@ -270,7 +270,7 @@ def delete_quietly(name):
         print(f"ooz-world-blaxel: could not delete {name}: {e}", file=sys.stderr)
 
 
-def fork_one(snap, meta):
+def fork_one(snap, meta, timeout_s=LIFETIME_S):
     """One copy that runs commands. Most forks answer in 1-18 s, but some stay DEPLOYED and answer 502 for good
     (2 of 11 forks of an 8 GB Hermes machine on 2026-11-27, still so after 25 minutes): a copy that does not answer
     within REACH_S is deleted and forked again, up to FORK_TRIES times."""
@@ -281,7 +281,7 @@ def fork_one(snap, meta):
             snap.fork(name)
             wait_deployed(name)
             wait_reachable(name, REACH_S)
-            SyncSandboxInstance.update_ttl(name, ttl(LIFETIME_S))
+            SyncSandboxInstance.update_ttl(name, ttl(timeout_s))
             return name
         except Exception as e:
             err = e
@@ -303,7 +303,7 @@ def restore(p):
 
     def one(_):
         try:
-            lives.append(fork_one(snap, p.get("meta")))
+            lives.append(fork_one(snap, p.get("meta"), (p.get("config") or {}).get("timeout_s") or LIFETIME_S))
         except Exception as e:
             errors.append(e)
 

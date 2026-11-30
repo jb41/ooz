@@ -226,6 +226,8 @@ def restore(p):
     n = int(p.get("n", 1))
     ident, _, query = p["snapshot"].partition("?")
     sizes = dict(parse_qsl(query))
+    if (p.get("config") or {}).get("timeout_s"):  # the lifetime as ooz.toml says now; the size as frozen
+        sizes["timeout_s"] = p["config"]["timeout_s"]
     tags = tags_of(p)
     try:
         img = modal.Image.from_id(ident)

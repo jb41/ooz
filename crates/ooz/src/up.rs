@@ -393,6 +393,7 @@ stop it, or give this project another port: [{svc}] listen in ooz.toml\n→ ooz 
             proxy_public_url: p.cfg.proxy.public_url.clone(),
             plugins: plugins(p)?,
             plugin_env: p.env.clone(),
+            backend_config: p.backend_configs()?,
             bridge_dir: bridge_dir(),
             user: format!(
                 "user:{}",
@@ -407,7 +408,15 @@ stop it, or give this project another port: [{svc}] listen in ooz.toml\n→ ooz 
                     let plugins = plugins(&p)
                         .map_err(|e| tracing::warn!("cannot write the plugins: {e:#}"))
                         .ok()?;
-                    Some((plugins, p.env.clone()))
+                    let configs = p
+                        .backend_configs()
+                        .map_err(|e| tracing::warn!("cannot read the backends: {e:#}"))
+                        .ok()?;
+                    Some(ooz_daemon::PluginsCfg {
+                        plugins,
+                        env: p.env.clone(),
+                        configs,
+                    })
                 })
             }),
         };

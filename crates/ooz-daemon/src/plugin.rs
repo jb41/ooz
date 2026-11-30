@@ -115,6 +115,8 @@ pub struct Pool {
     backend: String,
     cmd: Vec<String>,
     env: HashMap<String, String>,
+    /// The backend's `[backends.NAME]` table, sent with every `restore`.
+    config: Value,
     cwd: Option<std::path::PathBuf>,
     idle: Mutex<Vec<Proc>>,
     caps: tokio::sync::OnceCell<Value>,
@@ -125,12 +127,14 @@ impl Pool {
         backend: &str,
         cmd: Vec<String>,
         env: HashMap<String, String>,
+        config: Value,
         cwd: Option<std::path::PathBuf>,
     ) -> Pool {
         Pool {
             backend: backend.to_string(),
             cmd,
             env,
+            config,
             cwd,
             idle: Mutex::new(Vec::new()),
             caps: tokio::sync::OnceCell::new(),
@@ -312,6 +316,8 @@ impl Pool {
         Ok((str_field(&r, "snapshot")?, holds))
     }
 
+    /// The copies get the backend's settings from ooz.toml as they are now (`config`, the table `create` gets in its
+    /// recipe): a snapshot does not carry them, and the daemon passes them, so a plugin keeps no state.
     pub async fn restore(
         &self,
         snapshot: &str,
@@ -321,7 +327,7 @@ impl Pool {
         let r = self
             .call(
                 "restore",
-                json!({"snapshot": snapshot, "n": n, "meta": meta}),
+                json!({"snapshot": snapshot, "n": n, "meta": meta, "config": self.config}),
             )
             .await?;
         Ok(r.get("lives")
