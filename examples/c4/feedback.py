@@ -5,14 +5,23 @@ the games it lost with their moves and final board. Give it to a fork with --fil
     ./feedback.py <node> > report.md
     ooz fork <node> --file report.md:/work/c4/REPORT.md …
 """
+import ast
 import json
 import subprocess
 import sys
+from pathlib import Path
 
 sys.path.insert(0, "kit")
 from game import drop, new_board, show  # noqa: E402
 
 MAX_GAMES = 8
+
+
+def opponents():
+    """(name, weight) for each opponent, read from the judge's OPPONENTS so the report's formula is the judge's."""
+    tree = ast.parse(Path(__file__).with_name("judge").joinpath("judge.py").read_text())
+    value = next(n.value for n in tree.body if isinstance(n, ast.Assign) and n.targets[0].id == "OPPONENTS")
+    return [(name, weight) for name, _depth, weight in ast.literal_eval(value)]
 
 
 def ooz(*args):
@@ -38,8 +47,8 @@ def main():
             lost.append(g)
     r = v["data"].get("result", {})
     print("# Hidden judge report on this bot (from the previous round)\n")
-    print(f"Score {v['data']['score']} = 0.2 x vs greedy {r.get('vs_greedy')} + 0.3 x vs minimax-2 {r.get('vs_minimax-2')}"
-          f" + 0.5 x vs minimax-4 {r.get('vs_minimax-4')}.\n")
+    terms = " + ".join(f"{w} x vs {name} {r.get(f'vs_{name}')}" for name, w in opponents())
+    print(f"Score {v['data']['score']} = {terms}.\n")
     print("\n".join(f"- {l}" for l in summary))
     print(f"\n## Games it lost ({len(lost)}; the first {min(len(lost), MAX_GAMES)} shown)\n")
     print("Moves are columns 0-6 from the empty board; the first two are the judge's opening. X moves first.\n")

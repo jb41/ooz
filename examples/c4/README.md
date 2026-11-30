@@ -7,7 +7,7 @@ the best nodes are forked into the next round. Weak and older models, so nobody 
 |---|---|
 | `TASK.md` | what the agents read: the goal, the protocol, the limits ($0.25 and 15 minutes per session), `#c4` |
 | `kit/` | copied into every machine at `/work/c4`: `game.py`, `referee.py` (plays like the judge), a placeholder `bot.py`, random, greedy and `minimax2_bot.py` (one of the judge's opponents) |
-| `judge/judge.py` | hidden judge: 36 games vs greedy, minimax depth 2, minimax depth 4 (weights 0.2 / 0.3 / 0.5), 500 ms per move; one JSON line per game on stderr (for replays) |
+| `judge/judge.py` | hidden judge: 128 games (16 openings from both sides) vs greedy and minimax depth 2, 4 and 6 (weights 0.1 / 0.2 / 0.3 / 0.4), 500 ms per move; one JSON line per game on stderr (for replays) |
 | `check-judge.sh` | judge calibration: random 0.02, greedy 0.13, minimax-2 0.50, minimax-4 0.65, minimax-6 0.50 (it runs out of time) |
 | `board.sh` | leaderboard of every judged node, `--post` sends it to `#c4` |
 | `feedback.py` | the judge's report on a node (score, per opponent, the games it lost with boards), for `ooz fork --file` |
