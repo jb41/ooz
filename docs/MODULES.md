@@ -3,7 +3,6 @@
 Decided 2026-11-17 as separate binaries; replaced 2026-11-19 by one binary `ooz` that holds the CLI, the daemon and
 the proxy. One Rust repo (Cargo workspace) with shared libraries: record types, the store, the daemon, the proxy. The
 daemon and the proxy can run in one process or on separate hosts, and they talk to each other only through their APIs.
-Map: [map/map.html](map/map.html) (open it in a browser).
 
 ## Programs
 

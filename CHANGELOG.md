@@ -8,6 +8,8 @@ release, the commit and when it was built. How releases are made: docs/DECISIONS
 
 ### Removed
 
+- docs/map and docs/explorer, an architecture map from milestone 1 and a mock-up of the store page with made-up
+  data: the README's diagram, docs/MODULES.md and `ooz viz` show the same, current.
 - docs/API.md, a design draft from before 0.1 with a table of the HTTP API: `ooz schema` is the reference.
 
 ## 0.6.0 (2026-11-30)

@@ -1,8 +1,7 @@
 # ooz: decisions
 
 Side project of 1337mind, designed in conversations 2026-11-05 to 2026-11-17; its own repo since 2026-11-17. Tool name: `ooz` (2026-11-17). One binary `ooz` = CLI + daemon + proxy (2026-11-19). Modules and binaries: [MODULES.md](MODULES.md). The HTTP API:
-`ooz schema`. Explorer of the store layout: [explorer/explorer.html](explorer/explorer.html) (sources in
-[explorer/](explorer/)). Map of what runs where: [map/map.html](map/map.html). Both open from disk in a browser.
+`ooz schema`. The store of a project as a page: `ooz viz --open`.
 
 ## Why
 
@@ -232,7 +231,7 @@ Copies judged separately should not share channels.
 | proxy | our own, minimal, in the project |
 | first harness | mini-swe-agent (OpenAI format, one-shot); Claude Code second, once the proxy learns the Anthropic format |
 | first provider | a commercial one: E2B |
-| milestone 1 | part A of the explorer for real: E2B, file-backed store, proxy that records calls, CLI, fork ×3, judge with tests |
+| milestone 1 | part A of the design for real: E2B, file-backed store, proxy that records calls, CLI, fork ×3, judge with tests |
 | milestone 2 | part B: daemon harnesses, RAM freeze, alarm and doorbell, after the RAM freeze test on E2B (passed 2026-11-24: "RAM freeze on E2B works" below) |
 | daemon and proxy in milestone 1 | on the Mac, reachable from machines through a tunnel (e.g. Cloudflare Tunnel); a server only when someone outside the team starts using it |
 | projects | to start, one store = one project |
