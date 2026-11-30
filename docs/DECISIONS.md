@@ -49,8 +49,6 @@ lines between them. The node is what matters most.
 
 ## Proxy and keys
 
-- Our own, open, as simple as possible; it can be rewritten in other languages. `api.1337mind.com` is one of the model
-  routes (the default, the cheapest); production bnc stays untouched.
 - Real keys live only in the proxy. The machine holds at most a session token with a limit, an expiry and revocation:
   the agent will read it, and that is fine, because it is worth at most the session budget. Nothing in the machine is a
   security boundary; the proxy is the boundary.
@@ -253,7 +251,7 @@ Copies judged separately should not share channels.
 | proxy health | the daemon checks the proxy's `/health` before starting sessions and refuses with a clear error if the proxy is down |
 | project file | `ooz.toml`, found by walking up from the current directory (like `Cargo.toml`), written by `ooz init`. `.ooz/` next to it is the generated store (keys, logs, plugins, `tunnel.json`); `.env` next to it holds secrets |
 | `ooz.toml` sections | `[defaults]` (backend, model, harness, recipe, judge), `[limits]` (budget in USD, timeout like `"30m"`), `[daemon]` (listen, public_url), `[proxy]` (listen, public_url, daemon_url), `[providers.NAME]` (url, key_env, api), `[backends.NAME]` (free table passed to the world plugin as `recipe.config`, e.g. E2B template, cpu, memory_mb), `[recipes.NAME]`, `[harnesses.NAME]`, `[judges.NAME]`. Spec files (recipe, harness, judge `.toml`) still work via `--recipe`, `--harness`, `--with FILE` |
-| models | `--model provider/name`; the first segment is always the provider. Built in: openrouter, openai, anthropic, together (known URL and key variable); others via `[providers.NAME]`. Examples: `openrouter/deepseek/deepseek-v4.1-flash-1017`, `local/local-qwen`. A node stores the resolved route: provider, api, url, name, key_env. `models.toml` and model aliases are gone |
+| models | `--model provider/name`; the first segment is always the provider. Built in: openrouter, openai, anthropic, together (known URL and key variable; since 0.2 fifteen providers and four kinds of local server, `ooz help providers`); others via `[providers.NAME]`. Examples: `openrouter/deepseek/deepseek-v4.1-flash-1017`, `local/local-qwen`. A node stores the resolved route: provider, api, url, name, key_env. `models.toml` and model aliases are gone |
 | recipe | `image` (a container image, the same for every backend; E2B builds a template from it once, or uses `[backends.e2b] template`), `workdir` (default `/work`), `setup`, `env`, `files`. No provider-specific keys such as `template` in the recipe. Default image `python:3.12-slim-bookworm` |
 | harness | `install`, `command` (was `run`), `env`, `files`, `workdir`, plus informational `source`, `version`, `api`. `kind` and `where` are removed. Built-in harness `mini-swe-agent` (a preset inside the binary) |
 | judge | `command` (was `run`), `timeout` |
@@ -267,9 +265,8 @@ Copies judged separately should not share channels.
 
 ## Name
 
-**Chosen: `ooz` (Michał, 2026-11-17).** Ooze without the "e": slime, primordial soup, grey goo. The tool name is a
-product name, separate from the company (like Anthropic and Claude): the company is 1337mind. Candidates checked
-2026-11-17 (GitHub skipped, because the account will belong to the company):
+**Chosen: `ooz` (Michał, 2026-11-17).** Ooze without the "e": slime, primordial soup, grey goo.
+Candidates checked:
 
 | name | meaning | crates.io | PyPI | npm | Homebrew |
 |---|---|---|---|---|---|
