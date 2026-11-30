@@ -124,14 +124,39 @@ def main():
         r = pl.ok("proc_output", live=lives[0], proc=proc)
         check(r["stdout"] == "got abc\n", "process output files survive the freeze")
     finally:
-        for lv in made_lives:
-            pl.call("destroy", live=lv)
-        for s in made_snaps:
-            pl.call("delete_snapshot", snapshot=s)
-        err = pl.call("exec", live=made_lives[0], cmd="true") if made_lives else {"error": {"code": -32001}}
-        print(("ok   " if err.get("error", {}).get("code") == -32001 else "FAIL ") + "destroy: machine is gone")
+        # Cleanup runs even after a failed check; a plugin that cannot destroy what it made fails here too, because
+        # every leak is a paid machine or snapshot left running.
+        clean = cleanup(pl, made_lives, made_snaps)
         pl.close()
+    if not clean:
+        raise SystemExit(1)
     print(f"all checks passed in {time.time() - t0:.1f}s")
+
+
+def cleanup(pl, lives, snaps):
+    """Destroys every machine and snapshot the check made; False when one of them could not be removed."""
+    clean = True
+
+    def answer(method, **params):
+        try:
+            return pl.call(method, **params)
+        except SystemExit as e:
+            return {"error": {"code": None, "message": str(e)}}
+
+    for lv in lives:
+        r = answer("destroy", live=lv)
+        if "error" in r:
+            print(f"FAIL destroy {lv[:12]}: {r['error']}")
+            clean = False
+    for s in snaps:
+        r = answer("delete_snapshot", snapshot=s)
+        if "error" in r:
+            print(f"FAIL delete_snapshot {s[:24]}: {r['error']}")
+            clean = False
+    alive = [lv for lv in lives if answer("exec", live=lv, cmd="true").get("error", {}).get("code") != -32001]
+    print(("ok   " if not alive else "FAIL ") + "destroy: every machine is gone"
+          + (f" (still answering: {', '.join(lv[:12] for lv in alive)})" if alive else ""))
+    return clean and not alive
 
 
 if __name__ == "__main__":

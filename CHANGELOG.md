@@ -99,6 +99,10 @@ release, the commit and when it was built. How releases are made: docs/DECISIONS
   with `caps.host`, the name they reach this computer by; the built-in `docker` and the minimal plugin give
   `host.docker.internal`. A remote backend's machine is no longer started without a public address: with no
   `public_url` and no tunnel, ooz says to run `ooz up --tunnel` or set `public_url` (exit 5).
+- `ooz backend test` fails (exit 1) when the plugin cannot clean up: a `destroy` or `delete_snapshot` that answers
+  an error, or a machine that still answers after its `destroy`. It printed "FAIL destroy: machine is gone" and then
+  "all checks passed" with exit 0, so a plugin that leaves paid machines running passed. It now checks every machine
+  it made, not only the first.
 
 ### Security
 
