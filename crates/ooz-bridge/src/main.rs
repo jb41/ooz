@@ -128,14 +128,24 @@ fn cursor_get(to: &str) -> Option<String> {
     v.get(to).and_then(Value::as_str).map(String::from)
 }
 
+/// Move the place in `to` up to `id`, never back (see `moves_to`).
 fn cursor_set(to: &str, id: &str) {
     let mut v: Value = std::fs::read_to_string(CURSORS)
         .ok()
         .and_then(|t| serde_json::from_str(&t).ok())
         .unwrap_or(json!({}));
+    if !moves_to(v[to].as_str(), id) {
+        return;
+    }
     v[to] = json!(id);
     let _ = std::fs::create_dir_all("/var/lib/ooz");
     let _ = std::fs::write(CURSORS, v.to_string());
+}
+
+/// Whether a place at `at` moves to the note `id` just read: only forward, so `--all` reads from the start without
+/// losing the place. IDs are ULIDs: a later note's sorts after an earlier one's.
+fn moves_to(at: Option<&str>, id: &str) -> bool {
+    at.is_none_or(|at| id > at)
 }
 
 fn print_msgs(msgs: &Value) {
@@ -878,5 +888,22 @@ fn main() {
             eprintln!("ooz-bridge: {}", e.msg);
         }
         std::process::exit(e.kind.exit_code());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_place_in_an_address_only_moves_forward() {
+        let (early, late) = (ooz_types::new_id(), ooz_types::new_id());
+        assert!(moves_to(None, &early), "the first read sets it");
+        assert!(moves_to(Some(&early), &late));
+        assert!(
+            !moves_to(Some(&late), &early),
+            "--all's last note is behind the place"
+        );
+        assert!(!moves_to(Some(&late), &late));
     }
 }

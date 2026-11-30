@@ -996,6 +996,7 @@ dependencies = [
 name = "ooz-bridge"
 version = "0.5.1"
 dependencies = [
+ "libc",
  "ooz-types",
  "serde_json",
  "ureq",

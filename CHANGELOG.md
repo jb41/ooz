@@ -75,6 +75,13 @@ release, the commit and when it was built. How releases are made: docs/DECISIONS
 - The proxy leaves a message field out of a provider's later calls only after a call without it went through. One
   error that merely named a field (DeepSeek's "Missing `reasoning_content` field", a 5xx echoing the request) dropped
   that field from every session's calls to that provider until `ooz up` restarted.
+- `ooz-bridge deliver`: a harness that writes more than 1 MB to stdout or stderr keeps running (it was killed by
+  SIGPIPE and its answer lost); a process the deliver command leaves in the background no longer holds the answer
+  forever; and a command that takes too long is killed with everything it started (`cd … && node …`, a pipeline),
+  so the next message no longer reaches the harness while the last one still runs.
+- `ooz-bridge relay` waits up to 10 s for a new session token after a 401: a harness woken from memory that called
+  the model before the daemon rewrote `/run/ooz/session.json` got the 401, which harnesses take as fatal.
+- `ooz-bridge read --all` and `inbox --all` keep your place: the next plain `read` showed notes already read as new.
 - A store write that fails partway (a full disk) no longer leaves half a line that the next record is glued onto,
   which kept the daemon from opening its store.
 

@@ -5,7 +5,9 @@
 //! memory snapshot the process in the machine still holds the old session's token, and the daemon rewrites that file
 //! with the new one. A freeze drops every open connection to the outside, so a request whose connection to the proxy
 //! fails before any answer is sent again (up to three more times); the harness's own connection is on localhost and
-//! survives a freeze. Answers pass through as they come, so streaming works; each answer ends the connection.
+//! survives a freeze. A 401 waits up to 10 s for the file to name a new token and is sent again with it: a woken harness
+//! runs before the daemon has rewritten the file. Answers pass through as they come, so streaming works; each answer
+//! ends the connection.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -13,6 +15,8 @@ use std::time::{Duration, Instant};
 
 pub const PORT: u16 = 7779;
 pub const SESSION_FILE: &str = "/run/ooz/session.json";
+/// How long a refused token waits for the daemon to write the session's new one into the file.
+const TOKEN_WAIT: Duration = Duration::from_secs(10);
 
 /// Serve until killed.
 pub fn serve(port: u16, session_file: &str) -> Result<(), String> {
@@ -174,10 +178,10 @@ fn handle(stream: TcpStream, agent: &ureq::Agent, file: &str) -> Result<(), Stri
     let mut reader = BufReader::new(stream);
     let req = read_request(&mut reader, &mut out)?;
     let mut last_err = String::new();
+    let mut pause = Duration::ZERO;
     for attempt in 0..4u32 {
-        if attempt > 0 {
-            std::thread::sleep(Duration::from_millis(500 << (attempt - 1)));
-        }
+        std::thread::sleep(pause);
+        pause = Duration::from_millis(500 << attempt);
         let (proxy, token) = match session(file, &req.path) {
             Ok(v) => v,
             Err(e) => {
@@ -196,14 +200,14 @@ fn handle(stream: TcpStream, agent: &ureq::Agent, file: &str) -> Result<(), Stri
         b = b.header("authorization", format!("Bearer {token}"));
         let request = b.body(req.body.clone()).map_err(|e| e.to_string())?;
         match agent.run(request) {
-            // A token that is no longer valid while the file already holds a newer one: the daemon has just woken
-            // or forked this machine. Send it again with the new token.
-            Ok(resp)
-                if resp.status() == 401
-                    && attempt < 3
-                    && session(file, &req.path).is_ok_and(|(_, t)| t != token) =>
-            {
+            // A token that is no longer valid: the daemon has just woken or forked this machine and writes the new
+            // one into the file (after a wake from memory, maybe only after this call). Send it again with that one.
+            Ok(resp) if resp.status() == 401 && attempt < 3 => {
+                if !token_changes(file, &req.path, &token, TOKEN_WAIT) {
+                    return answer(&mut out, resp);
+                }
                 last_err = "the token changed".into();
+                pause = Duration::ZERO;
             }
             Ok(resp) => return answer(&mut out, resp),
             Err(e) => last_err = e.to_string(),
@@ -217,6 +221,20 @@ fn handle(stream: TcpStream, agent: &ureq::Agent, file: &str) -> Result<(), Stri
     out.write_all(head.as_bytes())
         .and_then(|_| out.write_all(body.as_bytes()))
         .map_err(|e| e.to_string())
+}
+
+/// Whether the session file names a token other than `token` within `wait`.
+fn token_changes(file: &str, path: &str, token: &str, wait: Duration) -> bool {
+    let t0 = Instant::now();
+    loop {
+        if session(file, path).is_ok_and(|(_, t)| t != token) {
+            return true;
+        }
+        if t0.elapsed() >= wait {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
 }
 
 /// Pass the proxy's answer through as it arrives (streams too); the connection ends with it.

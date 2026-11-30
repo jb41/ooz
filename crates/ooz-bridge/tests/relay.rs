@@ -1,5 +1,6 @@
 //! `ooz-bridge relay` against a fake proxy: the token comes from the session file at every request, a request is sent
-//! again when the proxy is briefly unreachable or the token changed under it (a wake), and answers pass through.
+//! again when the proxy is briefly unreachable or the token changed under it (a wake, also when the file is rewritten
+//! only after the refusal), and answers pass through.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -21,7 +22,8 @@ fn free_port() -> u16 {
 type Seen = Arc<Mutex<Vec<(String, String, String)>>>;
 
 /// A fake proxy on `listener`: answers 401 to `bad_token` (after rewriting the session file to `fresh_token`, as a
-/// daemon does at a wake), else a streamed answer in two parts.
+/// daemon does at a wake) and to tokens that start with `dead-` (leaving the file as it is), else a streamed answer in
+/// two parts.
 fn fake_proxy(
     listener: TcpListener,
     seen: Seen,
@@ -61,6 +63,10 @@ fn fake_proxy(
                     .unwrap()
                     .replace(bad_token, fresh_token);
                 std::fs::write(&file, new).unwrap();
+                let _ = s.write_all(b"HTTP/1.1 401 Unauthorized\r\ncontent-length: 2\r\nconnection: close\r\n\r\n{}");
+                continue;
+            }
+            if auth.starts_with("Bearer dead-") {
                 let _ = s.write_all(b"HTTP/1.1 401 Unauthorized\r\ncontent-length: 2\r\nconnection: close\r\n\r\n{}");
                 continue;
             }
@@ -166,6 +172,29 @@ fn relay_forwards_with_the_current_token_and_retries() {
     assert_eq!(
         &tokens[tokens.len() - 2..],
         ["Bearer tok-old", "Bearer tok-new"]
+    );
+
+    // The woken harness calls before the daemon has rewritten the file: the 401 waits for the new token.
+    std::fs::write(
+        &file,
+        format!(r#"{{"proxy_url": "http://127.0.0.1:{up}/v1", "session_token": "dead-1"}}"#),
+    )
+    .unwrap();
+    let f = file.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(800));
+        std::fs::write(
+            &f,
+            format!(r#"{{"proxy_url": "http://127.0.0.1:{up}/v1", "session_token": "tok-3"}}"#),
+        )
+        .unwrap();
+    });
+    let (code, _) = post(relay, "{}");
+    let tokens: Vec<String> = seen.lock().unwrap().iter().map(|s| s.1.clone()).collect();
+    assert_eq!(code, 200, "the 401 waited for the file and was sent again");
+    assert_eq!(
+        &tokens[tokens.len() - 2..],
+        ["Bearer dead-1", "Bearer tok-3"]
     );
 
     // The proxy unreachable for a moment (as right after a wake): the relay sends the request again.

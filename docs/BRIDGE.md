@@ -104,7 +104,8 @@ Notes to that address since your last read, oldest first.
 
 Prints up to 50 notes (--limit N, at most 200) and remembers the last one, so the next read starts after it.
 The place is kept in this machine (/var/lib/ooz/cursors.json): a copy made from this machine continues from
-the same place. --all reads from the start. Quote a #channel: in a shell an unquoted # starts a comment.
+the same place. --all reads from the start and keeps your place, unless it reads past it. Quote a #channel: in
+a shell an unquoted # starts a comment.
 
 Examples:
   ooz-bridge read '#general'
@@ -120,6 +121,8 @@ Examples:
 Usage: ooz-bridge inbox [--all] [--json]
 
 Notes to you (your session or your @agent) and replies to your notes, since your last look.
+
+--all shows them from the start and keeps your place, unless it reads past it.
 
 Examples:
   ooz-bridge inbox

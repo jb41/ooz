@@ -2,16 +2,24 @@
 //! message it runs the harness's `deliver` command: the text on stdin, `OOZ_MSG_ID`, `OOZ_MSG_FROM` and
 //! `OOZ_MSG_THREAD` in its environment, the answer on stdout. The answer goes back to the daemon, which posts it to the
 //! sender as a reply (`via: channel`); a failed command or one that takes too long sends its error instead, so the
-//! sender is never left waiting. Messages go one at a time, in order.
+//! sender is never left waiting. Messages go one at a time, in order: a command that takes too long is killed with
+//! everything it started (its process group, like `timeout`) before the next message goes.
 
 use crate::{Ctx, ErrorKind, Fail, enc, fail};
 use serde_json::{Value, json};
 use std::io::{Read, Write};
+use std::os::unix::process::CommandExt;
 use std::process::{Command, Stdio};
+use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
-/// Answers longer than this are cut by the daemon anyway; read no more.
+/// Answers longer than this are cut by the daemon anyway; keep no more.
 const OUT_MAX: usize = 1 << 20;
+/// Of stderr only the last lines are shown; keep its last 64 KiB.
+const ERR_MAX: usize = 64 << 10;
+/// After the command exits, how long its output may still take to end: a process it left in the background (a server
+/// it started) can hold the output open for good.
+const LINGER: Duration = Duration::from_secs(2);
 
 pub fn run(ctx: &Ctx, ids: &[String]) -> Result<(), Fail> {
     let v = ctx.call(
@@ -70,6 +78,7 @@ fn one(command: &str, m: &Value, timeout: Duration) -> Result<String, String> {
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
+        .process_group(0)
         .spawn()
         .map_err(|e| format!("cannot run the deliver command: {e}"))?;
     if let Some(mut stdin) = child.stdin.take() {
@@ -78,42 +87,25 @@ fn one(command: &str, m: &Value, timeout: Duration) -> Result<String, String> {
             let _ = stdin.write_all(text.as_bytes());
         });
     }
-    let read = |r: Option<Box<dyn Read + Send>>| {
-        std::thread::spawn(move || {
-            let mut buf = Vec::new();
-            if let Some(r) = r {
-                let _ = r.take(OUT_MAX as u64).read_to_end(&mut buf);
-            }
-            String::from_utf8_lossy(&buf).into_owned()
-        })
-    };
-    let out = read(
-        child
-            .stdout
-            .take()
-            .map(|o| Box::new(o) as Box<dyn Read + Send>),
-    );
-    let err = read(
-        child
-            .stderr
-            .take()
-            .map(|e| Box::new(e) as Box<dyn Read + Send>),
-    );
+    let out = Drain::start(child.stdout.take(), OUT_MAX, false);
+    let err = Drain::start(child.stderr.take(), ERR_MAX, true);
     let t0 = Instant::now();
     let status = loop {
         match child.try_wait() {
             Ok(Some(st)) => break st,
             Ok(None) if t0.elapsed() < timeout => std::thread::sleep(Duration::from_millis(100)),
             Ok(None) => {
-                let _ = child.kill();
+                // SAFETY: kill(2) on the group this spawn made; its leader is not reaped yet, so the ID is still its.
+                unsafe { libc::kill(-(child.id() as i32), libc::SIGKILL) };
                 let _ = child.wait();
                 return Err(format!("no answer within {}s", timeout.as_secs()));
             }
             Err(e) => return Err(format!("waiting for the deliver command: {e}")),
         }
     };
-    let out = out.join().unwrap_or_default();
-    let err = err.join().unwrap_or_default();
+    let until = Instant::now() + LINGER;
+    let out = out.text(until);
+    let err = err.text(until);
     if status.success() {
         return Ok(out);
     }
@@ -139,4 +131,110 @@ fn one(command: &str, m: &Value, timeout: Duration) -> Result<String, String> {
             format!(": {tail}")
         }
     ))
+}
+
+/// A pipe read to its end in a thread, so the command never blocks writing to it: keeps the first `max` bytes (with
+/// `tail`, the last ones) and throws the rest away.
+struct Drain {
+    buf: Arc<Mutex<Vec<u8>>>,
+    done: mpsc::Receiver<()>,
+}
+
+impl Drain {
+    fn start(r: Option<impl Read + Send + 'static>, max: usize, tail: bool) -> Drain {
+        let buf = Arc::new(Mutex::new(Vec::new()));
+        let (tx, done) = mpsc::channel();
+        let b = buf.clone();
+        std::thread::spawn(move || {
+            if let Some(mut r) = r {
+                let mut chunk = vec![0u8; 64 << 10];
+                loop {
+                    let n = match r.read(&mut chunk) {
+                        Ok(0) => break,
+                        Ok(n) => n,
+                        Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                        Err(_) => break,
+                    };
+                    let mut b = b.lock().unwrap_or_else(|e| e.into_inner());
+                    if tail {
+                        b.extend_from_slice(&chunk[..n]);
+                        let over = b.len().saturating_sub(max);
+                        b.drain(..over);
+                    } else {
+                        let room = max.saturating_sub(b.len()).min(n);
+                        b.extend_from_slice(&chunk[..room]);
+                    }
+                }
+            }
+            let _ = tx.send(());
+        });
+        Drain { buf, done }
+    }
+
+    /// What it kept, once the pipe has ended or at `until`, whichever comes first.
+    fn text(self, until: Instant) -> String {
+        let _ = self
+            .done
+            .recv_timeout(until.saturating_duration_since(Instant::now()));
+        let b = self.buf.lock().unwrap_or_else(|e| e.into_inner());
+        String::from_utf8_lossy(&b).into_owned()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn msg() -> Value {
+        json!({"id": "m1", "from": "@a", "text": "hi"})
+    }
+
+    #[test]
+    fn output_past_the_limit_neither_blocks_nor_kills_the_command() {
+        let t0 = Instant::now();
+        let out = one(
+            "head -c 3000000 /dev/zero | tr '\\0' e >&2; head -c 3000000 /dev/zero | tr '\\0' o; echo",
+            &msg(),
+            Duration::from_secs(20),
+        )
+        .expect("answered");
+        assert_eq!(out.len(), OUT_MAX);
+        assert!(t0.elapsed() < Duration::from_secs(10));
+        let e = one(
+            "head -c 3000000 /dev/zero | tr '\\0' e >&2; echo last words >&2; exit 3",
+            &msg(),
+            Duration::from_secs(20),
+        )
+        .unwrap_err();
+        assert!(
+            e.starts_with("the deliver command exited 3") && e.ends_with("last words"),
+            "the end of stderr: {e:.80}"
+        );
+    }
+
+    #[test]
+    fn a_process_left_in_the_background_does_not_hold_the_answer() {
+        let t0 = Instant::now();
+        let out = one("sleep 30 & echo answer", &msg(), Duration::from_secs(60)).unwrap();
+        assert_eq!(out, "answer\n");
+        assert!(
+            t0.elapsed() < LINGER + Duration::from_secs(3),
+            "{:?}",
+            t0.elapsed()
+        );
+    }
+
+    #[test]
+    fn a_timeout_kills_everything_the_command_started() {
+        let dir = std::env::temp_dir().join(format!("ooz-deliver-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let late = dir.join("late");
+        // A subshell is a process of its own: killing only `sh` would leave it to write the file.
+        let cmd = format!("(sleep 1; touch {}); true", late.display());
+        let e = one(&cmd, &msg(), Duration::from_millis(300)).unwrap_err();
+        assert!(e.starts_with("no answer within"), "{e}");
+        std::thread::sleep(Duration::from_millis(1500));
+        assert!(!late.exists(), "the subshell was killed too");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

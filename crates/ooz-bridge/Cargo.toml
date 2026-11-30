@@ -12,5 +12,6 @@ publish.workspace = true
 [dependencies]
 ooz-types = { path = "../ooz-types" }
 serde_json.workspace = true
+libc = "0.2"
 ureq = "3"
 
