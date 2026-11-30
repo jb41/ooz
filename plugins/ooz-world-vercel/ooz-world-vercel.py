@@ -234,6 +234,29 @@ def freeze(p):
     return {"snapshot": snap.id + ("?" + urlencode(sizes) if sizes else ""), "holds": ["disk"]}
 
 
+def copies(n, make):
+    """n machines from make(), all or none: when one fails, the copies already made are destroyed before the error
+    goes back, because oozd never learns their ids and nobody else would remove them."""
+    lives, errors = [], []
+
+    def one(_):
+        try:
+            lives.append(make())
+        except Exception as e:  # noqa: BLE001 - reported below, after the cleanup
+            errors.append(e)
+
+    with ThreadPoolExecutor(max_workers=min(n, 8)) as ex:
+        list(ex.map(one, range(n)))
+    if errors:
+        for live in lives:
+            try:
+                destroy({"live": live})
+            except Exception:  # noqa: BLE001 - the copy's own error is the one to report
+                pass
+        raise errors[0]
+    return lives
+
+
 def restore(p):
     need_credentials()
     n = int(p.get("n", 1))
@@ -249,11 +272,10 @@ def restore(p):
         raise RpcError(NOT_FOUND, f"snapshot {ident} is {snap.status}")
     sizes["region"] = (list(snap.regions or []) or [snap.region])[0]  # a snapshot restores only in its region
 
-    def one(_):
+    def one():
         return start(sizes, source=SnapshotSource(snapshot_id=ident), meta=p.get("meta"), tags=tags_of(p))
 
-    with ThreadPoolExecutor(max_workers=min(n, 8)) as ex:
-        return {"lives": list(ex.map(one, range(n)))}
+    return {"lives": copies(n, one)}
 
 
 def destroy(p):

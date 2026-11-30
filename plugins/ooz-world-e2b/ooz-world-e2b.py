@@ -182,17 +182,39 @@ def freeze(p):
     return {"snapshot": snap.snapshot_id, "holds": ["disk", "ram"] if mode == "full" else ["disk"]}
 
 
+def copies(n, make):
+    """n machines from make(), all or none: when one fails, the copies already made are destroyed before the error
+    goes back, because oozd never learns their ids and nobody else would remove them."""
+    lives, errors = [], []
+
+    def one(_):
+        try:
+            lives.append(make())
+        except Exception as e:  # noqa: BLE001 - reported below, after the cleanup
+            errors.append(e)
+
+    with ThreadPoolExecutor(max_workers=min(n, 8)) as ex:
+        list(ex.map(one, range(n)))
+    if errors:
+        for live in lives:
+            try:
+                destroy({"live": live})
+            except Exception:  # noqa: BLE001 - the copy's own error is the one to report
+                pass
+        raise errors[0]
+    return lives
+
+
 def restore(p):
     n = int(p.get("n", 1))
 
-    def one(_):
+    def one():
         s = Sandbox.create(p["snapshot"], timeout=LIFETIME_S, metadata=meta_of(p))
         _sandboxes[s.sandbox_id] = s
         return s.sandbox_id
 
     try:
-        with ThreadPoolExecutor(max_workers=min(n, 8)) as ex:
-            return {"lives": list(ex.map(one, range(n)))}
+        return {"lives": copies(n, one)}
     except (NotFoundException, SandboxNotFoundException):
         raise RpcError(NOT_FOUND, f"no such snapshot: {p['snapshot']}")
 

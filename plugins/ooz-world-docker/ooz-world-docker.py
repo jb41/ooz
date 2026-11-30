@@ -167,7 +167,18 @@ def freeze(p):
 
 def restore(p):
     n = int(p.get("n", 1))
-    return {"lives": [run_machine(p["snapshot"], None, p.get("meta")) for _ in range(n)]}
+    lives = []
+    try:
+        for _ in range(n):
+            lives.append(run_machine(p["snapshot"], None, p.get("meta")))
+    except Exception:
+        for live in lives:  # all or none: oozd never learns the ids of the copies already made
+            try:
+                destroy({"live": live})
+            except Exception:  # noqa: BLE001 - the copy's own error is the one to report
+                pass
+        raise
+    return {"lives": lives}
 
 
 def destroy(p):

@@ -225,17 +225,27 @@ def freeze(p):
 def restore(p):
     n = int(p.get("n", 1))
     snap = p["snapshot"]
-    if not snap.startswith("ckpt:"):
-        return {"lives": [start(snap, meta=p.get("meta")) for _ in range(n)]}
-    archive = snap[len("ckpt:"):]
-    if not os.path.exists(archive):
+    if snap.startswith("ckpt:") and not os.path.exists(snap[len("ckpt:"):]):
         raise RpcError(NOT_FOUND, f"no such snapshot: {snap}")
     lives = []
-    for _ in range(n):  # one archive, many containers: each gets its own name and address
-        label = re.sub(r"[^a-zA-Z0-9_.-]+", "-", str((p.get("meta") or {}).get("name") or "copy"))[:40]
-        name = f"ooz-{label}-{uuid.uuid4().hex[:6]}"
-        args = ["container", "restore", "--import", archive, "--name", name, "--tcp-close", "--file-locks",
-                "--ignore-static-ip", "--ignore-static-mac"]
+    try:
+        for _ in range(n):  # one archive, many containers: each gets its own name and address
+            lives.append(restore_one(snap, p.get("meta")))
+    except Exception:
+        for live in lives:  # all or none: oozd never learns the ids of the copies already made
+            rm_quietly(live)
+        raise
+    return {"lives": lives}
+
+
+def restore_one(snap, meta):
+    if not snap.startswith("ckpt:"):
+        return start(snap, meta=meta)
+    label = re.sub(r"[^a-zA-Z0-9_.-]+", "-", str((meta or {}).get("name") or "copy"))[:40]
+    name = f"ooz-{label}-{uuid.uuid4().hex[:6]}"
+    args = ["container", "restore", "--import", snap[len("ckpt:"):], "--name", name, "--tcp-close", "--file-locks",
+            "--ignore-static-ip", "--ignore-static-mac"]
+    try:
         try:
             run(args, timeout=1800)
         except RpcError as e:
@@ -243,13 +253,19 @@ def restore(p):
             # restore without it; established connections in the checkpoint are then restored as they were.
             if "--tcp-close" not in str(e):
                 raise
-            try:
-                run(["rm", "-f", name])  # what the failed restore may have left under this name
-            except RpcError:
-                pass
+            rm_quietly(name)  # what the failed restore may have left under this name
             run([a for a in args if a != "--tcp-close"], timeout=1800)
-        lives.append(run(["inspect", "--type", "container", "--format", "{{.Id}}", name]).decode().strip())
-    return {"lives": lives}
+        return run(["inspect", "--type", "container", "--format", "{{.Id}}", name]).decode().strip()
+    except Exception:
+        rm_quietly(name)
+        raise
+
+
+def rm_quietly(name):
+    try:
+        run(["rm", "-f", name])
+    except RpcError:
+        pass
 
 
 def destroy(p):

@@ -109,14 +109,21 @@ def vm_boot(meta=None, timeout_s=LIFETIME_S, size=None, snapshot=None):
     body = {"name": f"ooz-{name or 'machine'}", "ttlSeconds": int(timeout_s), "type": size, "from": snapshot,
             "labels": {f"ooz.{k}": str(v)[:256] for k, v in (meta or {}).items() if v is not None} or None}
     live = api("POST", "/sandboxes", {k: v for k, v in body.items() if v is not None}, timeout=120)["sandbox"]["id"]
-    deadline = time.time() + 600
-    while True:
-        state = api("GET", f"/sandboxes/{live}").get("sandbox", {}).get("state")
-        if state in READY:
-            return live
-        if state in GONE or time.time() > deadline:
-            raise RpcError(PROVIDER, f"boat sandbox {live} is {state}")
-        time.sleep(2)
+    try:
+        deadline = time.time() + 600
+        while True:
+            state = api("GET", f"/sandboxes/{live}").get("sandbox", {}).get("state")
+            if state in READY:
+                return live
+            if state in GONE or time.time() > deadline:
+                raise RpcError(PROVIDER, f"boat sandbox {live} is {state}")
+            time.sleep(2)
+    except Exception:
+        try:
+            vm_delete(live)
+        except Exception:  # noqa: BLE001 - the boot's error is the one to report
+            pass
+        raise
 
 
 def vm_delete(live):
@@ -336,19 +343,48 @@ def freeze(p):
     return {"snapshot": vm_snapshot(p["live"]), "holds": ["disk"]}
 
 
+def copies(n, make):
+    """n machines from make(), all or none: when one fails, the copies already made are destroyed before the error
+    goes back, because oozd never learns their ids and nobody else would remove them."""
+    lives, errors = [], []
+
+    def one(_):
+        try:
+            lives.append(make())
+        except Exception as e:  # noqa: BLE001 - reported below, after the cleanup
+            errors.append(e)
+
+    with ThreadPoolExecutor(max_workers=min(n, 8)) as ex:
+        list(ex.map(one, range(n)))
+    if errors:
+        for live in lives:
+            try:
+                destroy({"live": live})
+            except Exception:  # noqa: BLE001 - the copy's own error is the one to report
+                pass
+        raise errors[0]
+    return lives
+
+
 def restore(p):
     n = int(p.get("n", 1))
     snap = api("GET", f"/saved-snapshots/{p['snapshot']}").get("snapshot", {})  # -32001 when it does not exist
     if snap.get("status") != "ready":
         raise RpcError(NOT_FOUND, f"boat saved snapshot {p['snapshot']} is {snap.get('status')}")
 
-    def one(_):
+    def one():
         live = vm_boot(p.get("meta"), snapshot=p["snapshot"])
-        container_up(live)
+        try:
+            container_up(live)
+        except Exception:
+            try:
+                vm_delete(live)
+            except Exception:  # noqa: BLE001 - the copy's error is the one to report
+                pass
+            raise
         return live
 
-    with ThreadPoolExecutor(max_workers=min(n, 8)) as ex:
-        return {"lives": list(ex.map(one, range(n)))}
+    return {"lives": copies(n, one)}
 
 
 def destroy(p):

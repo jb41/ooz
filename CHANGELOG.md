@@ -112,6 +112,11 @@ release, the commit and when it was built. How releases are made: docs/DECISIONS
   disk was asked for, so the old harness came back in every `ooz run --from` and fork of that node, worked in the
   same /work and called the model with the new session's token. The daemon now stops the agent's processes in the
   machine before it starts a fresh harness, as it already did before a judge, `ooz diff` or `ooz-bridge cat`.
+- No machine is left running at the provider when a restore fails half way: an `ooz fork -n N` (or a wake, a judge)
+  where one copy could not start (a quota, a provider error, a timeout) left the copies already made running and
+  billed, with no ID for the daemon to destroy them (on Docker and podman for good). Every plugin now destroys them
+  before it reports the error, as Morph and Blaxel already did. Freestyle and boat also delete a VM that never
+  becomes ready, and boat and InstaBox one whose container does not come back after a restore.
 
 ### Security
 

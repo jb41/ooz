@@ -97,12 +97,19 @@ def vm_boot(snapshot, meta=None, timeout_s=LIFETIME_S):
         body["displayName"] = f"ooz {meta['name']}"
     vm = api("POST", "/v5/vms", body, timeout=300)
     live = vm["id"]
-    deadline = time.time() + 300
-    while vm.get("state") != "running":
-        if time.time() > deadline:
-            raise RpcError(PROVIDER, f"freestyle VM {live} is {vm.get('state')} after 300 s")
-        time.sleep(1)
-        vm = api("GET", f"/v5/vms/{live}")
+    try:
+        deadline = time.time() + 300
+        while vm.get("state") != "running":
+            if time.time() > deadline:
+                raise RpcError(PROVIDER, f"freestyle VM {live} is {vm.get('state')} after 300 s")
+            time.sleep(1)
+            vm = api("GET", f"/v5/vms/{live}")
+    except Exception:
+        try:
+            vm_delete(live)
+        except Exception:  # noqa: BLE001 - the boot's error is the one to report
+            pass
+        raise
     return live
 
 
@@ -280,11 +287,33 @@ def freeze(p):
     return {"snapshot": snap, "holds": ["disk", "ram"] if "ram" in holds else ["disk"]}
 
 
+def copies(n, make):
+    """n machines from make(), all or none: when one fails, the copies already made are destroyed before the error
+    goes back, because oozd never learns their ids and nobody else would remove them."""
+    lives, errors = [], []
+
+    def one(_):
+        try:
+            lives.append(make())
+        except Exception as e:  # noqa: BLE001 - reported below, after the cleanup
+            errors.append(e)
+
+    with ThreadPoolExecutor(max_workers=min(n, 8)) as ex:
+        list(ex.map(one, range(n)))
+    if errors:
+        for live in lives:
+            try:
+                destroy({"live": live})
+            except Exception:  # noqa: BLE001 - the copy's own error is the one to report
+                pass
+        raise errors[0]
+    return lives
+
+
 def restore(p):
     n = int(p.get("n", 1))
     api("GET", f"/v5/snapshots/{p['snapshot']}")  # -32001 when it does not exist
-    with ThreadPoolExecutor(max_workers=min(n, 8)) as ex:
-        return {"lives": list(ex.map(lambda _: vm_boot(p["snapshot"], p.get("meta")), range(n)))}
+    return {"lives": copies(n, lambda: vm_boot(p["snapshot"], p.get("meta")))}
 
 
 def destroy(p):
