@@ -13,9 +13,10 @@ Every model call from a machine goes to the ooz proxy with the session token. Th
 provider's key, sends the call to the provider's URL with the route's model name, records the call and its cost, and
 stops the session when its budget is spent. The key never enters a machine or a record. The same rules hold for
 every provider: the proxy drops `provider_specific_fields`, which LiteLLM (inside mini-swe-agent) adds to earlier
-assistant messages; and when a provider rejects a call naming a non-standard message field (Groq and Cerebras reject
-`reasoning_content`, which others use to continue the model's reasoning), the proxy drops that field, sends the call
-again once, and leaves it out of later calls to that provider (one line in the proxy log).
+assistant messages; and when a provider rejects a call (400 or 422) naming a non-standard message field (Groq and
+Cerebras reject `reasoning_content`, which others use to continue the model's reasoning), the proxy sends the call
+again once without that field and, if that one goes through, leaves the field out of later calls to that provider
+(one line in the proxy log).
 
 ## Built in
 

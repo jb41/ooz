@@ -62,6 +62,19 @@ release, the commit and when it was built. How releases are made: docs/DECISIONS
   `docker cp`); `./run.sh` in the task failed with "Permission denied".
 - `ooz harness test --no-budget` passes the flag (and the test's 15-minute timeout and $0.50 budget) to the fork step
   too, which failed on a model without a price.
+- A streamed model call that the harness drops midway (an interrupt, its own timeout, a frozen machine) is recorded
+  and counts against the budget. It left no record and cost nothing in ooz, though the provider billed it. A stream
+  cut before the provider's usage arrives gets its tokens estimated (4 characters a token; `usage_estimated` in the
+  call's meta).
+- Streamed answers no longer turn a character split between two network chunks into `�` (Polish letters, emoji,
+  typographic quotes): in what Claude Code and Codex receive through the proxy's translation, and in the recorded
+  entries.
+- Parallel tool calls from an upstream that leaves `index` out of streamed tool calls (versions of Gemini's and
+  Ollama's OpenAI endpoints) stay separate calls; they ran together into one (`readread`, both argument strings
+  joined).
+- The proxy leaves a message field out of a provider's later calls only after a call without it went through. One
+  error that merely named a field (DeepSeek's "Missing `reasoning_content` field", a 5xx echoing the request) dropped
+  that field from every session's calls to that provider until `ooz up` restarted.
 - A store write that fails partway (a full disk) no longer leaves half a line that the next record is glued onto,
   which kept the daemon from opening its store.
 

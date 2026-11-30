@@ -541,7 +541,10 @@ async fn call(
         .unwrap_or_default();
     drop_message_fields(&mut req, &known);
     let mut t0 = Instant::now();
-    let mut retried = false;
+    // Fields the upstream named in a 400 or 422, left out of the one retry: learned for good only if it succeeds,
+    // since an error may name a field it lacks rather than rejects (DeepSeek's "Missing `reasoning_content` field").
+    // With the first error, answered if the retry fails too.
+    let mut trial: Option<(Vec<String>, StatusCode, String)> = None;
     let (resp, status) = loop {
         let resp = match p
             .http
@@ -563,32 +566,37 @@ async fn call(
         let status =
             StatusCode::from_u16(resp.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
         if status.is_success() {
+            if let Some((fields, ..)) = trial.take() {
+                // The call went through without them: drop them from every later request to this upstream.
+                tracing::warn!(
+                    "{upstream} rejects the message field(s) {}; dropped from its requests from now on",
+                    fields.join(", ")
+                );
+                p.rejected
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .entry(upstream.clone())
+                    .or_default()
+                    .extend(fields);
+            }
             break (resp, status);
         }
-        let text = resp.text().await.unwrap_or_default();
-        let fields = if retried {
-            Vec::new()
-        } else {
-            rejected_fields(&req, &text)
-        };
-        if fields.is_empty() {
-            tracing::warn!(session = %info["session"], "upstream {status}: {}", text.chars().take(300).collect::<String>());
-            return (status, [(header::CONTENT_TYPE, "application/json")], text).into_response();
+        let mut text = resp.text().await.unwrap_or_default();
+        let mut status = status;
+        if let Some((_, first_status, first_text)) = trial.take() {
+            // Leaving the fields out did not help: the harness gets the answer to what it sent.
+            (status, text) = (first_status, first_text);
+        } else if matches!(status.as_u16(), 400 | 422) {
+            let fields = rejected_fields(&req, &text);
+            if !fields.is_empty() {
+                drop_message_fields(&mut req, &fields);
+                trial = Some((fields, status, text));
+                t0 = Instant::now();
+                continue;
+            }
         }
-        // The upstream named a field it does not take: drop it from now on and send the call again, once.
-        tracing::warn!(
-            "{upstream} rejects the message field(s) {}; dropped from its requests from now on",
-            fields.join(", ")
-        );
-        p.rejected
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .entry(upstream.clone())
-            .or_default()
-            .extend(fields.iter().cloned());
-        drop_message_fields(&mut req, &fields);
-        retried = true;
-        t0 = Instant::now();
+        tracing::warn!(session = %info["session"], "upstream {status}: {}", text.chars().take(300).collect::<String>());
+        return (status, [(header::CONTENT_TYPE, "application/json")], text).into_response();
     };
     if !stream {
         let bytes = match resp.bytes().await {
@@ -637,7 +645,7 @@ struct Conv {
 /// The format the harness gets the OpenAI Chat stream in.
 enum Down {
     Chat,
-    Msgs(anthropic::ChatToMessages),
+    Msgs(Box<anthropic::ChatToMessages>),
     Resp(Box<responses::ChatToResponses>),
 }
 
@@ -645,7 +653,7 @@ impl Conv {
     fn new(up: Option<anthropic::MessagesToChat>, front: Front) -> Conv {
         let down = match front {
             Front::Chat => Down::Chat,
-            Front::Messages(m) => Down::Msgs(anthropic::ChatToMessages::new(&m)),
+            Front::Messages(m) => Down::Msgs(Box::new(anthropic::ChatToMessages::new(&m))),
             Front::Responses(c) => Down::Resp(Box::new(responses::ChatToResponses::new(c))),
         };
         Conv {
@@ -1070,6 +1078,7 @@ impl Drop for Inflight {
 }
 
 impl StreamState {
+    /// Report the call, once: at the end of the stream, when it breaks, or when the harness goes away.
     fn finish(&mut self, broken: Option<String>) {
         if let Some((p, session, tok, spec, req)) = self.fin.take() {
             let mut response = self.acc.response();
@@ -1077,16 +1086,77 @@ impl StreamState {
             if response["provider"].is_null() && self.conv.up.is_some() {
                 response["provider"] = json!("Anthropic");
             }
-            let meta = json!({"latency_ms": self.t0.elapsed().as_millis() as u64, "ttft_ms": self.ttft, "stream": true, "broken": broken});
-            tokio::spawn(async move { p.report(session, tok, spec, req, response, meta).await });
+            let mut meta = json!({"latency_ms": self.t0.elapsed().as_millis() as u64, "ttft_ms": self.ttft, "stream": true, "broken": broken});
+            if broken.is_some() && estimate_usage(&mut response, &req) {
+                meta["usage_estimated"] = json!(true);
+            }
+            if let Ok(rt) = tokio::runtime::Handle::try_current() {
+                rt.spawn(async move { p.report(session, tok, spec, req, response, meta).await });
+            }
         }
     }
+}
+
+impl Drop for StreamState {
+    fn drop(&mut self) {
+        // The harness went away before the end (an interrupt, its own timeout, a frozen machine): the provider bills
+        // what it read and wrote until then, so the call is reported like a broken stream. One that leaves after the
+        // usage (the last thing a stream carries) but before the upstream closed got the whole answer.
+        let broken = self
+            .acc
+            .usage
+            .is_null()
+            .then(|| "the client went away before the end".to_string());
+        self.finish(broken);
+    }
+}
+
+/// A stream cut before its end usually lacks the usage that providers send last, yet the provider bills what it read
+/// and wrote so far. Fill in the missing token counts at 4 characters a token (like `count_tokens`), so the call still
+/// counts against the budget; whether anything was filled in.
+fn estimate_usage(response: &mut Value, request: &Value) -> bool {
+    let u = &response["usage"];
+    let number = |k: &str| u.get(k).is_some_and(Value::is_number);
+    if ["cost", "estimated_cost", "cost_in_usd_ticks"]
+        .iter()
+        .any(|k| number(k))
+    {
+        return false;
+    }
+    let (need_in, need_out) = (!number("prompt_tokens"), !number("completion_tokens"));
+    if !need_in && !need_out {
+        return false;
+    }
+    let chars = |v: Option<&Value>| v.map_or(0, |v| v.to_string().len());
+    let input = ["messages", "system", "tools"]
+        .iter()
+        .map(|k| chars(request.get(*k)))
+        .sum::<usize>();
+    let m = &response["message"];
+    let text = |k: &str| m[k].as_str().map_or(0, str::len);
+    let args: usize = m["tool_calls"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|c| c.to_string().len())
+        .sum();
+    let output = text("content") + text("reasoning") + args;
+    if !response["usage"].is_object() {
+        response["usage"] = json!({});
+    }
+    if need_in {
+        response["usage"]["prompt_tokens"] = json!(input / 4);
+    }
+    if need_out {
+        response["usage"]["completion_tokens"] = json!(output / 4);
+    }
+    true
 }
 
 /// Assembles one assistant message from Chat Completions stream chunks.
 #[derive(Default)]
 struct Acc {
-    buf: String,
+    sse: anthropic::Sse,
     content: String,
     reasoning: String,
     tools: BTreeMap<u64, (String, String, String)>,
@@ -1102,19 +1172,8 @@ struct Acc {
 
 impl Acc {
     fn feed(&mut self, chunk: &[u8]) {
-        self.buf.push_str(&String::from_utf8_lossy(chunk));
-        while let Some(i) = self.buf.find('\n') {
-            let line: String = self.buf.drain(..=i).collect();
-            let Some(d) = line.trim().strip_prefix("data:") else {
-                continue;
-            };
-            let d = d.trim();
-            if d == "[DONE]" || d.is_empty() {
-                continue;
-            }
-            if let Ok(v) = serde_json::from_str::<Value>(d) {
-                self.apply(&v);
-            }
+        for v in self.sse.feed(chunk) {
+            self.apply(&v);
         }
     }
 
@@ -1152,6 +1211,7 @@ impl Acc {
             .into_iter()
             .flatten()
         {
+            // `Sse` numbers the calls of an upstream that leaves `index` out.
             let idx = tc.get("index").and_then(Value::as_u64).unwrap_or(0);
             let e = self.tools.entry(idx).or_default();
             if let Some(id) = tc.get("id").and_then(Value::as_str) {
@@ -1349,6 +1409,166 @@ mod tests {
         assert!(
             out.get("usage").is_none(),
             "usage.include only for OpenRouter"
+        );
+    }
+
+    #[test]
+    fn a_character_split_between_chunks_stays_whole() {
+        let mut a = Acc::default();
+        let line = "data: {\"choices\":[{\"delta\":{\"content\":\"zażółć 🦀\"}}]}\n\n".as_bytes();
+        // Cut inside "ż" (2 bytes) and inside the crab (4 bytes).
+        let (i, j) = (line.len() - 14, line.len() - 9);
+        a.feed(&line[..i]);
+        a.feed(&line[i..j]);
+        a.feed(&line[j..]);
+        assert_eq!(a.response()["message"]["content"], "zażółć 🦀");
+        let ż = line.iter().position(|&b| b == 0xC5).unwrap() + 1;
+        let mut a = Acc::default();
+        a.feed(&line[..ż]);
+        a.feed(&line[ż..]);
+        assert_eq!(a.response()["message"]["content"], "zażółć 🦀");
+    }
+
+    #[test]
+    fn tool_calls_without_an_index_stay_apart() {
+        // Two parallel calls, as an upstream that leaves `index` out streams them.
+        let mut a = Acc::default();
+        for d in [
+            r#"{"id":"c1","type":"function","function":{"name":"read","arguments":"{\"p\":"}}"#,
+            r#"{"function":{"arguments":"\"a\"}"}}"#,
+            r#"{"id":"c2","type":"function","function":{"name":"read","arguments":"{\"p\":\"b\"}"}}"#,
+            r#"{"id":"c2","function":{"arguments":""}}"#,
+        ] {
+            a.feed(
+                format!("data: {{\"choices\":[{{\"delta\":{{\"tool_calls\":[{d}]}}}}]}}\n\n")
+                    .as_bytes(),
+            );
+        }
+        let calls = a.response()["message"]["tool_calls"].clone();
+        assert_eq!(calls.as_array().map(Vec::len), Some(2), "{calls}");
+        assert_eq!(
+            (
+                &calls[0]["id"],
+                &calls[0]["function"]["name"],
+                &calls[0]["function"]["arguments"]
+            ),
+            (&json!("c1"), &json!("read"), &json!("{\"p\":\"a\"}"))
+        );
+        assert_eq!(
+            (&calls[1]["id"], &calls[1]["function"]["arguments"]),
+            (&json!("c2"), &json!("{\"p\":\"b\"}"))
+        );
+        // A Claude Code harness gets two tool_use blocks.
+        let mut t = anthropic::ChatToMessages::new("m");
+        let mut out = String::new();
+        for d in [
+            r#"{"id":"c1","function":{"name":"read","arguments":"{}"}}"#,
+            r#"{"id":"c2","function":{"name":"grep","arguments":"{}"}}"#,
+        ] {
+            out += &String::from_utf8(
+                t.feed(
+                    format!("data: {{\"choices\":[{{\"delta\":{{\"tool_calls\":[{d}]}}}}]}}\n\n")
+                        .as_bytes(),
+                ),
+            )
+            .unwrap();
+        }
+        assert_eq!(out.matches("\"type\":\"tool_use\"").count(), 2, "{out}");
+    }
+
+    #[test]
+    fn a_cut_stream_gets_estimated_usage() {
+        let req = json!({"messages": [{"role": "user", "content": "x".repeat(4000)}]});
+        let mut r = json!({"message": {"content": "y".repeat(400)}, "usage": null});
+        assert!(estimate_usage(&mut r, &req));
+        let u = &r["usage"];
+        assert!(u["prompt_tokens"].as_u64().unwrap() >= 1000, "{u}");
+        assert_eq!(u["completion_tokens"], 100);
+        let mut r = json!({"message": {}, "usage": {"prompt_tokens": 7}});
+        assert!(estimate_usage(&mut r, &req));
+        assert_eq!(
+            (
+                &r["usage"]["prompt_tokens"],
+                &r["usage"]["completion_tokens"]
+            ),
+            (&json!(7), &json!(0)),
+            "a count the provider sent stays"
+        );
+        let mut r = json!({"message": {}, "usage": {"cost": 0.01}});
+        assert!(
+            !estimate_usage(&mut r, &req),
+            "a cost the provider sent stays"
+        );
+    }
+
+    /// A harness that drops a stream midway still gets its call recorded and counted against the budget.
+    #[tokio::test]
+    async fn a_stream_the_client_drops_is_still_reported() {
+        let calls = Arc::new(Mutex::new(Vec::<Value>::new()));
+        let seen = calls.clone();
+        let daemon = Router::new()
+            .route(
+                "/v1/calls",
+                post(move |axum::Json(v): axum::Json<Value>| async move {
+                    seen.lock().unwrap().push(v);
+                    "{}"
+                }),
+            )
+            .route("/v1/calls/mark", post(|| async { "{}" }));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, daemon).await });
+        let mut prices = HashMap::new();
+        prices.insert(
+            "up/m".to_string(),
+            Price {
+                input: 1.0,
+                output: 2.0,
+                cached_input: None,
+                cache_write: None,
+            },
+        );
+        let p = Arc::new(Proxy {
+            http: reqwest::Client::new(),
+            oozd: format!("http://{addr}"),
+            key: "k".into(),
+            rt: Mutex::new(Runtime {
+                env: HashMap::new(),
+                prices,
+            }),
+            reload: None,
+            cache: Mutex::new(HashMap::new()),
+            warned: Mutex::new(Default::default()),
+            rejected: Mutex::new(HashMap::new()),
+        });
+        let req = json!({"messages": [{"role": "user", "content": "x".repeat(4000)}]});
+        let chunk =
+            Bytes::from_static(b"data: {\"choices\":[{\"delta\":{\"content\":\"Hello th\"}}]}\n\n");
+        let mut st = StreamState {
+            up: Box::pin(futures_util::stream::iter(vec![Ok(chunk.clone())])),
+            acc: Acc::default(),
+            conv: Conv::new(None, Front::Chat),
+            t0: Instant::now(),
+            ttft: None,
+            fin: Some((p.clone(), "s1".into(), "tok".into(), "up/m".into(), req)),
+            ended: false,
+            _inflight: Inflight::start(p.clone(), "s1"),
+        };
+        st.conv.step(&chunk, &mut st.acc);
+        drop(st);
+        let t0 = Instant::now();
+        while calls.lock().unwrap().is_empty() && t0.elapsed() < Duration::from_secs(5) {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let calls = calls.lock().unwrap().clone();
+        assert_eq!(calls.len(), 1, "one record");
+        let c = &calls[0];
+        assert_eq!(c["response"]["message"]["content"], "Hello th");
+        assert_eq!(c["meta"]["broken"], "the client went away before the end");
+        assert_eq!(c["meta"]["usage_estimated"], true);
+        assert!(
+            c["response"]["usage"]["cost"].as_f64().unwrap() > 0.0,
+            "{c}"
         );
     }
 

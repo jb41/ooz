@@ -220,6 +220,7 @@ fn flows() {
     graph_reads(&p);
     concurrency(&p, &n0);
     rejected_field(&p, &up, &n0);
+    needed_field(&p, &up, &n0);
     prices_and_reload(&p, &n0);
     pin_warning(&p, &n0);
     down_and_reattach(&p, &n0);
@@ -2244,6 +2245,49 @@ fn rejected_field(p: &Project, up: &Upstream, n0: &str) {
 
 /// A provider without a cost field: [prices] fill it in and the budget holds; a model without a price gets a warning;
 /// a price added to ooz.toml and a key added to .env work without restarting `ooz up`.
+/// A provider whose error names a field it lacks rather than rejects (DeepSeek in thinking mode: "Missing
+/// `reasoning_content` field"): the proxy tries the call once without it, and since that fails too, later calls still
+/// carry the field.
+fn needed_field(p: &Project, up: &Upstream, n0: &str) {
+    let s = p
+        .ok(&[
+            "fork",
+            n0,
+            "--model",
+            "needy/needy-model",
+            "--task",
+            "sh call.sh plain reasoning; sh call.sh plain reasoning",
+            "-d",
+            "-q",
+        ])
+        .trim()
+        .to_string();
+    let r = p.json(&["wait", &s]);
+    assert_eq!(r[0]["reason"].as_str(), Some("exit"), "{r}");
+    let reqs = up.requests.lock().unwrap().clone();
+    let needy: Vec<&Value> = reqs
+        .iter()
+        .filter(|q| q["body"]["model"] == "needy-model")
+        .collect();
+    let with = needy
+        .iter()
+        .filter(|q| q["body"].to_string().contains("reasoning_content"))
+        .count();
+    assert_eq!(
+        (needy.len(), with),
+        (4, 2),
+        "each call sent as it came, then once without the field: {needy:?}"
+    );
+    let log = std::fs::read_to_string(p.root.join(".ooz/logs/proxy.log")).unwrap_or_default();
+    assert!(
+        !log.contains(&format!("localhost:{}/v1 rejects", up.port)),
+        "nothing learned"
+    );
+    println!(
+        "ok   a field the provider says is missing: tried once without it, not dropped from later calls"
+    );
+}
+
 fn prices_and_reload(p: &Project, n0: &str) {
     let fork_with = |model: &str, task: &str, extra: &[&str]| {
         let mut args = vec!["fork", n0, "--model", model, "--task", task, "-d", "-q"];
@@ -2825,6 +2869,11 @@ key_env = "LATE_KEY"
 url = "http://127.0.0.1:{upstream}/v1"
 key_env = "FAKE_UPSTREAM_KEY"
 
+# The same fake provider under another URL: what the proxy learns about one upstream stays with its URL.
+[providers.needy]
+url = "http://localhost:{upstream}/v1"
+key_env = "FAKE_UPSTREAM_KEY"
+
 [providers.pinned]
 url = "http://127.0.0.1:{upstream}/v1"
 key_env = "FAKE_UPSTREAM_KEY"
@@ -3085,6 +3134,20 @@ fn answer(mut s: TcpStream, reqs: &Mutex<Vec<Value>>) {
     } else {
         json!({"prompt_tokens": 5, "completion_tokens": 2, "cost": COST})
     };
+    // Models named needy-* answer 400 to every call, saying an assistant message lacks reasoning_content, in
+    // DeepSeek's words (its thinking mode wants it on every earlier answer).
+    if body["model"]
+        .as_str()
+        .is_some_and(|m| m.starts_with("needy"))
+    {
+        let out = r#"{"error":{"message":"Missing `reasoning_content` field in the assistant message at index 1","type":"invalid_request_error"}}"#;
+        let _ = write!(
+            s,
+            "HTTP/1.1 400 Bad Request\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{out}",
+            out.len()
+        );
+        return;
+    }
     // Models named strict-* answer 400 to reasoning_content, in Groq's words.
     if body["model"]
         .as_str()

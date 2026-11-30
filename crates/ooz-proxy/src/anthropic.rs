@@ -221,28 +221,60 @@ pub fn messages_to_chat_response(resp: &Value) -> Value {
     })
 }
 
-/// SSE lines → the JSON of each `data:` line, kept across chunks.
+/// SSE lines → the JSON of each `data:` line, kept across chunks. A line is decoded only when it is whole, so a
+/// character split between two network chunks stays whole. Every stream the proxy reads goes through it.
 #[derive(Default)]
 pub(crate) struct Sse {
-    buf: String,
+    buf: Vec<u8>,
+    /// Tool calls streamed without an `index` so far, and the `id` of the last one.
+    calls: u64,
+    last_id: String,
 }
 
 impl Sse {
     pub(crate) fn feed(&mut self, chunk: &[u8]) -> Vec<Value> {
-        self.buf.push_str(&String::from_utf8_lossy(chunk));
+        self.buf.extend_from_slice(chunk);
         let mut out = Vec::new();
-        while let Some(i) = self.buf.find('\n') {
-            let line: String = self.buf.drain(..=i).collect();
+        while let Some(i) = self.buf.iter().position(|&b| b == b'\n') {
+            let raw: Vec<u8> = self.buf.drain(..=i).collect();
+            let line = String::from_utf8_lossy(&raw);
             if let Some(d) = line.trim().strip_prefix("data:") {
                 let d = d.trim();
                 if d == "[DONE]" {
                     out.push(json!({"type": "[DONE]"}));
-                } else if let Ok(v) = serde_json::from_str::<Value>(d) {
+                } else if let Ok(mut v) = serde_json::from_str::<Value>(d) {
+                    self.number_tool_calls(&mut v);
                     out.push(v);
                 }
             }
         }
         out
+    }
+
+    /// OpenAI's stream numbers the tool calls of a Chat chunk (`index`); some compatible upstreams (versions of
+    /// Gemini's and Ollama's endpoints) leave it out, and parallel calls would run together. There a delta with a new
+    /// `id` starts the next call and one without an `id` continues the last.
+    fn number_tool_calls(&mut self, v: &mut Value) {
+        let Some(calls) = v
+            .pointer_mut("/choices/0/delta/tool_calls")
+            .and_then(Value::as_array_mut)
+        else {
+            return;
+        };
+        for tc in calls.iter_mut().filter_map(Value::as_object_mut) {
+            if tc.get("index").is_some_and(Value::is_u64) {
+                continue;
+            }
+            let id = tc.get("id").and_then(Value::as_str).unwrap_or("");
+            if self.calls == 0 || (!id.is_empty() && !self.last_id.is_empty() && id != self.last_id)
+            {
+                self.calls += 1;
+                self.last_id = id.to_string();
+            } else if self.last_id.is_empty() {
+                self.last_id = id.to_string();
+            }
+            tc.insert("index".into(), json!(self.calls - 1));
+        }
     }
 }
 
