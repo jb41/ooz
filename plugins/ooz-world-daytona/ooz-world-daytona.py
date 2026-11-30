@@ -14,7 +14,9 @@ as root. The key comes from DAYTONA_API_KEY (a project API key) in the environme
 - `freeze` with holds ["disk", "ram"] takes a Daytona snapshot (`create_snapshot`): memory, running processes and
   disk; the sandbox pauses for the capture and resumes. `restore` resumes it in new sandboxes
   (`create_from_snapshot`), processes included. Daytona refuses it for a sandbox booted from a captured image, that
-  is a copy restored from a disk-only freeze: that answers -32002.
+  is a copy restored from a disk-only freeze (every session's machine, since `ooz create` freezes only the disk):
+  then `freeze` captures the disk alone and answers holds ["disk"], and the daemon stops the session instead of
+  putting it to sleep.
 
 `[backends.daytona]` in ooz.toml arrives as `recipe.config`:
   image      a registered Daytona image (name or img_ id) to boot instead of pulling recipe.image
@@ -223,13 +225,15 @@ def freeze(p):
         try:
             snap = sbx.create_snapshot(f"ooz-ram-{tag}")
         except DaytonaError as e:
-            if getattr(e, "status_code", None) in (400, 409, 422):
-                raise RpcError(UNSUPPORTED, f"daytona cannot snapshot the memory of this sandbox: {e}")
-            raise
-        snap = v2().snapshots.get(snap.id, wait="ready", timeout=1800)
-        if snap.status != "ready":
-            raise RpcError(PROVIDER, f"daytona snapshot failed: {getattr(snap, 'error', None) or snap.status}")
-        return {"snapshot": snap.id, "holds": ["disk", "ram"]}
+            if getattr(e, "status_code", None) not in (400, 409, 422):
+                raise
+            # Refused for this sandbox (booted from a captured image): keep the disk and say so in holds.
+            print(f"daytona cannot snapshot the memory of {sbx.id}, keeping only the disk: {e}", file=sys.stderr)
+        else:
+            snap = v2().snapshots.get(snap.id, wait="ready", timeout=1800)
+            if snap.status != "ready":
+                raise RpcError(PROVIDER, f"daytona snapshot failed: {getattr(snap, 'error', None) or snap.status}")
+            return {"snapshot": snap.id, "holds": ["disk", "ram"]}
     img = sbx.capture_image(name=f"ooz-snap-{tag}")
     img = v2().images.get(img.id, wait="ready", timeout=1800)
     if img.status != "ready":

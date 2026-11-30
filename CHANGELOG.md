@@ -103,6 +103,10 @@ release, the commit and when it was built. How releases are made: docs/DECISIONS
   an error, or a machine that still answers after its `destroy`. It printed "FAIL destroy: machine is gone" and then
   "all checks passed" with exit 0, so a plugin that leaves paid machines running passed. It now checks every machine
   it made, not only the first.
+- Daytona: a session that should sleep (`sleep_after`, or its time or budget limit) is stopped with its disk instead
+  of staying open as "freeze failed". Daytona cannot snapshot the memory of a sandbox booted from a captured image,
+  which every session's machine is; the plugin answered an error, so the freeze failed every time, also on
+  `ooz stop`. It now keeps the disk and says so (`holds: ["disk"]`), which `ooz help backends` now allows.
 
 ### Security
 

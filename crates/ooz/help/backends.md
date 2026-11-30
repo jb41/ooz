@@ -133,8 +133,10 @@ Rules:
 - `spawn` starts the harness in the background. Write its output and exit code to files in the machine,
   `/var/lib/ooz/proc/<proc>.{out,err,exit}`, so they survive a disk freeze and look the same at every provider.
 - `freeze` with `holds: ["disk"]` saves the disk; the machine may keep running (the daemon destroys it next). Answer
-  -32002 for `"ram"` unless the provider can snapshot memory. `keep: true` (a fork of a live agent) says the daemon
-  goes on using the machine: a provider whose snapshot pauses or stops the source resumes it before answering.
+  -32002 for `"ram"` unless the provider can snapshot memory. When it can in general but not this machine, save the
+  disk and answer `holds: ["disk"]`: the daemon then stops the session instead of putting it to sleep. `keep: true`
+  (a fork of a live agent) says the daemon goes on using the machine: a provider whose snapshot pauses or stops the
+  source resumes it before answering.
 - `meta` (`purpose`: create, session or judge; `session`; `node`; `name`) only helps people find machines at the
   provider (names, labels). Never depend on it.
 - The daemon may run several copies of the plugin at once, one per call in flight, and sends each copy one call at a
