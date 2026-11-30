@@ -8,3 +8,9 @@ __pycache__/
 demo/run-*/
 # Local state of coding agents (CLAUDE.md is the shared part)
 .claude/
+
+# The maintainer's working notes: the detailed backlog, milestone plans and research (docs/ROADMAP.md is public)
+docs/BACKLOG.md
+docs/M1.md
+docs/M2.md
+docs/research/

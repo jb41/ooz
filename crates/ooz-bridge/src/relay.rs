@@ -1,4 +1,4 @@
-//! `ooz-bridge relay`: the harness's model address, on localhost inside the machine (docs/M2.md, step 2).
+//! `ooz-bridge relay`: the harness's model address, on localhost inside the machine (docs/DECISIONS.md, "in-machine relay").
 //!
 //! The daemon starts it before the harness and points `OPENAI_BASE_URL` at it. Each request is forwarded to the ooz
 //! proxy with the current session's token, read from `/run/ooz/session.json` at every request: after a wake from a

@@ -149,6 +149,7 @@ there). Inside a machine, `ooz-bridge --skill` teaches an agent how to work with
 | [docs/SUPPORT.md](docs/SUPPORT.md) | providers, backends and harnesses, and what passed on real accounts |
 | [docs/MODULES.md](docs/MODULES.md) | binaries and crates |
 | [docs/DECISIONS.md](docs/DECISIONS.md) | design decisions and why they were made |
+| [docs/ROADMAP.md](docs/ROADMAP.md) | what comes next |
 | [examples/](examples/) | `csvsum` (a small task with hidden tests) and `c4` (a Connect Four race kit, with results) |
 | [CHANGELOG.md](CHANGELOG.md) | what changed in each release |
 

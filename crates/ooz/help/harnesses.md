@@ -102,8 +102,8 @@ ooz run pi --task "…"
 ## Built in: `hermes`
 
 Hermes Agent (Nous Research) 0.23.4, a daemon harness: `hermes gateway run` keeps running and decides by itself when
-to call the model, so a session lasts until `ooz stop`, the time limit or the budget (milestone 2 adds sleeping with
-the machine's memory and waking: docs/M2.md). Installed with Hermes's official installer, pinned to the release's
+to call the model, so a session lasts until `ooz stop`, the time limit or the budget (on a backend that keeps memory it
+sleeps with the machine's memory when it is quiet and wakes on its jobs and messages). Installed with Hermes's official installer, pinned to the release's
 commit, into `/root/.hermes`; `git` and `curl` are installed first when the image lacks them (Debian-based images).
 
 - the model: Hermes's custom OpenAI endpoint at `OPENAI_BASE_URL` (the relay) with `OPENAI_API_KEY`, the model name

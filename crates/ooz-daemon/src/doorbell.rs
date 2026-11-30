@@ -1,4 +1,4 @@
-//! The doorbell (docs/M2.md, step 7). A message to an agent (`to` = `@label`) whose harness has a channel (`deliver`)
+//! The doorbell (docs/DECISIONS.md, "Alarm, doorbell, messages"). A message to an agent (`to` = `@label`) whose harness has a channel (`deliver`)
 //! reaches the running harness: the ooz store is the agent's mailbox, so the message waits there whatever the machine
 //! does. An awake agent gets it at once; a sleeping one (its label on a node that holds memory) wakes 30 s after the
 //! first message, with every message that came meanwhile; a stopped one keeps its messages until someone runs it.

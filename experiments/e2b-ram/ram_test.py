@@ -23,7 +23,7 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 
-ENV_FILE = os.environ.get("OOZ_ENV_FILE", os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../../.env"))
+ENV_FILE = os.environ.get("OOZ_ENV_FILE", os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../.env"))
 if "E2B_API_KEY" not in os.environ:  # the key from ooz's .env, never printed
     for line in open(ENV_FILE):
         if line.startswith("E2B_API_KEY="):

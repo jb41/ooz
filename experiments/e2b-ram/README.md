@@ -3,7 +3,7 @@
 Standalone scripts that check what milestone 2 builds on: freezing a running E2B machine with its memory and waking
 it later. They call the E2B SDK directly (the same calls `ooz-world-e2b.py` makes for `freeze` with
 `holds: ["disk", "ram"]` and for `restore`), not through the daemon. Results and what they mean:
-[docs/DECISIONS.md](../../../docs/DECISIONS.md), "RAM freeze on E2B works".
+[docs/DECISIONS.md](../../docs/DECISIONS.md), "RAM freeze on E2B works".
 
 The E2B key comes from `E2B_API_KEY` in the environment, else from the repo's `.env` (`OOZ_ENV_FILE` points
 elsewhere); it is never printed. Results land in the current directory. Each run costs cents and kills every machine
@@ -32,7 +32,7 @@ ln -s ~/code/ooz/.env .env
 export OOZ_BRIDGE_DIR=$PWD/bridge
 bin/ooz up -d && bin/ooz create --label hermes-1 && bin/ooz run hermes-1 -d
 bin/ooz ps --json        # the session's "sandbox" is the SANDBOX argument
-uv run --script ~/code/ooz/plugins/ooz-world-e2b/ram-tests/hermes_ram.py SANDBOX /tmp/hermes-run
+uv run --script ~/code/ooz/experiments/e2b-ram/hermes_ram.py SANDBOX /tmp/hermes-run
 bin/ooz stop SESSION && bin/ooz wait SESSION && bin/ooz down
 ```
 

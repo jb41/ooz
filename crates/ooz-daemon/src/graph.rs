@@ -1,4 +1,4 @@
-//! Graph reads for agents (docs/BACKLOG.md, Swarm, "Graph reads for agents in ooz-bridge"): what was tried, by whom,
+//! Graph reads for agents: what was tried, by whom,
 //! how it scored and what the agent said last, read with the session token. "The agent forgets; the graph does not":
 //! a swarm gets a shared memory of its own work without an orchestrator. Read only, over the whole project.
 

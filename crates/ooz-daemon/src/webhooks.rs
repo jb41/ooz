@@ -1,4 +1,4 @@
-//! Webhooks (docs/M2.md, step 8): a URL that rings one agent from anywhere. `POST /v1/hooks/<token>` with the message
+//! Webhooks (docs/DECISIONS.md, "Alarm, doorbell, messages"): a URL that rings one agent from anywhere. `POST /v1/hooks/<token>` with the message
 //! as its body writes an ordinary message to the agent's label (`by: webhook:<name>`, `via: webhook`), so the doorbell
 //! delivers it like any other: at once to an awake agent with a channel, after the merge window to a sleeping one.
 //! A person makes one with `ooz webhook create`, an agent for itself with `ooz-bridge webhook create`. The token is

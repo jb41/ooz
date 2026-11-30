@@ -1,5 +1,5 @@
 #!/bin/sh
-# Milestone 2, end to end on E2B (docs/M2.md, "Definition of done"): Hermes, an agent that runs all the time, sleeps
+# Milestone 2, end to end on E2B: Hermes, an agent that runs all the time, sleeps
 # with its memory when quiet, wakes 90 s before its own scheduled job, wakes for a message and for a webhook, and is
 # forked into two copies of the same process. The same steps by hand: docs/WALKTHROUGH.md.
 #

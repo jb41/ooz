@@ -1,4 +1,4 @@
-//! The alarm (docs/M2.md, step 6). When an agent goes to sleep, the daemon reads the machine's timers (the user
+//! The alarm (docs/DECISIONS.md, "Alarm, doorbell, messages"). When an agent goes to sleep, the daemon reads the machine's timers (the user
 //! crontabs, the harness's own scheduled jobs through its `wake_at` command) and the time the agent asked for (`ooz-bridge sleep --until`), writes a `wake`
 //! note on the sleeping node for the earliest, and at that time starts a session from the node: the agent wakes.
 //! A job wakes it 90 s early, because cron needs up to a minute after a wake (DECISIONS.md, "RAM freeze on E2B works").

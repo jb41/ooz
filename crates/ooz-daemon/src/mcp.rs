@@ -1,4 +1,4 @@
-//! The daemon's MCP endpoint (BACKLOG "Remote MCP", agreed 2026-11-19; built 2026-11-26): `POST /mcp` with the session
+//! The daemon's MCP endpoint (built 2026-11-26, `ooz help mcp`): `POST /mcp` with the session
 //! token, MCP over Streamable HTTP, stateless, JSON answers. Its tools are the agent's reads and posts that
 //! `ooz-bridge` has (whoami, channels, read, inbox, post, lineage, children, leaves, verdict, cat, webhooks), served by
 //! the very handlers of `/v1/bridge/*`, so the two can never differ. `fork` and `sleep` stay in `ooz-bridge`: they

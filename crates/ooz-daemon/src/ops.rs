@@ -470,7 +470,7 @@ pub async fn fork(app: &Arc<App>, node_id: &str, req: ForkReq) -> ApiResult<Valu
     Ok(out)
 }
 
-/// A fork from inside a running machine (`ooz-bridge fork`, M2.md step 9): freeze it with its memory while it goes
+/// A fork from inside a running machine (`ooz-bridge fork`): freeze it with its memory while it goes
 /// on, write a node for that moment, and start n copies from it, each a session with its own token. Answers first and
 /// freezes a second later, because the freeze cuts the machine's connections, the call that asked for it too
 /// (DECISIONS.md, "RAM freeze on E2B works").
@@ -1128,7 +1128,7 @@ async fn resume(
     Ok(proc)
 }
 
-/// The model relay in every machine (`ooz-bridge relay`, docs/M2.md step 2): the harness's model address.
+/// The model relay in every machine (`ooz-bridge relay`): the harness's model address.
 const RELAY_URL: &str = "http://127.0.0.1:7779/v1";
 
 /// Start the relay and wait until it listens. A machine whose bridge has no relay (a node made before it, or no
@@ -1472,7 +1472,7 @@ async fn monitor(
         l.proc = Some(proc.clone());
     }
     // A harness that keeps running (`sleep_after`) sleeps with its memory when it is quiet, and its time and budget
-    // limits put it to sleep instead of stopping it, on backends that keep memory (docs/M2.md, step 5).
+    // limits put it to sleep instead of stopping it, on backends that keep memory.
     let quiet_after = node.harness.sleep_after_s;
     let can_sleep =
         quiet_after.is_some() && pool.caps().await.is_ok_and(|c| c["ram_snapshot"] == true);

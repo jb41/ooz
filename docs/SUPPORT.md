@@ -87,7 +87,7 @@ copies, the counter keeps going in both.
 
 ## Harnesses
 
-A harness counts as done when real sessions pass with it (docs/BACKLOG.md), now `ooz harness test NAME`
+A harness counts as done when real sessions pass with it, now `ooz harness test NAME`
 (`ooz help harnesses`). On 2026-11-26, every built-in harness on DeepSeek V4.1 Flash via OpenRouter:
 
 | harness | Docker | E2B |
@@ -113,7 +113,7 @@ Earlier checks by hand, on Docker:
 | harness | model | what passed |
 |---|---|---|
 | `mini-swe-agent` | many (table above) | one-shot tasks, judged; the races (examples/c4) |
-| `hermes` | DeepSeek V4.1 Flash (OpenRouter) | runs, sleeps with memory, wakes on alarm, message and webhook, answers, forks (docs/M2.md; also on E2B) |
+| `hermes` | DeepSeek V4.1 Flash (OpenRouter) | runs, sleeps with memory, wakes on alarm, message and webhook, answers, forks (also on E2B) |
 | `claude-code` | `anthropic/claude-haiku-5-5` | 2026-11-26: a task with a file and a command (5 calls, $0.0035, 4 of 5 calls read ~18k tokens from the cache; Claude Code's own cost figure matched ooz's to the cent); approvals off writes the file, `CLAUDE_PERMISSION_MODE=default` refuses it |
 | `claude-code` | `anthropic/claude-opus-5-5` | 2026-11-26: the c4 task (examples/c4), ended by itself in 7.6 min, 19 calls, $0.52, the judge scored 0.6734 ± 0.045 (mini on Opus: 0.7719 ± 0.041, $0.51) |
 | `codex` | `openrouter/deepseek/deepseek-v4.1-flash-1017` | 2026-11-26: a shell script, run, and `ooz-bridge whoami` from inside, through `/v1/responses` translated to OpenAI Chat (2 calls, $0.0009) |

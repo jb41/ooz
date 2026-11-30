@@ -1,4 +1,4 @@
-//! The daemon's HTTP API described once (Michał 2026-11-24, BACKLOG "Remote MCP"): every operation with its
+//! The daemon's HTTP API described once (Michał 2026-11-24): every operation with its
 //! parameters, its body, the key it needs and what it returns. From this table come the OpenAPI 3.1 document
 //! (`ooz schema`, like herdr-core's `hc schema`), the reference in docs/API.md and the MCP tools (`/mcp`), so the three
 //! never drift apart; a test checks that every route in api.rs is here and nothing else.

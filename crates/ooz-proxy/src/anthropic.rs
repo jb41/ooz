@@ -1,4 +1,4 @@
-//! Anthropic's Messages API, both ways (docs/BACKLOG.md, "Anthropic's native Messages API in the proxy").
+//! Anthropic's Messages API, both ways.
 //!
 //! Upstream: a harness that speaks OpenAI Chat on a route whose provider speaks Messages (`api = "anthropic-messages"`,
 //! the built-in `anthropic`): the request becomes a Messages request (with prompt caching), the answer and its stream

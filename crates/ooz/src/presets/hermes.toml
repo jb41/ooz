@@ -8,7 +8,7 @@ latest = "github:NousResearch/hermes-agent" # where `ooz harness outdated` looks
 version = "0.23.4"
 install = '''command -v git >/dev/null && command -v curl >/dev/null || { apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends git curl ca-certificates >/dev/null; }; C=$(git ls-remote https://github.com/NousResearch/hermes-agent "refs/tags/v$OOZ_HARNESS_VERSION^{}" "refs/tags/v$OOZ_HARNESS_VERSION" | sort -r -k2 | head -1 | cut -f1); [ -n "$C" ] || { echo "Hermes has no release v$OOZ_HARNESS_VERSION" >&2; exit 1; }; cd /root && curl -fsSL "https://raw.githubusercontent.com/NousResearch/hermes-agent/$C/scripts/install.sh" | HOME=/root bash -s -- --non-interactive --commit "$C" > /var/log/hermes-install.log 2>&1 || { tail -40 /var/log/hermes-install.log; exit 1; }'''
 command = "sh /opt/ooz/hermes-start.sh"
-# It keeps running: after 5 quiet minutes ooz puts it to sleep with the machine's memory (docs/M2.md).
+# It keeps running: after 5 quiet minutes ooz puts it to sleep with the machine's memory.
 sleep_after = "5m"
 # Its channel: a message to the agent goes to Hermes's API server through this script, run with the Python Hermes
 # installs for itself (else the image's python3), and its answer comes back as a reply.

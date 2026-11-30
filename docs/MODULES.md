@@ -26,8 +26,6 @@ Map: [map/map.html](map/map.html) (open it in a browser).
 | `ooz-proxy` | library | the proxy: OpenAI Chat pass-through, token check, call reports |
 | `ooz-bridge` | binary | agent tools in the machine; small static Linux binary (musl) |
 
-Python package `ooz` (PyO3): a daemon API client for rules and scripts.
-
 ## Project directory
 
 | path | what |

@@ -353,7 +353,7 @@ from the records. First implementation: a directory with JSONL files and `blobs/
 
 ## 7. Milestone 1: part A for real
 
-Full plan, definition of done, build order and costs: [M1.md](M1.md).
+
 
 - **In scope:** one binary `ooz`: the daemon with a file-backed store, the proxy (OpenAI Chat, session tokens, budget,
   call recording) and the CLI (`init`, `up`, `down`, `logs`, `status`, `create`, `run`, `fork`, `stop`, `wait`,

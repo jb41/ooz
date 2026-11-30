@@ -1,4 +1,4 @@
-//! Telemetry, step 1 (BACKLOG "Telemetry: where time, tokens and money go"): where a session's time, tokens and money
+//! Telemetry, step 1 (the next steps: docs/ROADMAP.md): where a session's time, tokens and money
 //! went, from what is recorded already. Each model call leaves one response entry whose `data` holds the call's
 //! `latency_ms`, `ttft_ms`, usage and cost (the proxy measures them), and whose ID's time is when the call ended; the
 //! session's start and stop records give its wall time. Computed when asked, nothing new is stored.

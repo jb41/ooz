@@ -1059,7 +1059,7 @@ fn error_kinds(p: &Project, n0: &str) {
 }
 
 /// A freeze that fails is tried again; one that keeps failing keeps the machine and the open session, and `ooz stop`
-/// tries again, so the agent's work is not lost (M2.md, step 1).
+/// tries again, so the agent's work is not lost.
 /// A fork whose copies cannot all start (one restore fails, as on a provider's quota): the other runs and its ID
 /// prints, the error goes to stderr, the exit code is 8 (failed).
 fn fork_partial(p: &Project, n0: &str) {
@@ -1224,7 +1224,7 @@ fn freeze_failures(p: &Project, n0: &str) {
 }
 
 /// `ooz sleep` freezes the machine's memory too, and a session from that node wakes the same process where it stopped
-/// (M2.md step 4). The fake world keeps "memory" by stopping the machine's processes and moving the machine.
+///. The fake world keeps "memory" by stopping the machine's processes and moving the machine.
 /// `--harness NAME@VERSION`: the session gets OOZ_HARNESS_VERSION (what presets install from); a version that could
 /// reach a shell as something else is refused.
 fn harness_versions(p: &Project, n0: &str) {
@@ -1359,7 +1359,7 @@ fn sleep_and_wake(p: &Project, n0: &str) {
 }
 
 /// A harness that keeps running (`sleep_after`) sleeps by itself when quiet; `/run/ooz/stay-awake` keeps it awake; its
-/// time limit puts it to sleep instead of stopping it (M2.md, step 5).
+/// time limit puts it to sleep instead of stopping it.
 fn quiet_sleep(p: &Project, n0: &str) {
     let forever = "while true; do sleep 0.2; done";
     let s = p.ok(&[
@@ -1431,7 +1431,7 @@ fn quiet_sleep(p: &Project, n0: &str) {
     );
 }
 
-/// The alarm (M2.md, step 6): a sleeping agent wakes 90 s before its earliest job (a Hermes job in jobs.json here) or
+/// The alarm: a sleeping agent wakes 90 s before its earliest job (a Hermes job in jobs.json here) or
 /// at the time it asked for (`POST /v1/bridge/sleep`, what `ooz-bridge sleep --until` sends); a daemon restart keeps a
 /// pending alarm; `ooz run` before the alarm wakes it and drops the alarm.
 fn alarm(p: &Project, n0: &str) {
@@ -1548,7 +1548,7 @@ fn alarm(p: &Project, n0: &str) {
     );
 }
 
-/// The doorbell (M2.md, step 7): a message to an agent whose harness has a channel (`deliver`) reaches the running
+/// The doorbell: a message to an agent whose harness has a channel (`deliver`) reaches the running
 /// harness and its answer comes back as a reply; a sleeping agent wakes for its messages after the merge window, once
 /// for all of them, also after a daemon restart; a failed delivery answers with the error; an agent without a channel
 /// answers nothing.
@@ -1746,7 +1746,7 @@ fn curl(url: &str, body: &str, json_type: bool) -> (u16, Value) {
     )
 }
 
-/// Webhooks (M2.md, step 8): a URL rings an agent like `ooz post`; a person makes one with `ooz webhook create`, the
+/// Webhooks: a URL rings an agent like `ooz post`; a person makes one with `ooz webhook create`, the
 /// agent its own with `ooz-bridge webhook create`; limits, removal, expiry and a restart.
 fn webhooks(p: &Project) {
     let answer_to = |id: &str| -> Value {
@@ -1886,7 +1886,7 @@ fn webhooks(p: &Project) {
     );
 }
 
-/// Forks of a live agent (M2.md, step 9): the agent copies itself from inside (`ooz-bridge fork -n 2 --label self`)
+/// Forks of a live agent: the agent copies itself from inside (`ooz-bridge fork -n 2 --label self`)
 /// and goes on; `ooz fork <sleeping agent> -n 2 --label hx` makes two agents of the same process. Each copy has its
 /// own label and answers its own messages. (The fake world cannot clone a process: copies after the first start the
 /// harness's command again; E2B copies the process itself.)
@@ -2012,7 +2012,7 @@ fn forks(p: &Project) {
     );
 }
 
-/// Graph reads for agents (BACKLOG.md, Swarm): from inside its machine an agent reads its siblings (`children`), the
+/// Graph reads for agents: from inside its machine an agent reads its siblings (`children`), the
 /// best results (`leaves`), the path to a node (`lineage`), a verdict and a file from another node's disk (`cat`).
 fn graph_reads(p: &Project) {
     let file = format!("{}:/opt/ooz/bin/ooz-bridge", native_bridge().display());

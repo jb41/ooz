@@ -1,7 +1,7 @@
 # Contributing to ooz
 
 Thanks for looking. ooz is young and moves fast, so for anything bigger than a fix, open an issue first and say what
-you want to change and why; it saves both of us a rewrite.
+you want to change and why; it saves both of us a rewrite. What is planned: [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## Build
 

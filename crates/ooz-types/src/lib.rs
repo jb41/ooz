@@ -144,12 +144,12 @@ pub struct Harness {
     pub sleep_after_s: Option<u64>,
     /// How a message reaches the running harness: a shell command run in the machine for each message, the text on
     /// stdin, `OOZ_MSG_ID`, `OOZ_MSG_FROM`, `OOZ_MSG_THREAD` in its environment, the answer on stdout. With it, a
-    /// message to the agent wakes it (M2.md, step 7).
+    /// message to the agent wakes it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deliver: Option<String>,
     /// When the harness's own scheduled jobs run: a shell command run in the machine just before it sleeps, printing
     /// one line per job, `TIME [what]` (RFC 3339, Unix seconds or milliseconds, or a local time without a zone). The
-    /// alarm wakes the agent 90 s before the earliest (M2.md, step 6).
+    /// alarm wakes the agent 90 s before the earliest.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wake_at: Option<String>,
     /// Give the harness the daemon's MCP endpoint (`OOZ_MCP_URL`): the agent's reads and posts as MCP tools.

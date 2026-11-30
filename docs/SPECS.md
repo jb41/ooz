@@ -150,7 +150,7 @@ workdir replace, setup and files add).
 | DeepSeek via OpenRouter | `openrouter/deepseek/deepseek-v4.1-flash-1017` |
 | Qwen on a local llama.cpp | `local/local-qwen` with `[providers.local]` |
 | GLM via Together | `together/<name in Together's catalog>` |
-| Sonnet from Anthropic | `anthropic/claude-sonnet-5-5` (through Anthropic's OpenAI-compatible endpoint until the proxy speaks Anthropic, see BACKLOG.md) |
+| Sonnet from Anthropic | `anthropic/claude-sonnet-5-5` (Anthropic's own Messages API) |
 
 The node stores the resolved route (provider, URL, model name, name of the key variable), never the key.
 

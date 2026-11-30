@@ -9,6 +9,7 @@ release, the commit and when it was built. How releases are made: docs/DECISIONS
 ### Added
 
 - ooz is licensed under the Apache License 2.0 (LICENSE).
+- docs/ROADMAP.md: what comes next. The E2B memory experiments moved to experiments/e2b-ram.
 - Harness versions like image tags: `[harnesses.NAME] version = "…"` or `ooz create --harness NAME@VERSION` installs
   another version of a built-in harness (its install reads `OOZ_HARNESS_VERSION`); `ooz harness outdated` compares
   each pinned version with the newest release.
@@ -207,7 +208,7 @@ real sessions.
 ## 0.3.0 (2026-11-26)
 
 Milestone 2: an agent that runs all the time (Hermes) sleeps with its memory when quiet, wakes on its own jobs, on
-messages and on webhooks, and is forked while alive (docs/M2.md).
+messages and on webhooks, and is forked while alive (docs/DECISIONS.md, "Alarm, doorbell, messages").
 
 ### Added
 

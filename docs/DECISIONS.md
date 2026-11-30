@@ -214,7 +214,7 @@ lines between them. The node is what matters most.
   - Answers through a channel wake no one, so two agents with channels never answer each other forever.
   - A stopped agent (`ooz stop`: its label on a node that holds only the disk) is not woken by messages: stop means
     stop, like a stopped container; it keeps them until it runs again.
-  - The merge window stays a fixed 30 s for now (configurable later: BACKLOG.md "Waking agents").
+  - The merge window stays a fixed 30 s for now (configurable later: ROADMAP.md, "Waking agents").
 - "Dreaming" (offline memory cleanup) is a plain rule on the store; a separate research topic, for later.
 
 ## Judge
@@ -238,7 +238,7 @@ Copies judged separately should not share channels.
 | daemon and proxy in milestone 1 | on the Mac, reachable from machines through a tunnel (e.g. Cloudflare Tunnel); a server only when someone outside the team starts using it |
 | projects | to start, one store = one project |
 | child budget for `fork_self` | comes out of the parent's pool |
-| in-machine relay | not in milestone 1: the one-shot harness got the proxy address and the session token directly as its API key (`OPENAI_BASE_URL`, `OPENAI_API_KEY`). Built 2026-11-25 (M2.md step 2): `ooz-bridge relay` runs in every machine, `OPENAI_BASE_URL` points at it, and it puts the current session's token (from `/run/ooz/session.json`) on every call, so a process woken or forked from memory uses its new session's token |
+| in-machine relay | not in milestone 1: the one-shot harness got the proxy address and the session token directly as its API key (`OPENAI_BASE_URL`, `OPENAI_API_KEY`). Built 2026-11-25: `ooz-bridge relay` runs in every machine, `OPENAI_BASE_URL` points at it, and it puts the current session's token (from `/run/ooz/session.json`) on every call, so a process woken or forked from memory uses its new session's token |
 | proxy → daemon | the proxy sends the full request with the response; the daemon assigns the conversation |
 
 ## One binary, project file, models, variables (Michał, 2026-11-18/19)
@@ -392,12 +392,12 @@ What it means for milestone 2:
   internal timers, which come late by exactly the time asleep. A harness that schedules "in one hour" by itself and
   then sleeps 8 hours fires one hour after it wakes.
 - **Every freeze drops the machine's open TCP connections, the source's too.** A snapshot and a fork pause the running
-  source briefly (M1.md saw the same for disk snapshots). The failure is fast (a few ms, "remote end closed
+  source briefly (milestone 1 saw the same for disk snapshots). The failure is fast (a few ms, "remote end closed
   connection") and the next connection works at once; nothing hangs until a timeout. So the daemon freezes only at a
   quiet moment (no calls in flight), as planned, and `ooz-bridge relay` owns the machine's connection to the proxy:
   it reconnects after a wake and retries a call cut by a freeze, so the harness, which talks to the relay over
   localhost inside the machine, does not see the drop (a loopback connection survives a freeze: see the cron test
-  below). For a fork of a live agent (M2.md, step 9): on E2B the freeze also cuts the `ooz-bridge fork` call that asked for it, so
+  below). For a fork of a live agent: on E2B the freeze also cuts the `ooz-bridge fork` call that asked for it, so
   the daemon answers first and freezes after.
 - **Copies are identical in memory.** The same secret in all four copies, so every copy holds its parent's session
   token: the relay with a new token per copy is required, as planned.
@@ -410,7 +410,7 @@ What it means for milestone 2:
 
 ### Cron, Hermes and E2B's limits (tested the same day)
 
-The scripts and the Hermes test project: `plugins/ooz-world-e2b/ram-tests/` (README there).
+The scripts and the Hermes test project: `experiments/e2b-ram/` (README there).
 
 **Cron inside the machine after waking** (`ram_cron.py`; Debian 12, cron 3.0pl1-162). One snapshot, taken right
 after cron's minute check; copies woken later, each a little before a job:
