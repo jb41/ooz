@@ -1,4 +1,4 @@
-{"version": 2, "width": 120, "height": 30, "timestamp": 1795793052, "env": {"SHELL": "/bin/zsh", "TERM": "xterm-256color"}}
+{"version": 2, "width": 124, "height": 30, "timestamp": 1795793052, "env": {"SHELL": "/bin/zsh", "TERM": "xterm-256color"}}
 [0.9, "o", "\u001b[1;32m$\u001b[0m "]
 [0.932, "o", "o"]
 [0.964, "o", "o"]

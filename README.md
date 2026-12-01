@@ -4,8 +4,8 @@ Freeze, fork and wake AI agents. Run many of them side by side, keep every step 
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/media/fork-judge-dark.svg">
-    <img alt="An agent runs, its machine is forked into four harnesses on the same model, a judge scores each copy, the best one goes on" src="docs/media/fork-judge-light.svg" width="800">
+    <source media="(prefers-color-scheme: dark)" srcset="docs/media/fork-judge-dark.gif">
+    <img alt="An agent runs, its machine is forked into four harnesses on the same model, a judge scores each copy, the best one goes on" src="docs/media/fork-judge-light.gif" width="800">
   </picture>
 </p>
 
@@ -38,8 +38,8 @@ ooz history start                         # what the agent and the model said
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/media/agent-life-dark.svg">
-    <img alt="An agent that keeps running works, sleeps with its memory frozen, wakes on a message, answers, and forks into two copies" src="docs/media/agent-life-light.svg" width="800">
+    <source media="(prefers-color-scheme: dark)" srcset="docs/media/agent-life-dark.gif">
+    <img alt="An agent that keeps running works, sleeps with its memory frozen, wakes on a message, answers, and forks into two copies" src="docs/media/agent-life-light.gif" width="800">
   </picture>
 </p>
 
@@ -79,7 +79,7 @@ ooz down
 The harness race of [examples/c4](examples/c4/README.md), the same model in four harnesses, from the terminal (sped up; the output is from the real run):
 
 <p align="center">
-  <img alt="A terminal: twelve agents forked from four start nodes, judged, and the leaderboard with each bot's harness" src="docs/media/terminal.svg" width="900">
+  <img alt="A terminal: twelve agents forked from four start nodes, judged, and the leaderboard with each bot's harness" src="docs/media/terminal.gif" width="900">
 </p>
 
 `ooz init` writes a commented `ooz.toml` for a project of your own. [docs/WALKTHROUGH.md](docs/WALKTHROUGH.md) goes through a whole run by hand, from one terminal per component.

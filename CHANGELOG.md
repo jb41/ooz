@@ -6,6 +6,11 @@ release, the commit and when it was built. How releases are made: docs/DECISIONS
 
 ## Unreleased
 
+### Changed
+
+- The README's animations are GIFs (GitHub's app did not play the animated SVGs, and Safari played them
+  slowly); `docs/media/build.py` makes them from the drawings and the recording.
+
 ### Removed
 
 - docs/PLUGIN_PROTOCOL.md, which only pointed at `ooz help backends`, where the protocol lives.
