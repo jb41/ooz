@@ -887,27 +887,387 @@ pub struct SessionOpts {
     pub rm: bool,
 }
 
-/// A node's disk, or why it has none: it ran with `--rm`, so its machine was destroyed without a freeze. Everything
-/// that restores a node (a session, judge, diff, cat) asks here first.
-pub(crate) fn disk_of(node: &Node) -> Result<WorldRef, String> {
-    match &node.world {
-        Some(w) => Ok(w.clone()),
-        None if node.data.get("rm") == Some(&json!(true)) => {
-            Err("it ran with --rm, so its machine was destroyed without a freeze".into())
-        }
-        None => Err("it has none".into()),
+/// The last `disk` note on a node: its snapshot was removed (`ooz rm`, `ooz prune`) or found gone at the backend.
+fn disk_note<'a>(st: &'a ooz_store::Store, node: &str) -> Option<&'a Note> {
+    st.notes_of(node)
+        .into_iter()
+        .rev()
+        .find(|n| n.kind == "disk")
+}
+
+/// A node's disk, or why it has none, as `(state, why)`: `none` (it ran with `--rm`, so its machine was destroyed
+/// without a freeze), `removed` (`ooz rm` or `ooz prune` deleted its snapshot), `gone` (the backend no longer had it
+/// when something restored it). Everything that restores a node (a session, judge, diff, cat) asks here first.
+pub(crate) fn disk_of(
+    st: &ooz_store::Store,
+    node: &Node,
+) -> Result<WorldRef, (&'static str, String)> {
+    let Some(w) = &node.world else {
+        return Err(if node.data.get("rm") == Some(&json!(true)) {
+            (
+                "none",
+                "it ran with --rm, so its machine was destroyed without a freeze".into(),
+            )
+        } else {
+            ("none", "it has none".into())
+        });
+    };
+    if let Some(n) = disk_note(st, &node.id) {
+        let how = n.data.get("how").and_then(Value::as_str).unwrap_or("?");
+        let at = crate::graph::rfc3339_of(&n.id).unwrap_or_default();
+        return Err(
+            if n.data.get("state").and_then(Value::as_str) == Some("gone") {
+                (
+                    "gone",
+                    format!(
+                        "it is gone at the backend {} (found by {how}, {at}): deleted outside ooz",
+                        w.backend
+                    ),
+                )
+            } else {
+                ("removed", format!("removed by {how}, {at}"))
+            },
+        );
+    }
+    Ok(w.clone())
+}
+
+/// What `ooz ls` and `ooz show` print about a node's disk: null when it has one, else `{state, why}`.
+pub(crate) fn disk_view(st: &ooz_store::Store, node: &Node) -> Value {
+    match disk_of(st, node) {
+        Ok(_) => Value::Null,
+        Err((state, why)) => json!({"state": state, "why": why}),
     }
 }
 
+fn no_disk(node: &str, why: &str) -> ApiError {
+    ApiError::new(
+        axum::http::StatusCode::CONFLICT,
+        "conflict",
+        format!("node {node} has no disk: {why}"),
+    )
+}
+
 /// `disk_of` as the API's answer: conflict (exit 7) with the reason.
-pub(crate) fn need_disk(node: &Node) -> ApiResult<WorldRef> {
-    disk_of(node).map_err(|why| {
-        ApiError::new(
+pub(crate) fn need_disk(app: &App, node: &Node) -> ApiResult<WorldRef> {
+    let st = app.store.lock().unwrap_or_else(|e| e.into_inner());
+    disk_of(&st, node).map_err(|(_, why)| no_disk(&node.id, &why))
+}
+
+/// Restore copies of a node's disk. A snapshot the backend no longer has (-32001: deleted in its console, a plan's
+/// limit, its retention) is noted on every node that uses it, so `ooz ls` and `ooz show` say so from then on and the
+/// error says what happened.
+pub(crate) async fn restore_node(
+    app: &App,
+    pool: &Pool,
+    node: &Node,
+    world: &WorldRef,
+    n: usize,
+    meta: &Value,
+    how: &str,
+) -> ApiResult<Vec<String>> {
+    match pool.restore(&world.snapshot, n, meta).await {
+        Ok(lives) => Ok(lives),
+        Err(crate::plugin::PluginError::Rpc { code, message })
+            if code == crate::plugin::NOT_FOUND =>
+        {
+            let marked = mark_disk(app, world, "gone", how, "daemon", None, false);
+            tracing::warn!(
+                "snapshot {} of node {} is gone at the backend {} ({message}); noted on {} node(s)",
+                world.snapshot,
+                node.id,
+                world.backend,
+                marked.len()
+            );
+            Err(no_disk(
+                &node.id,
+                &format!(
+                    "it is gone at the backend {} ({message}): deleted outside ooz. ooz noted it on the node \
+                     (`ooz show {}`)",
+                    world.backend, node.id
+                ),
+            ))
+        }
+        Err(e) => Err(e.into()),
+    }
+}
+
+/// Write a `disk` note (`state`: removed or gone) on the nodes that use this snapshot and still have their disk, or
+/// only on `only`. Returns the nodes noted.
+fn mark_disk(
+    app: &App,
+    world: &WorldRef,
+    state: &str,
+    how: &str,
+    by: &str,
+    only: Option<&str>,
+    deleted: bool,
+) -> Vec<String> {
+    let ids: Vec<String> = {
+        let st = app.store.lock().unwrap_or_else(|e| e.into_inner());
+        st.scan(Some(ooz_types::Kind::Node), None)
+            .filter_map(|r| match r {
+                Record::Node(n) => Some(n.as_ref()),
+                _ => None,
+            })
+            .filter(|n| only.is_none_or(|o| o == n.id))
+            .filter(|n| {
+                n.world
+                    .as_ref()
+                    .is_some_and(|w| w.backend == world.backend && w.snapshot == world.snapshot)
+                    && disk_note(&st, &n.id).is_none()
+            })
+            .map(|n| n.id.clone())
+            .collect()
+    };
+    for id in &ids {
+        let note = Note {
+            id: new_id(),
+            by: by.into(),
+            node: Some(id.clone()),
+            kind: "disk".into(),
+            data: obj(json!({"state": state, "how": how, "backend": world.backend,
+                             "snapshot": world.snapshot, "deleted": deleted})),
+        };
+        if let Err(e) = app.append(Record::Note(note)) {
+            tracing::error!("cannot note the disk of node {id}: {}", e.message);
+        }
+    }
+    ids
+}
+
+/// The other nodes that use a node's snapshot and still have their disk (a fork node shares its parent's).
+fn sharing(st: &ooz_store::Store, node: &Node, world: &WorldRef) -> Vec<String> {
+    st.scan(Some(ooz_types::Kind::Node), None)
+        .filter_map(|r| match r {
+            Record::Node(n) => Some(n.as_ref()),
+            _ => None,
+        })
+        .filter(|n| {
+            n.id != node.id
+                && disk_of(st, n)
+                    .is_ok_and(|w| w.backend == world.backend && w.snapshot == world.snapshot)
+        })
+        .map(|n| n.id.clone())
+        .collect()
+}
+
+/// `ooz rm NODE`, like `docker rmi`: delete a node's snapshot at the backend; its record stays, marked "disk removed".
+/// A snapshot other nodes still use (a fork node shares its parent's) stays at the backend until the last of them is
+/// removed. A node a label points at (a branch, an agent) needs `force`.
+pub async fn rm_disk(app: &Arc<App>, id: &str, force: bool) -> ApiResult<Value> {
+    let node = get_node(app, id)?;
+    let world = need_disk(app, &node)?;
+    let (labels, shared) = {
+        let st = app.store.lock().unwrap_or_else(|e| e.into_inner());
+        let labels: Vec<String> = st
+            .labels()
+            .into_iter()
+            .filter(|(_, n)| *n == Some(node.id.as_str()))
+            .map(|(l, _)| l.to_string())
+            .collect();
+        (labels, sharing(&st, &node, &world))
+    };
+    if !labels.is_empty() && !force {
+        return Err(ApiError::new(
             axum::http::StatusCode::CONFLICT,
             "conflict",
-            format!("node {} has no disk: {why}", node.id),
-        )
-    })
+            format!(
+                "label {} points at node {}: without its disk that branch or agent cannot go on; `ooz rm -f {}` \
+                 removes it anyway",
+                labels.join(", "),
+                node.id,
+                node.id
+            ),
+        ));
+    }
+    let deleted = if shared.is_empty() {
+        delete_snapshot(app, &world).await?;
+        true
+    } else {
+        false
+    };
+    mark_disk(
+        app,
+        &world,
+        "removed",
+        "ooz rm",
+        &app.cfg.user,
+        Some(&node.id),
+        deleted,
+    );
+    tracing::info!(
+        "rm: node {}: disk removed{}",
+        node.id,
+        if deleted {
+            format!(", snapshot {} deleted at {}", world.snapshot, world.backend)
+        } else {
+            format!(
+                "; snapshot {} stays, used by {}",
+                world.snapshot,
+                shared.join(", ")
+            )
+        }
+    );
+    Ok(
+        json!({"node": node.id, "backend": world.backend, "snapshot": world.snapshot, "deleted": deleted,
+              "kept_for": shared}),
+    )
+}
+
+/// Delete a snapshot at its backend; one the backend no longer has counts as deleted.
+async fn delete_snapshot(app: &App, world: &WorldRef) -> ApiResult<()> {
+    let pool = app.pool(&world.backend)?;
+    match pool.delete_snapshot(&world.snapshot).await {
+        Ok(()) => Ok(()),
+        Err(crate::plugin::PluginError::Rpc { code, .. }) if code == crate::plugin::NOT_FOUND => {
+            Ok(())
+        }
+        Err(e) => Err(e.into()),
+    }
+}
+
+#[derive(Deserialize)]
+pub struct PruneReq {
+    /// Only nodes older than this many seconds.
+    pub until_s: Option<u64>,
+    /// Only list what would go.
+    #[serde(default)]
+    pub dry_run: bool,
+}
+
+/// `ooz prune`, like `docker image prune`: delete the disks of the nodes nobody needs: not a tip, no label, not the
+/// best of its siblings by a judge, no live session from it, older than `until_s`. A snapshot is deleted only when
+/// every node that uses it goes; a node sharing one with a node that stays is left alone.
+pub async fn prune(app: &Arc<App>, req: PruneReq) -> ApiResult<Value> {
+    let now_ms = chrono::Utc::now().timestamp_millis();
+    let live_from: std::collections::HashSet<String> = app
+        .live
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .values()
+        .map(|l| l.node.clone())
+        .collect();
+    // Groups of nodes by the snapshot they use: deletable when every node in it is a candidate.
+    type Group = Vec<(String, u64)>;
+    let (groups, kept_shared): (
+        std::collections::BTreeMap<(String, String), Group>,
+        Vec<Value>,
+    ) = {
+        let st = app.store.lock().unwrap_or_else(|e| e.into_inner());
+        let labelled: std::collections::HashSet<&str> =
+            st.labels().into_iter().filter_map(|(_, n)| n).collect();
+        let nodes: Vec<&Node> = st
+            .scan(Some(ooz_types::Kind::Node), None)
+            .filter_map(|r| match r {
+                Record::Node(n) => Some(n.as_ref()),
+                _ => None,
+            })
+            .collect();
+        // The latest score of each (node, judge).
+        let score = |id: &str| -> Vec<(String, f64)> {
+            let mut seen = std::collections::HashSet::new();
+            st.notes_of(id)
+                .into_iter()
+                .rev()
+                .filter(|n| n.kind == "verdict")
+                .filter_map(|n| {
+                    let j = n.data.get("judge")?.get("name")?.as_str()?.to_string();
+                    let s = n.data.get("score")?.as_f64()?;
+                    seen.insert(j.clone()).then_some((j, s))
+                })
+                .collect()
+        };
+        let best = |n: &Node| -> bool {
+            let mine = score(&n.id);
+            let Some(parent) = n.parents.first() else {
+                return false;
+            };
+            let sibs: Vec<Vec<(String, f64)>> =
+                st.children(parent).iter().map(|c| score(&c.id)).collect();
+            mine.iter().any(|(j, s)| {
+                sibs.iter()
+                    .flatten()
+                    .filter(|(jj, _)| jj == j)
+                    .all(|(_, ss)| s >= ss)
+            })
+        };
+        // (node, age in seconds, whether it may go) per (backend, snapshot).
+        type Members = Vec<(String, u64, bool)>;
+        let mut all: std::collections::BTreeMap<(String, String), Members> =
+            std::collections::BTreeMap::new();
+        for n in &nodes {
+            let Ok(w) = disk_of(&st, n) else { continue };
+            let age_s = ooz_types::id_millis(&n.id)
+                .map(|ms| ((now_ms - ms as i64).max(0) / 1000) as u64)
+                .unwrap_or(0);
+            let candidate = !st.children(&n.id).is_empty()
+                && !labelled.contains(n.id.as_str())
+                && !live_from.contains(&n.id)
+                && req.until_s.is_none_or(|u| age_s > u)
+                && !best(n);
+            all.entry((w.backend.clone(), w.snapshot.clone()))
+                .or_default()
+                .push((n.id.clone(), age_s, candidate));
+        }
+        let mut groups = std::collections::BTreeMap::new();
+        let mut kept_shared = Vec::new();
+        for (k, members) in all {
+            if members.iter().all(|m| m.2) {
+                groups.insert(k, members.into_iter().map(|m| (m.0, m.1)).collect());
+            } else {
+                let stays: Vec<&String> = members.iter().filter(|m| !m.2).map(|m| &m.0).collect();
+                for m in members.iter().filter(|m| m.2) {
+                    kept_shared.push(json!({"node": m.0, "shares_with": stays}));
+                }
+            }
+        }
+        (groups, kept_shared)
+    };
+    let row = |(backend, snapshot): &(String, String), id: &str, age_s: u64| json!({"node": id, "backend": backend, "snapshot": snapshot, "age_s": age_s});
+    let mut nodes = Vec::new();
+    let mut failed = Vec::new();
+    for (key, members) in &groups {
+        if !req.dry_run {
+            let world = WorldRef {
+                backend: key.0.clone(),
+                snapshot: key.1.clone(),
+                holds: Vec::new(),
+                recipe: Value::Null,
+            };
+            if let Err(e) = delete_snapshot(app, &world).await {
+                failed.push(
+                    json!({"backend": key.0, "snapshot": key.1, "error": e.message,
+                                   "nodes": members.iter().map(|m| &m.0).collect::<Vec<_>>()}),
+                );
+                continue;
+            }
+            mark_disk(
+                app,
+                &world,
+                "removed",
+                "ooz prune",
+                &app.cfg.user,
+                None,
+                true,
+            );
+        }
+        for (id, age) in members {
+            nodes.push(row(key, id, *age));
+        }
+    }
+    if !req.dry_run {
+        tracing::info!(
+            "prune: {} snapshot(s) deleted, {} node(s) without a disk now, {} failed",
+            groups.len() - failed.len(),
+            nodes.len(),
+            failed.len()
+        );
+    }
+    Ok(
+        json!({"dry_run": req.dry_run, "nodes": nodes, "snapshots": groups.len() - failed.len(),
+              "kept_shared": kept_shared, "failed": failed}),
+    )
 }
 
 pub(crate) fn get_node(app: &App, id: &str) -> ApiResult<Node> {
@@ -955,7 +1315,7 @@ pub(crate) async fn start_session(
         (None, Some(label)) => Some(claim_agent(app, label)?),
         (None, None) => None,
     };
-    let world = need_disk(&node)?;
+    let world = need_disk(app, &node)?;
     app.check_reachable(&world.backend).await?;
     let pool = app.pool(&world.backend)?;
     let sid = new_id();
@@ -967,7 +1327,7 @@ pub(crate) async fn start_session(
     );
     let meta =
         json!({"purpose": "session", "name": format!("s-{sl}"), "session": sid, "node": node.id});
-    let lives = pool.restore(&world.snapshot, 1, &meta).await?;
+    let lives = restore_node(app, &pool, &node, &world, 1, &meta, "a session").await?;
     let sandbox = lives
         .into_iter()
         .next()
@@ -2011,7 +2371,7 @@ pub struct JudgeReq {
 /// Run a non-AI judge in a fresh copy of the node's world and pin its verdict to the node.
 pub async fn judge(app: &Arc<App>, node_id: &str, req: JudgeReq) -> ApiResult<Note> {
     let node = get_node(app, node_id)?;
-    let world = need_disk(&node)?;
+    let world = need_disk(app, &node)?;
     let pool = app.pool(&world.backend)?;
     let spec = req.judge;
     let t0 = Instant::now();
@@ -2021,8 +2381,7 @@ pub async fn judge(app: &Arc<App>, node_id: &str, req: JudgeReq) -> ApiResult<No
         node.id
     );
     let meta = json!({"purpose": "judge", "name": format!("judge-{}", short_id(&node.id)), "node": node.id});
-    let live = pool
-        .restore(&world.snapshot, 1, &meta)
+    let live = restore_node(app, &pool, &node, &world, 1, &meta, "a judge")
         .await?
         .into_iter()
         .next()
@@ -2207,7 +2566,7 @@ fn sh_quote(s: &str) -> String {
 /// Both disks are restored into throwaway machines; b's machine also runs `diff -u` against a's copies.
 pub async fn diff(app: &Arc<App>, req: DiffReq) -> ApiResult<Value> {
     let (na, nb) = (get_node(app, &req.a)?, get_node(app, &req.b)?);
-    let (wa, wb) = (need_disk(&na)?, need_disk(&nb)?);
+    let (wa, wb) = (need_disk(app, &na)?, need_disk(app, &nb)?);
     if wa.backend != wb.backend {
         return Err(ApiError::invalid(format!(
             "the nodes run on different backends ({} and {}); a diff needs one",
@@ -2249,8 +2608,8 @@ pub async fn diff(app: &Arc<App>, req: DiffReq) -> ApiResult<Value> {
         |n: &str| json!({"purpose": "diff", "name": format!("diff-{}", short_id(n)), "node": n});
     let (ma, mb) = (meta(&na.id), meta(&nb.id));
     let (ra, rb) = tokio::join!(
-        pool.restore(&wa.snapshot, 1, &ma),
-        pool.restore(&wb.snapshot, 1, &mb)
+        restore_node(app, &pool, &na, &wa, 1, &ma, "a diff"),
+        restore_node(app, &pool, &nb, &wb, 1, &mb, "a diff")
     );
     let lives: Vec<String> = [&ra, &rb]
         .iter()

@@ -8,6 +8,15 @@ release, the commit and when it was built. How releases are made: docs/DECISIONS
 
 ### Added
 
+- `ooz rm NODE…`, like `docker rmi`: deletes nodes' snapshots at the backend; the records stay (conversation, cost,
+  verdicts), marked `disk removed` in `ooz ls` and `ooz show`. A snapshot other nodes still use (a fork node shares
+  its parent's) stays until the last of them is removed; a labelled node needs `-f`.
+- `ooz prune`, like `docker image prune`: deletes the disks of the nodes nobody needs (not a tip, no label, no live
+  session, never the best of its siblings by a judge; `--until 7d` for older ones). It lists them and asks; `-f`
+  does not ask (needed without a terminal), `--dry-run` only lists.
+- A snapshot deleted outside ooz is noted when a restore finds it gone: the command fails with exit 7 and says so,
+  and `ooz ls` / `ooz show` mark the node `disk gone at the backend` from then on (also for agents, in
+  `ooz-bridge leaves` and `children`).
 - `ooz run --rm` and `ooz fork --rm`, like `docker run --rm`: the machine is destroyed at the end without a freeze, so
   no snapshot is kept at the backend. The conversation, cost and exit code stay, and the session ends as a node
   without a disk: `fork`, `diff` and `judge` of it say so (exit 7), `ooz show` marks it, a label run from stays where

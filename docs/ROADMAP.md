@@ -28,14 +28,6 @@ calls and its dollars an hour. Next:
   source: a project channel. A watch belongs to the agent, outlives its sleeps, is kept in the store (so `ooz show`
   says what an agent listens to) and has limits, so a busy channel cannot wake an agent every minute.
 
-### Cleaning up old snapshots
-
-Every node keeps its machine's snapshot at the backend, and ooz never deletes one, so they pile up: on Docker as images
-on your disk, on a cloud backend in your account. Plugins already answer `delete_snapshot`; what is missing is the
-command and its rules, like `docker image prune` or `git gc`: which nodes may lose their machine (no label, not a tip,
-older than an age you choose, never the best by a judge), while their records, conversations and verdicts stay in the
-store.
-
 ### Harnesses
 
 - **Codex with OpenAI's own Responses API** for GPT models, which keeps their reasoning between turns.

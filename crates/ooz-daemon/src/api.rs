@@ -32,6 +32,8 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/v1/nodes/{id}/fork", post(fork))
         .route("/v1/nodes/{id}/judge", post(judge))
         .route("/v1/diff", post(diff))
+        .route("/v1/nodes/{id}/disk", delete(rm_disk))
+        .route("/v1/prune", post(prune))
         .route("/v1/nodes/{id}/lineage", get(lineage))
         .route("/v1/nodes/{id}/children", get(children))
         .route("/v1/nodes/{id}/history", get(history))
@@ -204,6 +206,32 @@ async fn judge(
     let req = body(&b)?;
     let note = detached(async move { ops::judge(&app, &id, req).await }).await?;
     Ok(Json(serde_json::to_value(note)?))
+}
+
+#[derive(Deserialize)]
+struct RmQ {
+    #[serde(default)]
+    force: bool,
+}
+
+async fn rm_disk(
+    State(app): S,
+    h: HeaderMap,
+    Path(id): Path<String>,
+    Query(q): Query<RmQ>,
+) -> ApiResult<Json<Value>> {
+    app.check_project(&h)?;
+    Ok(Json(
+        detached(async move { ops::rm_disk(&app, &id, q.force).await }).await?,
+    ))
+}
+
+async fn prune(State(app): S, h: HeaderMap, b: Bytes) -> ApiResult<Json<Value>> {
+    app.check_project(&h)?;
+    let req = body(&b)?;
+    Ok(Json(
+        detached(async move { ops::prune(&app, req).await }).await?,
+    ))
 }
 
 async fn diff(State(app): S, h: HeaderMap, b: Bytes) -> ApiResult<Json<Value>> {
@@ -433,10 +461,14 @@ async fn leaves(State(app): S, h: HeaderMap, Query(q): Query<LeavesQ>) -> ApiRes
     app.check_project(&h)?;
     let wakes = alarms_now(&app);
     let st = app.store.lock().unwrap_or_else(|e| e.into_inner());
-    Ok(Json(with_wakes(
-        &wakes,
-        serde_json::to_value(st.leaves(q.under.as_deref()))?,
-    )))
+    let leaves = st.leaves(q.under.as_deref());
+    let mut v = serde_json::to_value(&leaves)?;
+    if let Value::Array(a) = &mut v {
+        for (x, n) in a.iter_mut().zip(&leaves) {
+            x["disk"] = ops::disk_view(&st, n);
+        }
+    }
+    Ok(Json(with_wakes(&wakes, v)))
 }
 
 #[derive(Deserialize)]
@@ -483,6 +515,7 @@ async fn show(State(app): S, h: HeaderMap, Path(id): Path<String>) -> ApiResult<
     match rec {
         Record::Node(n) => {
             out["record"]["rec"] = with_wakes(&wakes, out["record"]["rec"].take());
+            out["record"]["rec"]["disk"] = ops::disk_view(&st, n);
             out["children"] = json!(st.children(&n.id).iter().map(|c| &c.id).collect::<Vec<_>>());
             out["notes"] = serde_json::to_value(st.notes_of(&n.id))?;
             out["labels"] = json!(

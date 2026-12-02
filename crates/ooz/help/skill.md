@@ -29,6 +29,7 @@ printed it, so it matches the version you have.
 | read results | `ooz ls` (the tips), `ooz show N1`, `ooz lineage N1`, `ooz history N1` (the conversation), `ooz diff N0 N1` (files), `ooz cat` (a stored file) |
 | keep the best | `ooz label best N1` |
 | stop a session | `ooz stop S1` (it still freezes into a node) |
+| keep no disk | `ooz run a --rm --task "Try it"` (no snapshot at the end); `ooz rm N1` deletes a node's disk, `ooz prune -f` every disk nobody needs (both keep the records) |
 | tell agents in machines something | `ooz post '#general' "Use the new parser"` |
 
 A session ID works wherever a node is expected: it stands for the node that session wrote.

@@ -340,6 +340,12 @@ impl Pool {
             .unwrap_or_default())
     }
 
+    pub async fn delete_snapshot(&self, snapshot: &str) -> Result<(), PluginError> {
+        self.call("delete_snapshot", json!({"snapshot": snapshot}))
+            .await
+            .map(|_| ())
+    }
+
     pub async fn destroy(&self, live: &str) -> Result<(), PluginError> {
         self.call("destroy", json!({"live": live}))
             .await

@@ -475,3 +475,23 @@ rings go to the daemon and Hermes's channel works inside the machine); RAM freez
   the build the project's daemon runs (from `/v1/health`), and says when they differ: a daemon keeps the build it
   started with until `ooz down && ooz up -d`. The daemon's first log line names its build.
 
+## What stays at the backend: `--rm`, `ooz rm`, `ooz prune` (Michał, 2026-12-02)
+
+Snapshot room is a hard limit at many sandbox providers, like how many machines may run at once, but ooz gave no
+control over it: every session froze its disk and nothing ever deleted a snapshot (a run on boat stopped when its
+plan's snapshot limit was reached).
+
+- **`--rm` on `run` and `fork`, like `docker run --rm`:** no freeze at the end. The session still ends as a node, one
+  without a disk (`world` null, `data.rm`), so "every session ends as a node" holds and `history` / `lineage` work.
+  The label it ran from stays where it was (a branch must not move onto a node it cannot go on from); such a session
+  never sleeps. Open: whether a judge should score the live machine of a `--rm` session before it goes; today a judge
+  always gets a fresh machine from the snapshot.
+- **`ooz rm` (like `docker rmi`) and `ooz prune` (like `docker image prune`), records kept:** the store is
+  append-only, so a removal is a `disk` note on the node (`state: removed`), not an edit; every restore asks one
+  check (`ops::disk_of`) first and answers exit 7 with the reason. A fork node shares its parent's snapshot, so a
+  snapshot is deleted only when the last node using it is removed (as image layers shared by tags). A labelled node
+  needs `-f`. `prune` keeps tips, labelled nodes, nodes a live session runs from, and the best of its siblings by a
+  judge; it asks before deleting, like docker, and needs `-f` without a terminal.
+- **A snapshot gone at the backend is found lazily:** the restore that gets -32001 notes it on every node using it
+  (`state: gone`). No protocol change; a check on demand (like `git fsck`) waits until someone needs it.
+- **No provider's own limits in the code** (Michał): `--rm` and `prune` work the same on every backend.

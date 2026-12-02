@@ -1,0 +1,34 @@
+Delete the disks of the nodes nobody needs, like `docker image prune`: nodes with children (not a tip of the tree), no label, no live session from them, and never the best of their siblings by a judge. Their records stay, marked `disk removed` (`ooz rm --help` says what that means). A snapshot shared with a node that stays is left alone.
+
+It lists the nodes and asks before it deletes; -f deletes without asking (needed when there is no terminal to ask), --dry-run only lists. --until 7d leaves the nodes younger than that.
+
+Usage: ooz prune [OPTIONS]
+
+Options:
+      --until <DURATION>
+          Only nodes older than this (24h, 7d)
+
+      --dry-run
+          Only list what would go
+
+  -f, --force
+          Delete without asking
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Global options:
+  -C <DIR>
+          Run as if started in DIR
+
+      --json
+          Print JSON instead of text
+
+  -q, --quiet
+          Print only IDs
+
+      --color <WHEN>
+          Color on a terminal: auto (not with NO_COLOR or TERM=dumb), always or never; --json and -q never are
+          
+          [default: auto]
+          [possible values: auto, always, never]

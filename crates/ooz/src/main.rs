@@ -319,6 +319,41 @@ no changes. Text files show as a unified diff (up to 100 files of 256 KB each; n
         #[arg(long = "ignore", value_name = "PATTERN")]
         ignore: Vec<String>,
     },
+    /// Delete nodes' disks at the backend; their records stay (like `docker rmi`)
+    #[command(
+        long_about = "Delete nodes' disks (their snapshots) at the backend, like `docker rmi`. The node's record \
+stays, with its conversation, cost and verdicts, marked `disk removed`: `ooz history` and `ooz lineage` still work, \
+`fork`, `diff` and `judge` of it say it has no disk. A snapshot other nodes still use (a fork node shares its \
+parent's) stays at the backend until the last of them is removed. A node a label points at (a branch, an agent) \
+needs -f.\n\n`ooz prune` removes the disks nobody needs in one go; `ooz run --rm` keeps none in the first place."
+    )]
+    Rm {
+        /// Nodes: IDs or labels
+        #[arg(required = true)]
+        nodes: Vec<String>,
+        /// Also a node a label points at (its branch or agent cannot go on from it)
+        #[arg(short, long)]
+        force: bool,
+    },
+    /// Delete the disks of the nodes nobody needs (like `docker image prune`)
+    #[command(
+        long_about = "Delete the disks of the nodes nobody needs, like `docker image prune`: nodes with children \
+(not a tip of the tree), no label, no live session from them, and never the best of their siblings by a judge. \
+Their records stay, marked `disk removed` (`ooz rm --help` says what that means). A snapshot shared with a node that \
+stays is left alone.\n\nIt lists the nodes and asks before it deletes; -f deletes without asking (needed when there \
+is no terminal to ask), --dry-run only lists. --until 7d leaves the nodes younger than that."
+    )]
+    Prune {
+        /// Only nodes older than this (24h, 7d)
+        #[arg(long, value_name = "DURATION")]
+        until: Option<String>,
+        /// Only list what would go
+        #[arg(long)]
+        dry_run: bool,
+        /// Delete without asking
+        #[arg(short, long)]
+        force: bool,
+    },
     /// List sessions (running by default)
     #[command(
         long_about = "List sessions (running by default; -a all), like `docker ps`.\n\nColumns: STATUS (running, \
@@ -1903,6 +1938,77 @@ async fn command(p: &Project, c: &Client, out: &Out, cmd: Cmd) -> Result<()> {
                 .post(&format!("/v1/nodes/{id}/fork"), Value::Object(b))
                 .await?;
             finish(c, out, started, &s, any).await?;
+        }
+        Cmd::Rm { nodes, force } => {
+            let mut each = EachId::new("node");
+            for n in split_ids(nodes) {
+                let r = async {
+                    let id = c.resolve(&n).await?;
+                    let q = if force { "?force=true" } else { "" };
+                    c.delete(&format!("/v1/nodes/{id}/disk{q}")).await
+                }
+                .await;
+                each.push(&n, r);
+            }
+            let v = each.value();
+            out.show(
+                &v,
+                |v| worked_ids(v, "/node"),
+                |v| {
+                    for r in worked(v) {
+                        pretty::rm_line(r);
+                    }
+                },
+            );
+            each.finish("disks were not removed")?;
+        }
+        Cmd::Prune {
+            until,
+            dry_run,
+            force,
+        } => {
+            let until_s = until.as_deref().map(project::parse_duration).transpose()?;
+            let list = c
+                .post("/v1/prune", json!({"until_s": until_s, "dry_run": true}))
+                .await?;
+            let n = list["nodes"].as_array().map_or(0, Vec::len);
+            if dry_run || n == 0 {
+                out.show(&list, |v| ids_of(&v["nodes"], "/node"), pretty::prune);
+                return Ok(());
+            }
+            if !force {
+                use std::io::IsTerminal;
+                if out.json || out.quiet || !std::io::stdin().is_terminal() {
+                    fail!(
+                        Usage,
+                        "ooz prune would delete the disks of {n} node(s) and has no terminal to ask: add -f to \
+                         delete them, or --dry-run to list them"
+                    );
+                }
+                pretty::prune(&list);
+                eprint!(
+                    "Delete these disks at the backend ({} snapshot(s))? [y/N] ",
+                    list["snapshots"]
+                );
+                let mut answer = String::new();
+                std::io::stdin().read_line(&mut answer)?;
+                if !matches!(answer.trim(), "y" | "Y" | "yes") {
+                    println!("nothing deleted");
+                    return Ok(());
+                }
+            }
+            let done = c
+                .post("/v1/prune", json!({"until_s": until_s, "dry_run": false}))
+                .await?;
+            out.show(&done, |v| ids_of(&v["nodes"], "/node"), pretty::prune);
+            let failed = done["failed"].as_array().map_or(0, Vec::len);
+            if failed > 0 {
+                fail!(
+                    Failed,
+                    "{failed} snapshot(s) could not be deleted (their nodes keep their disks): {}",
+                    done["failed"][0]["error"].as_str().unwrap_or("")
+                );
+            }
         }
         Cmd::Stop { sessions } => {
             let mut each = EachId::new("session");

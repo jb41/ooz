@@ -1,0 +1,32 @@
+Delete nodes' disks (their snapshots) at the backend, like `docker rmi`. The node's record stays, with its conversation, cost and verdicts, marked `disk removed`: `ooz history` and `ooz lineage` still work, `fork`, `diff` and `judge` of it say it has no disk. A snapshot other nodes still use (a fork node shares its parent's) stays at the backend until the last of them is removed. A node a label points at (a branch, an agent) needs -f.
+
+`ooz prune` removes the disks nobody needs in one go; `ooz run --rm` keeps none in the first place.
+
+Usage: ooz rm [OPTIONS] <NODES>...
+
+Arguments:
+  <NODES>...
+          Nodes: IDs or labels
+
+Options:
+  -f, --force
+          Also a node a label points at (its branch or agent cannot go on from it)
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Global options:
+  -C <DIR>
+          Run as if started in DIR
+
+      --json
+          Print JSON instead of text
+
+  -q, --quiet
+          Print only IDs
+
+      --color <WHEN>
+          Color on a terminal: auto (not with NO_COLOR or TERM=dumb), always or never; --json and -q never are
+          
+          [default: auto]
+          [possible values: auto, always, never]

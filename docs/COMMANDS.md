@@ -28,6 +28,8 @@ and exit codes: `ooz help errors`; the manual for agents: `ooz --skill`.
 | [`ooz lineage`](#ooz-lineage) | Show the nodes from the first one to NODE |
 | [`ooz history`](#ooz-history) | Show the conversation recorded for a node |
 | [`ooz diff`](#ooz-diff) | Show what changed on disk between two nodes, like `git diff` |
+| [`ooz rm`](#ooz-rm) | Delete nodes' disks at the backend; their records stay (like `docker rmi`) |
+| [`ooz prune`](#ooz-prune) | Delete the disks of the nodes nobody needs (like `docker image prune`) |
 | [`ooz ps`](#ooz-ps) | List sessions (running by default) |
 | [`ooz log`](#ooz-log) | List records in the order they were written |
 | [`ooz cat`](#ooz-cat) | Print a stored file |
@@ -82,6 +84,8 @@ Commands:
   lineage   Show the nodes from the first one to NODE
   history   Show the conversation recorded for a node
   diff      Show what changed on disk between two nodes, like `git diff`
+  rm        Delete nodes' disks at the backend; their records stay (like `docker rmi`)
+  prune     Delete the disks of the nodes nobody needs (like `docker image prune`)
   ps        List sessions (running by default)
   log       List records in the order they were written
   cat       Print a stored file
@@ -803,6 +807,82 @@ Options:
 
       --ignore <PATTERN>
           Leave out files that match (repeatable), on top of [diff] ignore in ooz.toml: `*.log` a name anywhere, `node_modules/` a directory anywhere, `/work/build` a path in the machine
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Global options:
+  -C <DIR>
+          Run as if started in DIR
+
+      --json
+          Print JSON instead of text
+
+  -q, --quiet
+          Print only IDs
+
+      --color <WHEN>
+          Color on a terminal: auto (not with NO_COLOR or TERM=dumb), always or never; --json and -q never are
+          
+          [default: auto]
+          [possible values: auto, always, never]
+```
+
+## ooz rm
+
+```text
+Delete nodes' disks (their snapshots) at the backend, like `docker rmi`. The node's record stays, with its conversation, cost and verdicts, marked `disk removed`: `ooz history` and `ooz lineage` still work, `fork`, `diff` and `judge` of it say it has no disk. A snapshot other nodes still use (a fork node shares its parent's) stays at the backend until the last of them is removed. A node a label points at (a branch, an agent) needs -f.
+
+`ooz prune` removes the disks nobody needs in one go; `ooz run --rm` keeps none in the first place.
+
+Usage: ooz rm [OPTIONS] <NODES>...
+
+Arguments:
+  <NODES>...
+          Nodes: IDs or labels
+
+Options:
+  -f, --force
+          Also a node a label points at (its branch or agent cannot go on from it)
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Global options:
+  -C <DIR>
+          Run as if started in DIR
+
+      --json
+          Print JSON instead of text
+
+  -q, --quiet
+          Print only IDs
+
+      --color <WHEN>
+          Color on a terminal: auto (not with NO_COLOR or TERM=dumb), always or never; --json and -q never are
+          
+          [default: auto]
+          [possible values: auto, always, never]
+```
+
+## ooz prune
+
+```text
+Delete the disks of the nodes nobody needs, like `docker image prune`: nodes with children (not a tip of the tree), no label, no live session from them, and never the best of their siblings by a judge. Their records stay, marked `disk removed` (`ooz rm --help` says what that means). A snapshot shared with a node that stays is left alone.
+
+It lists the nodes and asks before it deletes; -f deletes without asking (needed when there is no terminal to ask), --dry-run only lists. --until 7d leaves the nodes younger than that.
+
+Usage: ooz prune [OPTIONS]
+
+Options:
+      --until <DURATION>
+          Only nodes older than this (24h, 7d)
+
+      --dry-run
+          Only list what would go
+
+  -f, --force
+          Delete without asking
 
   -h, --help
           Print help (see a summary with '-h')

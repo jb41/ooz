@@ -373,6 +373,12 @@ code, the same in `ooz-bridge`: `ooz help errors`.
 conversation, cost and exit code stay, and the session ends as a node without a disk (`fork`, `diff` and `judge` of
 it say so). For runs whose disk you will not need, on a backend with little room for snapshots.
 
+Snapshots that are already there go with `ooz rm NODE` (like `docker rmi`) or, for every node nobody needs, with
+`ooz prune` (like `docker image prune`: it lists them and asks; `--dry-run` only lists, `-f` does not ask). The
+records stay, so `ooz history` and `ooz lineage` still work; `ooz ls` and `ooz show` mark the node `disk removed`.
+A snapshot deleted outside ooz (the provider's console, a plan's limit) is found by the next restore of it: that
+command fails with exit 7, and ooz marks the node `disk gone at the backend`.
+
 A freeze that fails at the end of a session (a provider's snapshot stuck, say) is tried three times; then the
 machine is kept and `ooz ps` shows the session as `freeze failed`, with the plugin's reason under the table; `ooz run`
 and `ooz wait` print the reason, stop waiting for that session and exit 8. `ooz stop <session>` tries again, and so does the

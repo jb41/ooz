@@ -143,6 +143,9 @@ Rules:
 - `restore` makes all `n` copies or none: when one fails, destroy the copies already made, then answer the error.
   The daemon never learns their IDs, so nothing else would remove them. The same for any machine a method starts and
   then fails on (a VM that never becomes ready).
+- `delete_snapshot` comes from `ooz rm` and `ooz prune`; a snapshot it does not have is not an error worth more than
+  -32001 (ooz counts it as deleted). A `restore` answered with -32001 tells ooz the snapshot is gone, and ooz marks
+  the nodes that used it.
 - `meta` (`purpose`: create, session or judge; `session`; `node`; `name`) only helps people find machines at the
   provider (names, labels). Never depend on it.
 - The daemon may run several copies of the plugin at once, one per call in flight, and sends each copy one call at a

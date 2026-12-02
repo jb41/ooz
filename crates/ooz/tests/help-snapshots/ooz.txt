@@ -28,6 +28,8 @@ Commands:
   lineage   Show the nodes from the first one to NODE
   history   Show the conversation recorded for a node
   diff      Show what changed on disk between two nodes, like `git diff`
+  rm        Delete nodes' disks at the backend; their records stay (like `docker rmi`)
+  prune     Delete the disks of the nodes nobody needs (like `docker image prune`)
   ps        List sessions (running by default)
   log       List records in the order they were written
   cat       Print a stored file

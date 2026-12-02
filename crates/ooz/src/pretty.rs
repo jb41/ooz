@@ -65,10 +65,14 @@ pub fn node_line(n: &Value) -> String {
     } else {
         String::new()
     };
-    let disk = if n["world"].is_null() && n["data"]["rm"] == true {
-        format!("  {}", crate::color::dim("no disk (--rm)"))
-    } else {
-        String::new()
+    let disk = match (n["disk"]["state"].as_str(), n["world"].is_null()) {
+        (Some("removed"), _) => format!("  {}", crate::color::dim("disk removed")),
+        (Some("gone"), _) => format!("  {}", crate::color::red("disk gone at the backend")),
+        (_, true) if n["data"]["rm"] == true => {
+            format!("  {}", crate::color::dim("no disk (--rm)"))
+        }
+        (_, true) => format!("  {}", crate::color::dim("no disk")),
+        _ => String::new(),
     };
     format!(
         "{}  {:<6} {}  by {}  model {}  harness {}{}{changed}{asleep}{disk}",
@@ -729,6 +733,74 @@ pub fn providers(v: &Value) {
     line(head.to_vec(), true);
     for r in &rows {
         line(r.iter().map(String::as_str).collect(), false);
+    }
+}
+
+/// `ooz rm`: what happened to one node's disk.
+pub fn rm_line(r: &Value) {
+    let kept: Vec<&str> = r["kept_for"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    if r["deleted"] == true {
+        println!(
+            "removed the disk of {}: snapshot {} deleted at {}",
+            s(r, "/node"),
+            trunc(s(r, "/snapshot"), 40),
+            s(r, "/backend")
+        );
+    } else {
+        println!(
+            "removed the disk of {}; snapshot {} stays at {}: {} still use{} it",
+            s(r, "/node"),
+            trunc(s(r, "/snapshot"), 40),
+            s(r, "/backend"),
+            kept.join(", "),
+            if kept.len() == 1 { "s" } else { "" }
+        );
+    }
+}
+
+/// `ooz prune`: the nodes whose disks go (or went), then what stayed and what failed.
+pub fn prune(v: &Value) {
+    let nodes = v["nodes"].as_array().cloned().unwrap_or_default();
+    let shared = v["kept_shared"].as_array().map_or(0, Vec::len);
+    if nodes.is_empty() {
+        println!("nothing to prune");
+    } else {
+        println!(
+            "{} the disks of {} node(s), {} snapshot(s):",
+            if v["dry_run"] == true {
+                "would delete"
+            } else {
+                "deleted"
+            },
+            nodes.len(),
+            v["snapshots"]
+        );
+        for n in &nodes {
+            println!(
+                "  {}  {:>8} old  {}  {}",
+                s(n, "/node"),
+                dur(n["age_s"].as_u64().unwrap_or(0)),
+                s(n, "/backend"),
+                trunc(s(n, "/snapshot"), 40)
+            );
+        }
+    }
+    if shared > 0 {
+        println!("kept {shared} node(s) that share their disk with a node that stays");
+    }
+    for f in v["failed"].as_array().into_iter().flatten() {
+        println!(
+            "  {} could not delete {} at {}: {}",
+            crate::color::mark(Some(false)),
+            trunc(s(f, "/snapshot"), 40),
+            s(f, "/backend"),
+            trunc(s(f, "/error"), 200)
+        );
     }
 }
 

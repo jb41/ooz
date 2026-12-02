@@ -15,7 +15,7 @@ pub const CAT_MAX: u64 = 256 * 1024;
 /// `cat` calls a session may make per minute (each one starts a machine).
 const CAT_PER_MINUTE: usize = 10;
 
-fn rfc3339_of(id: &str) -> Option<String> {
+pub(crate) fn rfc3339_of(id: &str) -> Option<String> {
     let ms = ooz_types::id_millis(id)? as i64;
     chrono::DateTime::from_timestamp_millis(ms).map(crate::alarm::rfc3339)
 }
@@ -107,6 +107,7 @@ fn step(st: &Store, n: &Node) -> Value {
         "verdict": verdict_of(st, &n.id),
         "last_words": session.as_deref().and_then(|s| last_words(st, s)),
         "holds": n.world.as_ref().map(|w| w.holds.clone()),
+        "disk": ops::disk_view(st, n),
     })
 }
 
@@ -244,7 +245,7 @@ pub async fn cat(app: &Arc<App>, sid: &str, node: &str, path: &str) -> ApiResult
 
 async fn cat_inner(app: &Arc<App>, id: &str, path: &str) -> ApiResult<Value> {
     let node = ops::get_node(app, id)?;
-    let world = ops::need_disk(&node)?;
+    let world = ops::need_disk(app, &node)?;
     let workdir = node
         .harness
         .workdir
@@ -282,7 +283,7 @@ async fn cat_inner(app: &Arc<App>, id: &str, path: &str) -> ApiResult<Value> {
     }
     let pool = app.pool(&world.backend)?;
     let meta = json!({"purpose": "cat", "name": format!("cat-{}", ops::short_id(id)), "node": id});
-    let lives = pool.restore(&world.snapshot, 1, &meta).await?;
+    let lives = ops::restore_node(app, &pool, &node, &world, 1, &meta, "ooz-bridge cat").await?;
     let live = lives
         .into_iter()
         .next()

@@ -237,6 +237,7 @@ fn flows() {
     needed_field(&p, &up, &n0);
     prices_and_reload(&p, &n0);
     pin_warning(&p, &n0);
+    prune(&p, &n0);
     down_and_reattach(&p, &n0);
     proxy_down(&p, &n0);
     drop(guard);
@@ -1178,6 +1179,157 @@ fn snapshots(p: &Project, n0: &str) {
     p.ok(&["label", "-d", "rm-base"]);
     println!(
         "ok   --rm: no snapshot, the machine destroyed, a node without a disk that fork, diff and judge refuse; labels stay"
+    );
+
+    // ooz rm: the snapshot goes, the record stays; a node a label points at needs -f.
+    let a = run_node(p, n0, "echo a > a.txt");
+    let b = run_node(p, &a, "echo b > b.txt");
+    let snap_exists = |id: &str| {
+        let snap = p.json(&["show", id])["record"]["rec"]["world"]["snapshot"]
+            .as_str()
+            .unwrap_or("")
+            .to_string();
+        p.root.join(".fake-world/snapshots").join(snap).exists()
+    };
+    p.ok(&["label", "rm-b", &b]);
+    let o = p.run(&["rm", &b]);
+    assert!(
+        o.status.code() == Some(7)
+            && String::from_utf8_lossy(&o.stderr).contains("label rm-b points at"),
+        "{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    assert!(snap_exists(&b));
+    let out = p.ok(&["rm", "-f", "rm-b"]);
+    assert!(
+        out.contains(&format!("removed the disk of {b}: snapshot")),
+        "{out}"
+    );
+    assert!(!snap_exists(&b), "the snapshot is deleted at the backend");
+    assert_eq!(
+        p.json(&["show", &b])["record"]["rec"]["disk"]["state"],
+        "removed"
+    );
+    assert!(p.ok(&["show", &b]).contains("disk removed"));
+    let o = p.run(&["fork", &b, "-d", "-q"]);
+    assert!(
+        o.status.code() == Some(7)
+            && String::from_utf8_lossy(&o.stderr).contains("has no disk: removed by ooz rm"),
+        "{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    assert_eq!(
+        p.run(&["rm", &b]).status.code(),
+        Some(7),
+        "a removed disk cannot go twice"
+    );
+    p.ok(&["label", "-d", "rm-b"]);
+    // A fork node shares its parent's snapshot: it stays at the backend until the last node using it goes.
+    let r = p.json(&["fork", &a, "--harness", "mcp", "--task", "true"]);
+    let played = r[0]["node"].as_str().unwrap().to_string();
+    let f = p.json(&["show", &played])["record"]["rec"]["parents"][0]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert_eq!(p.json(&["show", &f])["record"]["rec"]["op"], "fork");
+    let out = p.ok(&["rm", &a]);
+    assert!(out.contains("stays") && out.contains(&f), "{out}");
+    assert!(snap_exists(&a), "the fork node still uses it");
+    let out = p.ok(&["rm", &f, "--json"]);
+    assert!(out.contains("\"deleted\": true"), "{out}");
+    assert!(!snap_exists(&f), "deleted with the last node that used it");
+    // A snapshot deleted outside ooz: the restore that finds out notes it on the node, and says so.
+    let c = run_node(p, n0, "echo c > c.txt");
+    let snap = p.json(&["show", &c])["record"]["rec"]["world"]["snapshot"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    std::fs::remove_dir_all(p.root.join(".fake-world/snapshots").join(&snap)).unwrap();
+    let o = p.run(&["fork", &c, "-d", "-q"]);
+    assert!(
+        o.status.code() == Some(7)
+            && String::from_utf8_lossy(&o.stderr).contains("gone at the backend"),
+        "{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    assert_eq!(
+        p.json(&["show", &c])["record"]["rec"]["disk"]["state"],
+        "gone"
+    );
+    assert!(p.ok(&["ls"]).contains("disk gone at the backend"));
+    println!(
+        "ok   rm: snapshot deleted, record kept, a label needs -f, a shared snapshot stays until its last node; a snapshot gone at the backend is noted when found"
+    );
+}
+
+/// The node a finished session from `from` ended as.
+fn run_node(p: &Project, from: &str, task: &str) -> String {
+    let sid = p.ok(&["run", from, "--task", task, "-d", "-q"]);
+    p.json(&["wait", sid.trim()])[0]["node"]
+        .as_str()
+        .expect("a node")
+        .to_string()
+}
+
+/// ooz prune: the disks of nodes nobody needs go (not a tip, no label, not the best of its siblings by a judge); it
+/// asks first, and without a terminal it needs -f.
+fn prune(p: &Project, n0: &str) {
+    // A label keeps a node's disk: the flows after this one start from n0 (its first label has moved on by now).
+    p.ok(&["label", "prune-keep", n0]);
+    std::fs::write(p.root.join("pick.toml"), "command = 'cat score.json'\n").unwrap();
+    let g = run_node(p, n0, "echo g > g.txt");
+    let h1 = run_node(p, &g, "echo '{\"score\": 0.9}' > score.json");
+    let h2 = run_node(p, &g, "echo '{\"score\": 0.1}' > score.json");
+    p.json(&["judge", "--with", "pick.toml", &h1, &h2]);
+    let k1 = run_node(p, &h1, "true");
+    let k2 = run_node(p, &h2, "true");
+    let listed = |v: &Value| -> Vec<String> {
+        v["nodes"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|n| n["node"].as_str().map(String::from))
+            .collect()
+    };
+    let dry = listed(&p.json(&["prune", "--dry-run"]));
+    assert!(
+        dry.contains(&g) && dry.contains(&h2),
+        "the parent and the worse sibling go: {dry:?}"
+    );
+    for keep in [&h1, &k1, &k2, &n0.to_string()] {
+        assert!(
+            !dry.contains(keep),
+            "{keep} stays (best, tips, labelled): {dry:?}"
+        );
+    }
+    assert!(
+        listed(&p.json(&["prune", "--dry-run", "--until", "7d"])).is_empty(),
+        "--until 7d: all too young"
+    );
+    let o = p.run(&["prune"]);
+    assert!(
+        o.status.code() == Some(2) && String::from_utf8_lossy(&o.stderr).contains("add -f"),
+        "{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    let done = listed(&p.json(&["prune", "-f"]));
+    assert!(done.contains(&g) && done.contains(&h2), "{done:?}");
+    assert_eq!(
+        p.json(&["show", &h2])["record"]["rec"]["disk"]["state"],
+        "removed"
+    );
+    assert!(
+        p.json(&["show", &h1])["record"]["rec"]["disk"].is_null(),
+        "the best keeps its disk"
+    );
+    assert!(p.ok(&["prune", "--dry-run"]).contains("nothing to prune"));
+    assert!(
+        p.json(&["show", n0])["record"]["rec"]["disk"].is_null(),
+        "the labelled node keeps its disk"
+    );
+    p.ok(&["label", "-d", "prune-keep"]);
+    println!(
+        "ok   prune: --dry-run lists, --until, without a terminal it needs -f; tips, labels and the best stay"
     );
 }
 
@@ -2880,6 +3032,33 @@ fn docker_smoke() {
         "the whole disk has no other changes (no Docker noise)"
     );
     println!("ok   docker diff: the child's one added file, also over the whole disk");
+    // ooz rm deletes the snapshot's image; --rm makes none.
+    let snap = p.json(&["show", tips[1]])["record"]["rec"]["world"]["snapshot"]
+        .as_str()
+        .unwrap_or("")
+        .to_string();
+    let image = |s: &str| {
+        Command::new("docker")
+            .args(["image", "inspect", s])
+            .output()
+            .is_ok_and(|o| o.status.success())
+    };
+    assert!(image(&snap), "the snapshot is an image: {snap}");
+    p.ok(&["rm", tips[1]]);
+    assert!(!image(&snap), "ooz rm deleted the image {snap}");
+    let images = || {
+        Command::new("docker")
+            .args(["images", "-q"])
+            .output()
+            .map(|o| String::from_utf8_lossy(&o.stdout).lines().count())
+            .unwrap_or(0)
+    };
+    let before = images();
+    let s = p.ok(&["fork", "base", "--rm", "--task", "true", "-d", "-q"]);
+    let r = p.json(&["wait", s.trim()]);
+    assert_eq!(r[0]["reason"], "exit", "{r}");
+    assert_eq!(images(), before, "--rm makes no image");
+    println!("ok   docker rm: the snapshot's image is deleted; --rm makes none");
     let o = p.run(&["sleep", stop.trim(), "--json"]);
     let e: Value = serde_json::from_slice(&o.stderr).unwrap_or_default();
     assert!(

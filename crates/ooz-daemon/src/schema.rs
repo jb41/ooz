@@ -243,6 +243,18 @@ pub fn ops() -> Vec<Op> {
                 true,
             )]))
             .returns("the verdict note"),
+        op("DELETE", "/v1/nodes/{id}/disk", "rm", Project, "Delete a node's snapshot at the backend; its record stays (`ooz rm`)")
+            .params(vec![
+                path("id", "node ID"),
+                query("force", "boolean", "also a node a label points at"),
+            ])
+            .returns("{node, backend, snapshot, deleted (false while other nodes still use it), kept_for: [node IDs]}"),
+        op("POST", "/v1/prune", "prune", Project, "Delete the disks of the nodes nobody needs (`ooz prune`)")
+            .body(object(&[
+                ("until_s", int("only nodes older than this many seconds"), false),
+                ("dry_run", json!({"type": "boolean", "description": "only list what would go"}), false),
+            ]))
+            .returns("{dry_run, nodes: [{node, backend, snapshot, age_s}], snapshots, kept_shared: [{node, shares_with}], failed: [{backend, snapshot, error, nodes}]}"),
         op("POST", "/v1/diff", "diff", Project, "What changed on disk between two nodes (`ooz diff`)")
             .body(object(&[
                 ("a", s("node ID"), true),

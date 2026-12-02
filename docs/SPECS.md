@@ -33,6 +33,9 @@ Every `ooz` command finds the project by walking up from the current directory (
 | a session from a node that holds memory (a wake) | restore the machine with its memory: the processes continue; rewrite `/run/ooz/session.json` with the new session's token (the relay sends it), copy `--file` files, watch the same harness process; `--task` is refused | the node |
 | a session ends | freeze the disk into a node, write the stop record, destroy the machine (with `--rm`: no freeze, the node has no disk, a label run from stays); a failed freeze is tried three times, then the machine is kept and the session stays open as `freeze failed` until `ooz stop` or the next `ooz up` freezes it (`run`, `fork` and `wait` print why, stop waiting for it and exit 8) | – |
 | `ooz judge` | restore the node's disk into a fresh machine, stop the agent's processes in it (a node that holds memory brings them back; so do `ooz diff` and `ooz-bridge cat`), copy the judge files to `/judge/`, run `judge.command` in `workdir` | judge |
+| `ooz rm NODE` | delete the node's snapshot at the backend (`delete_snapshot`) and write a `disk` note on it (`state: removed`); a snapshot other nodes still use stays until the last of them is removed; a node a label points at needs `-f` | – |
+| `ooz prune` | the same for every node nobody needs: with children, no label, no live session from it, never the best of its siblings by a judge, older than `--until` | – |
+| a restore finds the snapshot gone (the plugin answers -32001) | write a `disk` note (`state: gone`) on every node that uses it; the command fails with exit 7 and says so, and `ooz ls` / `ooz show` mark those nodes | – |
 
 Everything runs as root. Spec files are read by the CLI at `create` (and `fork --model/--harness`); their content
 goes into the node (files as blobs), so a node never changes when you edit a file later. To use an edited harness
