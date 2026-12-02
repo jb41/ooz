@@ -370,7 +370,8 @@ code is 5 (`daemon_down`); with `--json` the error is one JSON object on stderr.
 code, the same in `ooz-bridge`: `ooz help errors`.
 
 A freeze that fails at the end of a session (a provider's snapshot stuck, say) is tried three times; then the
-machine is kept and `ooz ps` shows the session as `freeze failed`. `ooz stop <session>` tries again, and so does the
+machine is kept and `ooz ps` shows the session as `freeze failed`, with the plugin's reason under the table; `ooz run`
+and `ooz wait` print the reason, stop waiting for that session and exit 8. `ooz stop <session>` tries again, and so does the
 next `ooz up`; nothing of the agent's work is lost.
 
 ## Where things live

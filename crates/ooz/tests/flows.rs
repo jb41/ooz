@@ -1205,6 +1205,32 @@ fn freeze_failures(p: &Project, n0: &str) {
         text.contains(&format!("`ooz stop {s}` tries again")),
         "{text}"
     );
+    // ooz wait does not wait forever for it: it says why, stops waiting and exits 8 (failed); ooz ps says why too.
+    let o = p.run(&["wait", s]);
+    let (out, err) = (
+        String::from_utf8_lossy(&o.stdout),
+        String::from_utf8_lossy(&o.stderr),
+    );
+    assert!(
+        o.status.code() == Some(8)
+            && out.contains("freeze failed")
+            && out.contains(&format!("`ooz stop {s}` tries again"))
+            && err.contains("1 of 1 session could not freeze its machine"),
+        "{out} {err}"
+    );
+    let o = p.run(&["wait", s, "--json"]);
+    let rows: Value = serde_json::from_slice(&o.stdout).unwrap_or_default();
+    assert!(
+        o.status.code() == Some(8)
+            && rows[0]["status"] == "freeze failed"
+            && rows[0]["error"].is_string(),
+        "{rows}"
+    );
+    let ps = p.ok(&["ps"]);
+    assert!(
+        ps.contains(&format!("session {s}: freeze failed: ")),
+        "{ps}"
+    );
     // ooz stop tries the freeze again: now it works, the session ends with its exit code and a node.
     assert!(p.ok(&["stop", s]).contains("trying the freeze again"));
     let r = p.json(&["wait", s]);

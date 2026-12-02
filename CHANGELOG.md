@@ -20,6 +20,10 @@ release, the commit and when it was built. How releases are made: docs/DECISIONS
 
 ### Fixed
 
+- `ooz run`, `ooz fork` and `ooz wait` no longer wait forever for a session whose machine could not be frozen (the
+  session stays open as `freeze failed`, its machine kept): they print the plugin's reason with the hint that
+  `ooz stop SESSION` tries again, stop waiting for it and exit 8 (`failed`); `ooz ps` shows the reason under its
+  table, in red. Before, the only place that said why was `ooz show` and the daemon's log.
 - `ooz diff` leaves out /opt/ooz, where ooz puts the harness's wiring (`ooz-bridge`, mini-swe-agent's config with
   each session's model name): after a fork with another model it showed up as a change.
 

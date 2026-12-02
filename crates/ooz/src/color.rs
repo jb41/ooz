@@ -93,12 +93,14 @@ pub fn dim(s: &str) -> String {
     paint("2", s)
 }
 
-/// A session's status word: green for exit 0, red for another exit code, an error or a lost machine, yellow for a
-/// limit or a stop, cyan while it runs.
+/// A session's status word: green for exit 0, red for another exit code, an error, a lost machine or a failed
+/// freeze, yellow for a limit or a stop, cyan while it runs.
 pub fn status(s: &str) -> String {
     match s.trim() {
         "exit 0" => green(s),
-        t if t.starts_with("exit ") || t == "error" || t == "lost" => red(s),
+        t if t.starts_with("exit ") || t == "error" || t == "lost" || t == "freeze failed" => {
+            red(s)
+        }
         "limit" | "killed" => yellow(s),
         t if t == "starting" || t == "stopping" || t.starts_with("running") => cyan(s),
         _ => s.to_string(),

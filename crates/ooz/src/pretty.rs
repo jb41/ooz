@@ -242,6 +242,10 @@ pub fn history(v: &Value) {
 /// Session results from `run`, `fork`, `wait`.
 pub fn results(v: &Value) {
     for r in v.as_array().into_iter().flatten() {
+        if r["status"] == "freeze failed" {
+            println!("{}", crate::stuck_line(s(r, "/session"), &r["error"]));
+            continue;
+        }
         let mut err = r
             .get("error")
             .and_then(Value::as_str)
@@ -540,6 +544,13 @@ pub fn sessions(v: &Value) {
     line(head.into_iter().map(String::from).collect(), true);
     for r in rows {
         line(r, false);
+    }
+    // Why a session is stuck, which the table has no room for.
+    for x in a.iter().filter(|x| x["status"] == "freeze failed") {
+        println!(
+            "{}",
+            crate::stuck_line(s(x, "/start/id"), &x["freeze_error"])
+        );
     }
 }
 

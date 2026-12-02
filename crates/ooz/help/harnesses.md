@@ -346,7 +346,8 @@ machine that now reaches the daemon at another address (a new tunnel) cannot con
 
 Every ending freezes the disk into a new node (except when the machine is gone). A freeze that fails is tried three
 times; if it still fails, the machine is kept, the session stays open with the status `freeze failed` (`ooz ps`,
-`ooz show <session>` says why), and `ooz stop <session>` tries again, as does the next `ooz up`; the machine is
+`ooz show <session>`, `ooz run` and `ooz wait` say why; `run`, `fork` and `wait` stop waiting for it and exit 8), and
+`ooz stop <session>` tries again, as does the next `ooz up`; the machine is
 destroyed only once its node exists, so the agent's work is never lost to a failed snapshot. stdout and stderr go into the stop
 record as blobs: `ooz cat $(ooz show <node> --json | jq -r .made_by.stop.data.stdout)`. While the session runs,
 they are in the machine at `/var/lib/ooz/proc/<proc>.{out,err}`.

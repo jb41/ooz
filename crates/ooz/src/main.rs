@@ -801,11 +801,12 @@ async fn wait_sessions(c: &Client, ids: &[String], quiet: bool) -> Result<Vec<Va
     Ok(watch(c, ids, quiet, None, false).await?.ended)
 }
 
-/// What a watch ended with: the results of the sessions that ended, and the ones still running (when it returned
-/// early: `--timeout` ran out, or `--any` and one ended).
+/// What a watch ended with: the results of the sessions that ended, the ones still running (when it returned early:
+/// `--timeout` ran out, or `--any` and one ended), and the ones stuck because their machine could not be frozen.
 struct Watched {
     ended: Vec<Value>,
     running: Vec<Value>,
+    stuck: Vec<Value>,
     timed_out: bool,
 }
 
@@ -819,6 +820,9 @@ async fn watch(
 ) -> Result<Watched> {
     let deadline = limit.map(|d| std::time::Instant::now() + d);
     let mut done: Vec<Option<Value>> = vec![None; ids.len()];
+    // A session whose freeze failed stays open with its machine kept until `ooz stop` tries again, so it would never
+    // end by itself: the watch stops waiting for it and says why.
+    let mut stuck: Vec<Option<Value>> = vec![None; ids.len()];
     let mut latest: Vec<Value> = vec![Value::Null; ids.len()];
     let mut last = String::new();
     let mut timed_out = false;
@@ -827,12 +831,15 @@ async fn watch(
     loop {
         let mut status = Vec::new();
         for (i, id) in ids.iter().enumerate() {
-            if done[i].is_some() {
+            if done[i].is_some() || stuck[i].is_some() {
                 continue;
             }
             let s = c.get(&format!("/v1/sessions/{id}")).await?;
             if s.get("stop").is_some_and(|v| !v.is_null()) {
                 done[i] = Some(s);
+            } else if s["status"] == "freeze failed" {
+                eprintln!("{}", stuck_line(id, &s["freeze_error"]));
+                stuck[i] = Some(s);
             } else {
                 status.push(format!(
                     "session {} {} · {} calls · ${:.4}",
@@ -844,7 +851,10 @@ async fn watch(
                 latest[i] = s;
             }
         }
-        if done.iter().all(Option::is_some) || (any && done.iter().any(Option::is_some)) {
+        let settled: Vec<bool> = (0..ids.len())
+            .map(|i| done[i].is_some() || stuck[i].is_some())
+            .collect();
+        if settled.iter().all(|&b| b) || (any && settled.iter().any(|&b| b)) {
             break;
         }
         let left = deadline.map(|d| d.saturating_duration_since(std::time::Instant::now()));
@@ -863,9 +873,9 @@ async fn watch(
             _ = sigint.recv() => {
                 let left: Vec<&str> = ids
                     .iter()
-                    .zip(&done)
-                    .filter(|(_, d)| d.is_none())
-                    .map(|(id, _)| id.as_str())
+                    .enumerate()
+                    .filter(|(i, _)| done[*i].is_none() && stuck[*i].is_none())
+                    .map(|(_, id)| id.as_str())
                     .collect();
                 eprintln!("\nstopped watching; the sessions keep running in the daemon (`ooz stop` stops them)");
                 eprintln!("{line}");
@@ -876,11 +886,20 @@ async fn watch(
     }
     let running = ids
         .iter()
-        .zip(&done)
-        .zip(&latest)
-        .filter(|((_, d), _)| d.is_none())
-        .map(|((id, _), s)| {
+        .enumerate()
+        .filter(|(i, _)| done[*i].is_none() && stuck[*i].is_none())
+        .map(|(i, id)| {
+            let s = &latest[i];
             json!({"session": id, "status": s["status"], "calls": s["calls"], "usd": s["spent_usd"]})
+        })
+        .collect();
+    let stuck = ids
+        .iter()
+        .zip(stuck)
+        .filter_map(|(id, s)| s.map(|s| (id, s)))
+        .map(|(id, s)| {
+            json!({"session": id, "status": "freeze failed", "error": s["freeze_error"], "calls": s["calls"],
+                   "usd": s["spent_usd"]})
         })
         .collect();
     let ended = done
@@ -899,8 +918,35 @@ async fn watch(
     Ok(Watched {
         ended,
         running,
+        stuck,
         timed_out,
     })
+}
+
+/// What to say about a session whose machine could not be frozen.
+fn stuck_line(id: &str, error: &Value) -> String {
+    format!(
+        "session {id}: {}: {}; the machine is kept: `ooz stop {id}` tries again",
+        crate::color::red("freeze failed"),
+        error.as_str().unwrap_or("no reason given")
+    )
+}
+
+/// The error a watch ends with when sessions are stuck (exit 8, `failed`), after their results are shown.
+fn stuck_error(stuck: &[Value], total: usize) -> Result<()> {
+    if stuck.is_empty() {
+        return Ok(());
+    }
+    let ids: Vec<&str> = stuck.iter().filter_map(|r| r["session"].as_str()).collect();
+    fail!(
+        Failed,
+        "{} of {total} session{} could not freeze {} machine, which is kept: `ooz stop {}` tries again \
+         (`ooz show SESSION` says why)",
+        ids.len(),
+        if total == 1 { "" } else { "s" },
+        if ids.len() == 1 { "its" } else { "their" },
+        ids.join(" ")
+    )
 }
 
 /// Watch `ids` and print the result. Without a limit and `--any` the output is the plain list of results, as it
@@ -919,9 +965,11 @@ async fn watch_and_show(
         .map(Duration::from_secs);
     let w = watch(c, ids, out.quiet, dur, any).await?;
     if limit.is_none() && !any {
-        let v = Value::Array(w.ended);
+        let mut rows = w.ended;
+        rows.extend(w.stuck.iter().cloned());
+        let v = Value::Array(rows);
         out.show(&v, |v| ids_of(v, "/node"), pretty::results);
-        return Ok(());
+        return stuck_error(&w.stuck, ids.len());
     }
     let left: Vec<&str> = w
         .running
@@ -938,7 +986,7 @@ async fn watch_and_show(
         }
         cmd
     });
-    let v = json!({"ended": w.ended, "running": w.running, "next": next});
+    let v = json!({"ended": w.ended, "running": w.running, "stuck": w.stuck, "next": next});
     if out.json {
         println!("{}", serde_json::to_string_pretty(&v)?);
     } else if out.quiet {
@@ -951,6 +999,7 @@ async fn watch_and_show(
         }
     } else {
         pretty::results(&v["ended"]);
+        pretty::results(&v["stuck"]);
         for r in &w.running {
             println!(
                 "running  session {} · {} calls · ${:.4}",
@@ -973,7 +1022,7 @@ async fn watch_and_show(
         std::io::stdout().flush()?;
         std::process::exit(124);
     }
-    Ok(())
+    stuck_error(&w.stuck, ids.len())
 }
 
 struct Out {

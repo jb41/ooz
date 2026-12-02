@@ -30,6 +30,11 @@ Commands that take several IDs and act on each (`ooz stop`, `ooz sleep`, `ooz ju
 `{"session" or "node": ID, "error": …}` for each failure), and the command then fails with the first failure's kind,
 its message listing every ID that failed.
 
+`ooz run`, `ooz fork` and `ooz wait` stop waiting for a session whose machine could not be frozen (status
+`freeze failed`: the machine is kept and the session stays open, so it would never end by itself). They print the
+plugin's reason, show that session as a row `{"session": ID, "status": "freeze failed", "error": …}`, and exit 8
+(`failed`) once the other sessions ended; `ooz stop SESSION` tries the freeze again.
+
 With `--json` an error goes to stderr as one JSON object; `hint` is the help to read, when there is one:
 
 ```json
