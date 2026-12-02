@@ -32,6 +32,7 @@ daemon and the proxy can run in one process or on separate hosts, and they talk 
 | `ooz.toml` | the project file, written by `ooz init`; `ooz` finds it by walking up from the current directory, like `Cargo.toml` |
 | `.ooz/` | the generated store next to it: keys, logs, plugins, `tunnel.json` |
 | `.env` | secrets next to it: model provider keys, `E2B_API_KEY` |
+| `.env.example` | written by `ooz init`: the keys the project's defaults need, to copy to `.env` |
 
 ## Rules
 

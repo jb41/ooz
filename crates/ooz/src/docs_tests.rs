@@ -650,3 +650,68 @@ fn cli_help_snapshots() {
         changed.join("\n")
     );
 }
+
+/// The keys `ooz init` puts in .env.example for each backend are the "needs" column of `ooz help backends`, both ways,
+/// for every built-in backend.
+#[test]
+fn backend_keys_match_help() {
+    let topic = help::topic("backends").expect("backends topic").text();
+    for (name, _) in crate::up::PLUGINS {
+        assert!(
+            crate::project::BACKEND_KEYS.iter().any(|(n, _)| n == name),
+            "project::BACKEND_KEYS lacks the built-in backend {name}"
+        );
+    }
+    for (name, keys) in crate::project::BACKEND_KEYS {
+        let row = topic
+            .lines()
+            .find(|l| l.starts_with(&format!("| `{name}` |")))
+            .unwrap_or_else(|| panic!("ooz help backends has no row for {name}"));
+        let needs = row.split(" | ").nth(1).unwrap_or("");
+        let named: Vec<&str> = needs
+            .split('`')
+            .skip(1)
+            .step_by(2)
+            .filter(|w| {
+                !w.is_empty()
+                    && w.chars()
+                        .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
+            })
+            .collect();
+        let mut want: Vec<&str> = keys.to_vec();
+        let mut have = named.clone();
+        want.sort_unstable();
+        have.sort_unstable();
+        assert_eq!(
+            have, want,
+            "the keys of {name}: ooz help backends names {named:?}"
+        );
+    }
+}
+
+/// `ooz init` writes .env.example with the keys the defaults need, to fill in, and keeps one that exists.
+#[test]
+fn init_writes_env_example() {
+    let dir = std::env::temp_dir().join(format!("ooz-init-test-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    crate::init(&dir, "e2b", false).unwrap();
+    let ex = std::fs::read_to_string(dir.join(".env.example")).unwrap();
+    let active: Vec<&str> = ex
+        .lines()
+        .filter(|l| !l.starts_with('#') && l.contains('='))
+        .map(|l| l.split('=').next().unwrap_or(""))
+        .collect();
+    assert_eq!(active, ["OPENROUTER_API_KEY", "E2B_API_KEY"], "{ex}");
+    assert!(
+        ex.contains("# MODAL_TOKEN_SECRET=") && ex.contains("# ANTHROPIC_API_KEY="),
+        "{ex}"
+    );
+    std::fs::write(dir.join(".env.example"), "MINE=1\n").unwrap();
+    crate::init(&dir, "docker", true).unwrap();
+    assert_eq!(
+        std::fs::read_to_string(dir.join(".env.example")).unwrap(),
+        "MINE=1\n"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

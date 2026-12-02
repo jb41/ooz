@@ -10,6 +10,7 @@ One project = one directory with `ooz.toml`. Next to it:
 |---|---|---|
 | `ooz.toml` | you (`ooz init` writes a commented one) | defaults, limits, addresses, model providers, recipes, harnesses, judges |
 | `.env` | you | secrets: `OPENROUTER_API_KEY`, `E2B_API_KEY`, … as `KEY=value` lines, read like Docker Compose's `.env` (`#` comments, also after a value). Read by `ooz up`, never sent to a machine |
+| `.env.example` | `ooz init` | the keys this project's defaults need, then every other built-in provider's and backend's key commented out; copy it to `.env` (`ooz init` keeps one that exists) |
 | `.ooz/` | ooz | the store (records, blobs), keys, logs, plugin scripts, tunnel URLs. Do not edit |
 
 Every `ooz` command finds the project by walking up from the current directory (or `-C DIR`, which works like

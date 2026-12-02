@@ -7,7 +7,7 @@ Usage: ooz [OPTIONS] <COMMAND>
        ooz --skill
 
 Commands:
-  init      Create ooz.toml and .ooz/ in this directory
+  init      Create ooz.toml, .env.example and .ooz/ in this directory
   up        Start the daemon and the model proxy
   down      Stop what `ooz up` started
   logs      Show daemon and proxy logs

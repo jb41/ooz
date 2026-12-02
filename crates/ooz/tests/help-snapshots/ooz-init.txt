@@ -1,4 +1,4 @@
-Create ooz.toml and .ooz/ in this directory
+Create ooz.toml, .env.example and .ooz/ in this directory
 
 Usage: ooz init [OPTIONS]
 

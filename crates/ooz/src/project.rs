@@ -499,6 +499,72 @@ pub const BUILTIN_PROVIDERS: &[(&str, &str, &str)] = &[
     ("lmstudio", "http://localhost:1234/v1", ""),
 ];
 
+/// The variables in `.env` each built-in backend needs (the "needs" column of `ooz help backends`; a docs test keeps
+/// the two the same).
+pub const BACKEND_KEYS: &[(&str, &[&str])] = &[
+    ("docker", &[]),
+    ("e2b", &["E2B_API_KEY"]),
+    ("daytona", &["DAYTONA_API_KEY"]),
+    ("modal", &["MODAL_TOKEN_ID", "MODAL_TOKEN_SECRET"]),
+    (
+        "vercel",
+        &["VERCEL_TOKEN", "VERCEL_TEAM_ID", "VERCEL_PROJECT_ID"],
+    ),
+    ("blaxel", &["BL_API_KEY", "BL_WORKSPACE"]),
+    ("freestyle", &["FREESTYLE_API_KEY"]),
+    ("morph", &["MORPH_API_KEY"]),
+    ("instabox", &["INSTABOX_API_KEY"]),
+    ("boat", &["BOAT_API_KEY"]),
+    ("podman", &[]),
+];
+
+/// `.env.example` for a new project (`ooz init`): first the keys its defaults need, to fill in, then every other
+/// built-in provider's and backend's key, commented out. Returns the text and the keys to fill in.
+pub fn env_example(provider: &str, backend: &str) -> (String, Vec<String>) {
+    let line = |k: &str, why: &str| format!("{:<28}# {why}\n", format!("{k}="));
+    let provider_key = BUILTIN_PROVIDERS
+        .iter()
+        .find(|(n, _, _)| *n == provider)
+        .map(|(_, _, k)| *k)
+        .filter(|k| !k.is_empty());
+    let backend_keys: &[&str] = BACKEND_KEYS
+        .iter()
+        .find(|(n, _)| *n == backend)
+        .map_or(&[], |(_, k)| k);
+    let mut need = Vec::new();
+    let mut out = String::from(
+        "# Copy to .env next to ooz.toml and fill in (`cp .env.example .env`). .env holds the secrets: never commit it.\n\
+         # `ooz up` reads it and never sends it to a machine; `ooz provider ls` shows which keys it finds.\n\n\
+         # What this project's defaults need ([defaults] in ooz.toml):\n",
+    );
+    if let Some(k) = provider_key {
+        out += &line(k, &format!("model provider {provider}"));
+        need.push(k.to_string());
+    }
+    for k in backend_keys {
+        out += &line(k, &format!("backend {backend}"));
+        need.push(k.to_string());
+    }
+    if need.is_empty() {
+        out += "# nothing: a local model and a local backend\n";
+    }
+    out += "\n# Other model providers, for --model PROVIDER/NAME (`ooz provider ls`):\n";
+    for (n, _, k) in BUILTIN_PROVIDERS {
+        if !k.is_empty() && *n != provider {
+            out += &format!("# {k}=\n");
+        }
+    }
+    out += "\n# Other backends, for --backend NAME (`ooz help backends`):\n";
+    for (n, keys) in BACKEND_KEYS {
+        if *n != backend {
+            for k in *keys {
+                out += &format!("# {k}=\n");
+            }
+        }
+    }
+    (out, need)
+}
+
 pub fn builtin_provider(name: &str) -> Option<ProviderCfg> {
     let (_, url, key) = BUILTIN_PROVIDERS.iter().find(|(n, _, _)| *n == name)?;
     Some(ProviderCfg {

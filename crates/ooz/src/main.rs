@@ -70,7 +70,7 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Cmd {
-    /// Create ooz.toml and .ooz/ in this directory
+    /// Create ooz.toml, .env.example and .ooz/ in this directory
     Init {
         /// Default backend written into ooz.toml
         #[arg(long, default_value = "docker")]
@@ -1710,7 +1710,7 @@ fn init(dir: &std::path::Path, backend: &str, force: bool) -> Result<()> {
         &format!("backend = \"{backend}\""),
         1,
     );
-    std::fs::write(&path, text)?;
+    std::fs::write(&path, &text)?;
     std::fs::create_dir_all(dir.join(".ooz"))?;
     let gi = dir.join(".gitignore");
     if dir.join(".git").exists() || gi.exists() {
@@ -1729,8 +1729,40 @@ fn init(dir: &std::path::Path, backend: &str, force: bool) -> Result<()> {
             std::fs::write(&gi, format!("{cur}{sep}{add}"))?;
         }
     }
-    println!("wrote {} and .ooz/", path.display());
-    println!("next: put OPENROUTER_API_KEY=… in .env, then `ooz up`");
+    // .env.example: the keys the defaults need, to copy to .env; one that exists is the user's and stays.
+    let defaults: toml::Value = toml::from_str(&text)?;
+    let model = defaults
+        .get("defaults")
+        .and_then(|d| d.get("model"))
+        .and_then(|m| m.as_str())
+        .unwrap_or("");
+    let provider = model.split('/').next().unwrap_or("");
+    let (example, need) = project::env_example(provider, backend);
+    let ex = dir.join(".env.example");
+    let wrote_example = !ex.exists();
+    if wrote_example {
+        std::fs::write(&ex, example)?;
+    }
+    println!(
+        "wrote {}, {}.ooz/",
+        path.display(),
+        if wrote_example {
+            ".env.example and "
+        } else {
+            ""
+        }
+    );
+    if !wrote_example {
+        println!("kept the existing .env.example");
+    }
+    if need.is_empty() {
+        println!("next: `ooz up`");
+    } else {
+        println!(
+            "next: cp .env.example .env, fill in {}, then `ooz up`",
+            need.join(" and ")
+        );
+    }
     Ok(())
 }
 

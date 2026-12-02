@@ -6,6 +6,12 @@ release, the commit and when it was built. How releases are made: docs/DECISIONS
 
 ## Unreleased
 
+### Added
+
+- `ooz init` writes `.env.example`: the keys the project's defaults need (the default model's provider, the backend's
+  keys), to fill in, then every other built-in provider's and backend's key commented out; one that exists stays.
+  Its last line says which keys to fill in.
+
 ### Changed
 
 - The README's animations are GIFs (GitHub's app did not play the animated SVGs, and Safari played them

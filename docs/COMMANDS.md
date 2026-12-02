@@ -7,7 +7,7 @@ and exit codes: `ooz help errors`; the manual for agents: `ooz --skill`.
 
 | command | what it does |
 |---|---|
-| [`ooz init`](#ooz-init) | Create ooz.toml and .ooz/ in this directory |
+| [`ooz init`](#ooz-init) | Create ooz.toml, .env.example and .ooz/ in this directory |
 | [`ooz up`](#ooz-up) | Start the daemon and the model proxy |
 | [`ooz down`](#ooz-down) | Stop what `ooz up` started |
 | [`ooz logs`](#ooz-logs) | Show daemon and proxy logs |
@@ -61,7 +61,7 @@ Usage: ooz [OPTIONS] <COMMAND>
        ooz --skill
 
 Commands:
-  init      Create ooz.toml and .ooz/ in this directory
+  init      Create ooz.toml, .env.example and .ooz/ in this directory
   up        Start the daemon and the model proxy
   down      Stop what `ooz up` started
   logs      Show daemon and proxy logs
@@ -131,7 +131,7 @@ Help topics (ooz help <topic>):
 ## ooz init
 
 ```text
-Create ooz.toml and .ooz/ in this directory
+Create ooz.toml, .env.example and .ooz/ in this directory
 
 Usage: ooz init [OPTIONS]
 

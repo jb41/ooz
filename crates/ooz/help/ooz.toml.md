@@ -2,12 +2,14 @@
 
 One project is one directory with `ooz.toml`. Every `ooz` command finds it by walking up from the current directory
 (or from `-C DIR`, which works like `git -C`: relative paths in arguments are relative to DIR too), like git and
-cargo. `ooz init` writes a commented one. Next to it:
+cargo. `ooz init` writes a commented one, `.env.example`, and adds `.ooz/` and `.env` to `.gitignore` in a git
+repository (like `cargo init`). Next to it:
 
 | path | who writes it | what it is |
 |---|---|---|
 | `ooz.toml` | you | defaults, limits, addresses, model providers, backends, recipes, harnesses, judges |
 | `.env` | you | secrets: `OPENROUTER_API_KEY`, `E2B_API_KEY`, … as `KEY=value` lines, read like Docker Compose's `.env` (`#` comments, also after a value). Read by `ooz up`, never sent to a machine |
+| `.env.example` | `ooz init` | the keys this project's defaults need, then every other built-in provider's and backend's key commented out; copy it to `.env` (`ooz init` keeps one that exists) |
 | `.ooz/` | ooz | the store (records, blobs), keys, logs, plugin scripts, tunnel URLs. Do not edit |
 
 Every key is optional; the values shown are the defaults. Unknown keys are an error, so a typo never passes silently.
