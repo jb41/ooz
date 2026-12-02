@@ -1345,6 +1345,12 @@ fn backend(p: &Project, out: &Out, cmd: &BackendCmd) -> Result<()> {
             // Like the daemon: the plugin runs in the project directory with the project's .env.
             let status = std::process::Command::new("python3")
                 .arg(p.store.join("plugins").join("conformance.py"))
+                .arg("--color")
+                .arg(if crate::color::on() {
+                    "always"
+                } else {
+                    "never"
+                })
                 .arg("--recipe")
                 .arg(recipe.to_string())
                 .arg("--")

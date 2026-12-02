@@ -14,6 +14,10 @@ release, the commit and when it was built. How releases are made: docs/DECISIONS
 
 ### Changed
 
+- Marks in the checks and keys, like `gh pr checks`: `ooz provider ls` shows ✓ for a key that is set, ✗ for a missing
+  one; `ooz provider test`, `ooz backend test` and `ooz harness test` start each step with ✓ or ✗ (`!` for a warning,
+  `-` for a skipped step) and end with ✓ ok or ✗ FAILED. On a terminal they are green, red and yellow (`--color`,
+  `NO_COLOR`); the marks are text, so they read the same for an agent without colors.
 - The README's animations are GIFs (GitHub's app did not play the animated SVGs, and Safari played them
   slowly); `docs/media/build.py` makes them from the drawings and the recording.
 

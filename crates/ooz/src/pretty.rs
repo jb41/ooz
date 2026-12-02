@@ -662,8 +662,8 @@ pub fn providers(v: &Value) {
         .map(|x| {
             let key = match (s(x, "/key_env"), x["key_set"].as_bool() == Some(true)) {
                 ("", _) => "-".to_string(),
-                (k, true) => format!("{k} ({})", s(x, "/key_from")),
-                (k, false) => format!("{k} (missing)"),
+                (k, true) => format!("✓ {k} ({})", s(x, "/key_from")),
+                (k, false) => format!("✗ {k} (missing)"),
             };
             let priced = x["priced_models"].as_u64().unwrap_or(0);
             let cost = match (s(x, "/cost"), priced) {
@@ -691,24 +691,39 @@ pub fn providers(v: &Value) {
                 .unwrap_or(0)
         })
         .collect();
-    let line = |cells: Vec<&str>| {
+    // Widths come from the plain text; the marks and the warning are colored after padding, so columns stay put.
+    let line = |cells: Vec<&str>, header: bool| {
         let last = cells.len() - 1;
         let parts: Vec<String> = cells
             .iter()
             .enumerate()
             .map(|(i, c)| {
-                if i == last {
+                let padded = if i == last {
                     c.to_string()
                 } else {
                     format!("{c:<0$}", w[i])
+                };
+                match (header, i) {
+                    (false, 2) if c.starts_with('✓') => {
+                        padded.replacen('✓', &crate::color::mark(Some(true)), 1)
+                    }
+                    (false, 2) if c.starts_with('✗') => {
+                        padded.replacen('✗', &crate::color::mark(Some(false)), 1)
+                    }
+                    (false, 2) if *c == "-" => padded.replacen('-', &crate::color::mark(None), 1),
+                    (false, 3) if c.starts_with("none:") => {
+                        let pad = padded.len() - c.len();
+                        format!("{}{}", crate::color::yellow(c), " ".repeat(pad))
+                    }
+                    _ => padded,
                 }
             })
             .collect();
         println!("{}", parts.join("  "));
     };
-    line(head.to_vec());
+    line(head.to_vec(), true);
     for r in &rows {
-        line(r.iter().map(String::as_str).collect());
+        line(r.iter().map(String::as_str).collect(), false);
     }
 }
 
@@ -723,7 +738,8 @@ pub fn provider_test(v: &Value) {
         };
         if let Some(e) = c.get("error") {
             println!(
-                "  call {} ({kind}): HTTP {} after {} ms: {}",
+                "  {} call {} ({kind}): HTTP {} after {} ms: {}",
+                crate::color::mark(Some(false)),
                 i + 1,
                 c["status"],
                 c["ms"],
@@ -742,7 +758,8 @@ pub fn provider_test(v: &Value) {
             .collect::<Vec<_>>()
             .join(" ");
         println!(
-            "  call {} ({kind}): HTTP {} in {} ms, {} tok in, {} tok out, {} tool call(s), {cost}{}",
+            "  {} call {} ({kind}): HTTP {} in {} ms, {} tok in, {} tok out, {} tool call(s), {cost}{}",
+            crate::color::mark(Some(true)),
             i + 1,
             c["status"],
             c["ms"],
@@ -757,10 +774,21 @@ pub fn provider_test(v: &Value) {
             }
         );
     }
+    // A missing cost only warns (budgets are not enforced); every other problem fails the test.
     for p in v["problems"].as_array().into_iter().flatten() {
-        println!("  problem: {}", p.as_str().unwrap_or(""));
+        let p = p.as_str().unwrap_or("");
+        let m = if p.starts_with("no cost") {
+            crate::color::warn()
+        } else {
+            crate::color::mark(Some(false))
+        };
+        println!("  {m} {p}");
     }
-    println!("{}", if v["ok"] == true { "ok" } else { "FAILED" });
+    if v["ok"] == true {
+        println!("{} ok", crate::color::mark(Some(true)));
+    } else {
+        println!("{} FAILED", crate::color::mark(Some(false)));
+    }
 }
 
 /// `ooz backend ls`: one row per backend, like `docker plugin ls`.

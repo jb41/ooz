@@ -176,6 +176,16 @@ fn flows() {
                 .contains("budgets are not enforced"),
         "{v}"
     );
+    // The text form: a mark per call, a warning (not a failure) for the missing cost, the verdict marked.
+    let t = p.ok(&["provider", "test", "far/nocost-x"]);
+    assert!(
+        t.contains("  ✓ call 1 (streamed tool call)")
+            && t.contains("  ✓ call 2 (answer to the tool result)")
+            && t.contains("  ! no cost")
+            && t.ends_with("✓ ok\n")
+            && !t.contains('\x1b'),
+        "{t}"
+    );
     let t = p.run(&["provider", "test", "late/m"]);
     assert!(
         !t.status.success() && String::from_utf8_lossy(&t.stderr).contains("LATE_KEY is not set")

@@ -92,9 +92,8 @@ impl T {
         };
         if !self.opts.json {
             println!(
-                "  {name:<9} {:<4} {:>4} s  {detail}",
-                if ok { "ok" } else { "FAIL" },
-                secs
+                "  {} {name:<9} {secs:>4} s  {detail}",
+                crate::color::mark(Some(ok))
             );
         }
         self.steps
@@ -104,7 +103,11 @@ impl T {
 
     fn skip(&mut self, name: &str, why: &str) {
         if !self.opts.json {
-            println!("  {name:<9} skip         {why}");
+            println!(
+                "  {} {name:<9} {:>6}  {why}",
+                crate::color::mark(None),
+                "skip"
+            );
         }
         self.steps
             .push(json!({"step": name, "ok": null, "detail": why}));
@@ -253,9 +256,13 @@ pub fn run(exe: PathBuf, root: PathBuf, opts: Opts) -> Result<bool> {
                        "steps": t.steps});
         println!("{}", serde_json::to_string_pretty(&v)?);
     } else if failed.is_empty() {
-        println!("ok");
+        println!("{} ok", crate::color::mark(Some(true)));
     } else {
-        println!("failed: {}", failed.join(", "));
+        println!(
+            "{} failed: {}",
+            crate::color::mark(Some(false)),
+            failed.join(", ")
+        );
     }
     Ok(failed.is_empty())
 }

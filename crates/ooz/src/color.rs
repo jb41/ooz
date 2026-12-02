@@ -93,6 +93,21 @@ pub fn dim(s: &str) -> String {
     paint("2", s)
 }
 
+/// The mark before a check's line or a key's state: ✓ passed (green), ✗ failed (red), - skipped or not needed (dim).
+/// It is text, so it reads without colors too (an agent reading the output), like `gh pr checks`.
+pub fn mark(ok: Option<bool>) -> String {
+    match ok {
+        Some(true) => green("✓"),
+        Some(false) => red("✗"),
+        None => dim("-"),
+    }
+}
+
+/// `!` before a warning: something to know that does not fail the check.
+pub fn warn() -> String {
+    yellow("!")
+}
+
 /// A session's status word: green for exit 0, red for another exit code, an error, a lost machine or a failed
 /// freeze, yellow for a limit or a stop, cyan while it runs.
 pub fn status(s: &str) -> String {

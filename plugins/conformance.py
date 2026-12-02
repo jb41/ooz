@@ -10,6 +10,7 @@ checks that both see the parent's file and diverge independently, then destroys 
 import argparse
 import base64
 import json
+import os
 import subprocess
 import sys
 import time
@@ -42,8 +43,18 @@ class Plugin:
         self.p.wait(timeout=30)
 
 
+# Colors with ooz's rules: --color auto colors only on a terminal, without NO_COLOR and TERM=dumb (`ooz backend test`
+# passes always or never). The marks are text, so they read without colors too.
+COLOR = False
+
+
+def mark(ok):
+    m = "✓" if ok else "✗"
+    return f"\033[{32 if ok else 31}m{m}\033[0m" if COLOR else m
+
+
 def check(cond, what):
-    print(("ok   " if cond else "FAIL ") + what)
+    print(f"{mark(cond)} {what}")
     if not cond:
         raise SystemExit(1)
 
@@ -51,8 +62,12 @@ def check(cond, what):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--recipe", required=True)
+    ap.add_argument("--color", choices=["auto", "always", "never"], default="auto")
     ap.add_argument("cmd", nargs=argparse.REMAINDER)
     a = ap.parse_args()
+    global COLOR
+    COLOR = a.color == "always" or (a.color == "auto" and sys.stdout.isatty()
+                                    and not os.environ.get("NO_COLOR") and os.environ.get("TERM") != "dumb")
     cmd = a.cmd[1:] if a.cmd and a.cmd[0] == "--" else a.cmd
     pl = Plugin(cmd)
     made_lives, made_snaps = [], []
@@ -131,7 +146,7 @@ def main():
         pl.close()
     if not clean:
         raise SystemExit(1)
-    print(f"all checks passed in {time.time() - t0:.1f}s")
+    print(f"{mark(True)} all checks passed in {time.time() - t0:.1f}s")
 
 
 def cleanup(pl, lives, snaps):
@@ -147,15 +162,15 @@ def cleanup(pl, lives, snaps):
     for lv in lives:
         r = answer("destroy", live=lv)
         if "error" in r:
-            print(f"FAIL destroy {lv[:12]}: {r['error']}")
+            print(f"{mark(False)} destroy {lv[:12]}: {r['error']}")
             clean = False
     for s in snaps:
         r = answer("delete_snapshot", snapshot=s)
         if "error" in r:
-            print(f"FAIL delete_snapshot {s[:24]}: {r['error']}")
+            print(f"{mark(False)} delete_snapshot {s[:24]}: {r['error']}")
             clean = False
     alive = [lv for lv in lives if answer("exec", live=lv, cmd="true").get("error", {}).get("code") != -32001]
-    print(("ok   " if not alive else "FAIL ") + "destroy: every machine is gone"
+    print(f"{mark(not alive)} destroy: every machine is gone"
           + (f" (still answering: {', '.join(lv[:12] for lv in alive)})" if alive else ""))
     return clean and not alive
 
