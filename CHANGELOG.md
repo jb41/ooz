@@ -18,6 +18,11 @@ release, the commit and when it was built. How releases are made: docs/DECISIONS
   data: the README's diagram, docs/MODULES.md and `ooz viz` show the same, current.
 - docs/API.md, a design draft from before 0.1 with a table of the HTTP API: `ooz schema` is the reference.
 
+### Fixed
+
+- `ooz diff` leaves out /opt/ooz, where ooz puts the harness's wiring (`ooz-bridge`, mini-swe-agent's config with
+  each session's model name): after a fork with another model it showed up as a change.
+
 ## 0.6.0 (2026-11-30)
 
 ooz is open source (Apache 2.0). Harness versions work like image tags, `ooz ps` and `ooz show` say where a session's

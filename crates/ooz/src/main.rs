@@ -298,7 +298,7 @@ an hour. `--json` has them under `telemetry` (a node: `made_by.telemetry`)."
     #[command(
         long_about = "Show what changed on disk between two nodes, like `git diff` (and `docker diff` for one container).\n\n\
 Both disks are restored into throwaway machines and their regular files compared by content; symlinks, permissions, \
-ooz's own session files (/run/ooz, /var/lib/ooz), what the runtime writes per machine (/etc/hostname, /etc/hosts, \
+ooz's own files (/run/ooz, /var/lib/ooz, and /opt/ooz with the harness's wiring), what the runtime writes per machine (/etc/hostname, /etc/hosts, \
 /etc/resolv.conf) and Python's __pycache__ directories are left out. A fork node shares its parent's disk, so it has \
 no changes. Text files show as a unified diff (up to 100 files of 256 KB each; narrow with PATH).\n\n\
 -q prints nothing and exits 1 when something changed, 0 when nothing did, like `git diff --quiet`: \

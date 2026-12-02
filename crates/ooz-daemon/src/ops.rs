@@ -2091,6 +2091,7 @@ const DIFF_SKIP: &[&str] = &[
     "./dev",
     "./run/ooz",
     "./var/lib/ooz",
+    "./opt/ooz",
     "./tmp/ooz-diff",
     "./etc/hostname",
     "./etc/hosts",
