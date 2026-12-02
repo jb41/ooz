@@ -4,7 +4,12 @@ What changed in each release of `ooz` and `ooz-bridge`, newest first, in the for
 [Keep a Changelog](https://keepachangelog.com). `ooz --version` and `ooz version` show which build you run: the
 release, the commit and when it was built. How releases are made: docs/DECISIONS.md, "Versions".
 
-## Unreleased
+## 0.7.0 (2026-12-02)
+
+Control over what stays at the backend, where snapshot room is often the tightest limit: `ooz run --rm` keeps no
+disk, `ooz rm` and `ooz prune` delete the ones nobody needs (the records stay), and a snapshot deleted outside ooz is
+noted when it is found. `run`, `fork` and `wait` no longer wait forever for a session whose freeze failed, `ooz init`
+writes `.env.example`, and the check commands mark each step ✓ or ✗.
 
 ### Added
 
