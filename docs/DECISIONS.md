@@ -484,8 +484,9 @@ plan's snapshot limit was reached).
 - **`--rm` on `run` and `fork`, like `docker run --rm`:** no freeze at the end. The session still ends as a node, one
   without a disk (`world` null, `data.rm`), so "every session ends as a node" holds and `history` / `lineage` work.
   The label it ran from stays where it was (a branch must not move onto a node it cannot go on from); such a session
-  never sleeps. Open: whether a judge should score the live machine of a `--rm` session before it goes; today a judge
-  always gets a fresh machine from the snapshot.
+  never sleeps. A `--rm` session is not judged (Michał): a run like that is for an agent that does something and ends,
+  and what it leaves is its stdout and stderr (blobs in the stop record, read before the machine goes) and the
+  messages it posted; a judge needs a disk to restore, so it scores sessions that keep one.
 - **`ooz rm` (like `docker rmi`) and `ooz prune` (like `docker image prune`), records kept:** the store is
   append-only, so a removal is a `disk` note on the node (`state: removed`), not an edit; every restore asks one
   check (`ops::disk_of`) first and answers exit 7 with the reason. A fork node shares its parent's snapshot, so a
