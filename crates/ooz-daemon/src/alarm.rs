@@ -414,6 +414,7 @@ async fn wake(app: &Arc<App>, node_id: &str, a: &Alarm) -> ApiResult<String> {
         by: "daemon".into(),
         trigger: Some(json!({"kind": "alarm", "wake": a.note, "why": a.why})),
         claim: Some(claim),
+        rm: false,
     };
     match app.check_proxy_up().await {
         Ok(()) => ops::start_session(app, node, opts)

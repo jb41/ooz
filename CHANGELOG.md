@@ -8,6 +8,10 @@ release, the commit and when it was built. How releases are made: docs/DECISIONS
 
 ### Added
 
+- `ooz run --rm` and `ooz fork --rm`, like `docker run --rm`: the machine is destroyed at the end without a freeze, so
+  no snapshot is kept at the backend. The conversation, cost and exit code stay, and the session ends as a node
+  without a disk: `fork`, `diff` and `judge` of it say so (exit 7), `ooz show` marks it, a label run from stays where
+  it is, and such a session never sleeps.
 - `ooz init` writes `.env.example`: the keys the project's defaults need (the default model's provider, the backend's
   keys), to fill in, then every other built-in provider's and backend's key commented out; one that exists stays.
   Its last line says which keys to fill in.

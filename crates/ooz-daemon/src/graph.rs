@@ -244,10 +244,7 @@ pub async fn cat(app: &Arc<App>, sid: &str, node: &str, path: &str) -> ApiResult
 
 async fn cat_inner(app: &Arc<App>, id: &str, path: &str) -> ApiResult<Value> {
     let node = ops::get_node(app, id)?;
-    let world = node
-        .world
-        .clone()
-        .ok_or_else(|| ApiError::invalid("this node has no disk"))?;
+    let world = ops::need_disk(&node)?;
     let workdir = node
         .harness
         .workdir

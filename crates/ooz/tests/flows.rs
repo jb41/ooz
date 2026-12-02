@@ -224,6 +224,7 @@ fn flows() {
     one_session_per_agent(&p, &n0);
     harness_versions(&p, &n0);
     freeze_failures(&p, &n0);
+    snapshots(&p, &n0);
     sleep_and_wake(&p, &n0);
     quiet_sleep(&p, &n0);
     alarm(&p, &n0);
@@ -1116,6 +1117,67 @@ fn restore_config(p: &Project, n0: &str) {
     );
     println!(
         "ok   restore gets the backend's [backends.NAME] table as config (timeout_s for the copies)"
+    );
+}
+
+/// What is kept at the backend. `--rm` destroys the machine at the end without a freeze: the session ends as a node
+/// without a disk, which fork, diff and judge refuse with the reason; a label run from stays where it is.
+fn snapshots(p: &Project, n0: &str) {
+    let count = |dir: &str| {
+        std::fs::read_dir(p.root.join(".fake-world").join(dir))
+            .map(|d| d.count())
+            .unwrap_or(0)
+    };
+    let (snaps, machines) = (count("snapshots"), count("machines"));
+    let sid = p.ok(&[
+        "run",
+        n0,
+        "--rm",
+        "--task",
+        "echo gone > gone.txt",
+        "-d",
+        "-q",
+    ]);
+    let r = p.json(&["wait", sid.trim()]);
+    assert!(r[0]["reason"] == "exit" && r[0]["exit_code"] == 0, "{r}");
+    let node = r[0]["node"].as_str().unwrap().to_string();
+    assert_eq!(count("snapshots"), snaps, "--rm makes no snapshot");
+    assert_eq!(count("machines"), machines, "--rm destroys the machine");
+    let show = p.json(&["show", &node]);
+    assert!(
+        show["record"]["rec"]["world"].is_null() && show["record"]["rec"]["data"]["rm"] == true,
+        "{show}"
+    );
+    assert!(p.ok(&["show", &node]).contains("no disk (--rm)"));
+    for args in [
+        vec!["fork", node.as_str(), "-d", "-q"],
+        vec!["diff", n0, node.as_str()],
+        vec!["judge", "--with", "j", node.as_str()],
+    ] {
+        let o = p.run(&args);
+        let err = String::from_utf8_lossy(&o.stderr);
+        assert!(
+            o.status.code() == Some(7) && err.contains("has no disk: it ran with --rm"),
+            "{args:?}: {err}"
+        );
+    }
+    // Running from a label with --rm leaves the label where it was; an explicit --label is refused.
+    p.ok(&["label", "rm-base", n0]);
+    let sid = p.ok(&["run", "rm-base", "--rm", "--task", "exit 0", "-d", "-q"]);
+    p.json(&["wait", sid.trim()]);
+    assert_eq!(p.json(&["label"])["rm-base"], n0);
+    let o = p.run(&[
+        "run", n0, "--rm", "--label", "rm-x", "--task", "exit 0", "-d",
+    ]);
+    assert!(
+        o.status.code() == Some(6)
+            && String::from_utf8_lossy(&o.stderr).contains("--rm keeps no disk"),
+        "{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    p.ok(&["label", "-d", "rm-base"]);
+    println!(
+        "ok   --rm: no snapshot, the machine destroyed, a node without a disk that fork, diff and judge refuse; labels stay"
     );
 }
 

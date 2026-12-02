@@ -289,6 +289,7 @@ async fn wake(
         by: "daemon".into(),
         trigger: Some(json!({"kind": "msg", "notes": ids})),
         claim: Some(claim),
+        rm: false,
     };
     let res = match app.check_proxy_up().await {
         Ok(()) => ops::start_session(&app, node.clone(), opts)

@@ -585,6 +585,12 @@ struct SessionArgs {
     /// Wall time, e.g. 30m [default: limits.timeout]
     #[arg(long)]
     timeout: Option<String>,
+    /// Destroy the machine when the session ends instead of freezing its disk, like `docker run --rm`: the
+    /// conversation, cost and exit code stay, and it ends as a node without a disk (nothing to fork, diff or judge
+    /// from it). For runs whose disk you will not need, on backends with little room for snapshots. Such a session
+    /// never sleeps
+    #[arg(long)]
+    rm: bool,
     /// Print the session IDs and return at once; the sessions keep running (`ooz wait` to watch them)
     #[arg(short, long)]
     detach: bool,
@@ -778,6 +784,9 @@ fn session_body(p: &Project, s: &SessionArgs) -> Result<Map<String, Value>> {
     let mut b = Map::new();
     b.insert("env".into(), Value::Object(env));
     b.insert("task".into(), json!(task));
+    if s.rm {
+        b.insert("rm".into(), json!(true));
+    }
     b.insert(
         "limits".into(),
         p.limits(s.budget, s.timeout.as_deref(), s.no_budget)?,
@@ -1828,11 +1837,12 @@ async fn command(p: &Project, c: &Client, out: &Out, cmd: Cmd) -> Result<()> {
         } => {
             let (id, from_label) = c.resolve_node(&node).await?;
             check_budget(p, c, &id, None, &s).await?;
-            // Like a commit on a branch: running from a label moves that label to the new node.
+            // Like a commit on a branch: running from a label moves that label to the new node. With --rm the new node
+            // has no disk, so the label stays where it is (an explicit --label is refused by the daemon).
             let advance = match (label, no_label) {
                 (Some(l), _) => Some(l),
                 (None, true) => None,
-                (None, false) => from_label.then(|| node.clone()),
+                (None, false) => (from_label && !s.rm).then(|| node.clone()),
             };
             if let Some(a) = &advance
                 && !out.quiet

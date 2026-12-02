@@ -286,6 +286,10 @@ pub struct ForkReq {
     /// `ooz fork --label NAME`: each copy becomes an agent with a new label, NAME (n = 1) or NAME-1 … NAME-n.
     #[serde(default)]
     pub label: Option<String>,
+    /// `--rm`, like `docker run --rm`: each session's machine is destroyed at its end without a freeze, so it ends
+    /// as a node without a disk (its conversation, cost and exit code stay); such a session never sleeps.
+    #[serde(default)]
+    pub rm: bool,
 }
 
 /// The labels for n copies made agents: NAME alone, or NAME-1 … NAME-n (as `docker compose --scale` names
@@ -337,6 +341,12 @@ pub async fn fork(app: &Arc<App>, node_id: &str, req: ForkReq) -> ApiResult<Valu
     check_reserved(&req.env, "-e")?;
     if let Some(h) = req.overrides.as_ref().and_then(|o| o.harness.as_ref()) {
         check_reserved(&h.env, "the harness env")?;
+    }
+    if req.rm && (req.advance.is_some() || req.label.is_some()) {
+        return Err(ApiError::invalid(
+            "--rm keeps no disk, so a label could not point at the node it ends as; drop --label (with --rm the \
+             label you ran from stays where it is)",
+        ));
     }
     // One running session per agent, like `git worktree add` refusing a branch checked out elsewhere: a second one
     // would start from the label's old node, take half its messages and move the label back when it ends. The claim
@@ -438,6 +448,7 @@ pub async fn fork(app: &Arc<App>, node_id: &str, req: ForkReq) -> ApiResult<Valu
             by: app.cfg.user.clone(),
             trigger: holds_ram(&base).then(|| json!({"kind": "user"})),
             claim,
+            rm: req.rm,
         };
         handles.push(tokio::spawn(async move {
             start_session(&app, base, opts).await
@@ -628,6 +639,7 @@ async fn copy_live(
             by: format!("session:{sid}"),
             trigger: Some(json!({"kind": "fork", "parent": sid, "index": i + 1, "of": n})),
             claim,
+            rm: false,
         };
         handles.push(tokio::spawn(async move {
             start_session(&app, node, opts)
@@ -871,6 +883,31 @@ pub struct SessionOpts {
     pub trigger: Option<Value>,
     /// The agent's claim, taken by the caller before anything else; else `start_session` takes it for `advance`.
     pub claim: Option<Claim>,
+    /// `--rm`: no freeze at the end; the session ends as a node without a disk.
+    pub rm: bool,
+}
+
+/// A node's disk, or why it has none: it ran with `--rm`, so its machine was destroyed without a freeze. Everything
+/// that restores a node (a session, judge, diff, cat) asks here first.
+pub(crate) fn disk_of(node: &Node) -> Result<WorldRef, String> {
+    match &node.world {
+        Some(w) => Ok(w.clone()),
+        None if node.data.get("rm") == Some(&json!(true)) => {
+            Err("it ran with --rm, so its machine was destroyed without a freeze".into())
+        }
+        None => Err("it has none".into()),
+    }
+}
+
+/// `disk_of` as the API's answer: conflict (exit 7) with the reason.
+pub(crate) fn need_disk(node: &Node) -> ApiResult<WorldRef> {
+    disk_of(node).map_err(|why| {
+        ApiError::new(
+            axum::http::StatusCode::CONFLICT,
+            "conflict",
+            format!("node {} has no disk: {why}", node.id),
+        )
+    })
 }
 
 pub(crate) fn get_node(app: &App, id: &str) -> ApiResult<Node> {
@@ -918,10 +955,7 @@ pub(crate) async fn start_session(
         (None, Some(label)) => Some(claim_agent(app, label)?),
         (None, None) => None,
     };
-    let world = node
-        .world
-        .clone()
-        .ok_or_else(|| ApiError::invalid("node has no world"))?;
+    let world = need_disk(&node)?;
     app.check_reachable(&world.backend).await?;
     let pool = app.pool(&world.backend)?;
     let sid = new_id();
@@ -949,6 +983,7 @@ pub(crate) async fn start_session(
             "token_id": fingerprint(&token),
             "limits": opts.limits,
             "advance": opts.advance,
+            "rm": opts.rm,
             "env": opts.env.keys().collect::<Vec<_>>(),
             "files": opts.files.keys().collect::<Vec<_>>(),
             "why": opts.why,
@@ -1013,6 +1048,7 @@ pub(crate) async fn start_session(
             reading: false,
             agent: opts.advance.clone(),
             posts: Vec::new(),
+            rm: opts.rm,
             pending: None,
         },
     );
@@ -1479,8 +1515,14 @@ async fn monitor(
     // A harness that keeps running (`sleep_after`) sleeps with its memory when it is quiet, and its time and budget
     // limits put it to sleep instead of stopping it, on backends that keep memory.
     let quiet_after = node.harness.sleep_after_s;
+    let rm = app
+        .live
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(&sid)
+        .is_some_and(|l| l.rm);
     let can_sleep =
-        quiet_after.is_some() && pool.caps().await.is_ok_and(|c| c["ram_snapshot"] == true);
+        !rm && quiet_after.is_some() && pool.caps().await.is_ok_and(|c| c["ram_snapshot"] == true);
     let max_awake = if can_sleep { max_awake_s(&node) } else { None };
     let mut quiet = Quiet::default();
     let (exit, reason, error) = loop {
@@ -1692,7 +1734,7 @@ async fn finish(
     advance: Option<String>,
 ) {
     set_status(app, sid, "stopping");
-    let Some((sandbox, token, started, heads, spent, calls, backend, relay)) = ({
+    let Some((sandbox, token, started, heads, spent, calls, backend, relay, rm)) = ({
         let live = app.live.lock().unwrap_or_else(|e| e.into_inner());
         live.get(sid).map(|l| {
             (
@@ -1704,6 +1746,7 @@ async fn finish(
                 l.calls,
                 l.backend.clone(),
                 l.relay,
+                l.rm,
             )
         })
     }) else {
@@ -1717,9 +1760,14 @@ async fn finish(
     };
     let sl = short_id(sid);
     tracing::info!(
-        "session {sl}: harness ended ({reason:?}, exit {}) after {}s, {calls} model calls, ${spent:.4}; token revoked, freezing the disk",
+        "session {sl}: harness ended ({reason:?}, exit {}) after {}s, {calls} model calls, ${spent:.4}; token revoked, {}",
         exit.map(|e| e.to_string()).unwrap_or_else(|| "-".into()),
-        started.elapsed().as_secs()
+        started.elapsed().as_secs(),
+        if rm {
+            "destroying the machine without a freeze (--rm)"
+        } else {
+            "freezing the disk"
+        }
     );
     // The model route closes first, so nothing lands after the freeze.
     app.tokens
@@ -1758,21 +1806,26 @@ async fn finish(
     };
     let mut node_id = None;
     let mut attempt = 0;
-    let frozen = loop {
-        match pool.freeze(&sandbox, holds_wanted).await {
-            Ok(v) => break Ok(v),
-            Err(e) if attempt < FREEZE_PAUSES_S.len() => {
-                tracing::warn!(
-                    "session {sl}: freeze failed ({e}); trying again in {}s",
-                    FREEZE_PAUSES_S[attempt]
-                );
-                tokio::time::sleep(Duration::from_secs(FREEZE_PAUSES_S[attempt])).await;
-                attempt += 1;
+    // `--rm`: nothing is frozen, the node has no disk.
+    let frozen = if rm {
+        Ok(None)
+    } else {
+        loop {
+            match pool.freeze(&sandbox, holds_wanted).await {
+                Ok(v) => break Ok(Some(v)),
+                Err(e) if attempt < FREEZE_PAUSES_S.len() => {
+                    tracing::warn!(
+                        "session {sl}: freeze failed ({e}); trying again in {}s",
+                        FREEZE_PAUSES_S[attempt]
+                    );
+                    tokio::time::sleep(Duration::from_secs(FREEZE_PAUSES_S[attempt])).await;
+                    attempt += 1;
+                }
+                Err(e) => break Err(e),
             }
-            Err(e) => break Err(e),
         }
     };
-    let (snapshot, holds) = match frozen {
+    let frozen = match frozen {
         Ok(v) => v,
         Err(e) => {
             tracing::error!(
@@ -1800,6 +1853,7 @@ async fn finish(
             return;
         }
     };
+    let holds: Vec<String> = frozen.as_ref().map(|(_, h)| h.clone()).unwrap_or_default();
     let mut error = error;
     let with_ram = holds.iter().any(|h| h == "ram");
     // A node that holds memory records the harness process to keep watching when it wakes, and whether that process
@@ -1812,9 +1866,17 @@ async fn finish(
     } else if reason == StopReason::Sleep {
         reason = StopReason::Killed;
         error = Some(format!(
-            "{}the backend kept only the disk, so the session was stopped instead of put to sleep",
-            error.map(|e| format!("{e}; ")).unwrap_or_default()
+            "{}{}, so the session was stopped instead of put to sleep",
+            error.map(|e| format!("{e}; ")).unwrap_or_default(),
+            if rm {
+                "it ran with --rm and keeps no disk"
+            } else {
+                "the backend kept only the disk"
+            }
         ));
+    }
+    if rm {
+        node_data.insert("rm".into(), json!(true));
     }
     let recipe = from
         .world
@@ -1830,7 +1892,7 @@ async fn finish(
         model: from.model.clone(),
         harness: from.harness.clone(),
         history: heads,
-        world: Some(WorldRef {
+        world: frozen.map(|(snapshot, holds)| WorldRef {
             backend,
             snapshot,
             holds,
@@ -1949,10 +2011,7 @@ pub struct JudgeReq {
 /// Run a non-AI judge in a fresh copy of the node's world and pin its verdict to the node.
 pub async fn judge(app: &Arc<App>, node_id: &str, req: JudgeReq) -> ApiResult<Note> {
     let node = get_node(app, node_id)?;
-    let world = node
-        .world
-        .clone()
-        .ok_or_else(|| ApiError::invalid("node has no world"))?;
+    let world = need_disk(&node)?;
     let pool = app.pool(&world.backend)?;
     let spec = req.judge;
     let t0 = Instant::now();
@@ -2148,14 +2207,7 @@ fn sh_quote(s: &str) -> String {
 /// Both disks are restored into throwaway machines; b's machine also runs `diff -u` against a's copies.
 pub async fn diff(app: &Arc<App>, req: DiffReq) -> ApiResult<Value> {
     let (na, nb) = (get_node(app, &req.a)?, get_node(app, &req.b)?);
-    let (wa, wb) = match (&na.world, &nb.world) {
-        (Some(a), Some(b)) => (a.clone(), b.clone()),
-        _ => {
-            return Err(ApiError::invalid(
-                "both nodes need a world (a disk) to compare",
-            ));
-        }
-    };
+    let (wa, wb) = (need_disk(&na)?, need_disk(&nb)?);
     if wa.backend != wb.backend {
         return Err(ApiError::invalid(format!(
             "the nodes run on different backends ({} and {}); a diff needs one",
@@ -2398,6 +2450,7 @@ pub fn register_open_sessions(app: &App) -> Vec<OpenSession> {
                 reading: false,
                 agent: advance.clone(),
                 posts: Vec::new(),
+                rm: data.get("rm").and_then(Value::as_bool).unwrap_or(false),
                 pending: None,
             },
         );

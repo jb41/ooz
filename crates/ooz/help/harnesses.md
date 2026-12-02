@@ -344,7 +344,8 @@ machine and its harness running (model calls fail while the proxy is down), and 
 its budget, calls and wall-time clock. A harness that ended meanwhile is closed as `exit` with its exit code. A
 machine that now reaches the daemon at another address (a new tunnel) cannot continue: it is frozen as `lost`.
 
-Every ending freezes the disk into a new node (except when the machine is gone). A freeze that fails is tried three
+Every ending freezes the disk into a new node (except when the machine is gone, or with `--rm`: then the machine
+is destroyed without a freeze and the node has no disk). A freeze that fails is tried three
 times; if it still fails, the machine is kept, the session stays open with the status `freeze failed` (`ooz ps`,
 `ooz show <session>`, `ooz run` and `ooz wait` say why; `run`, `fork` and `wait` stop waiting for it and exit 8), and
 `ooz stop <session>` tries again, as does the next `ooz up`; the machine is

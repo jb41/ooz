@@ -65,8 +65,13 @@ pub fn node_line(n: &Value) -> String {
     } else {
         String::new()
     };
+    let disk = if n["world"].is_null() && n["data"]["rm"] == true {
+        format!("  {}", crate::color::dim("no disk (--rm)"))
+    } else {
+        String::new()
+    };
     format!(
-        "{}  {:<6} {}  by {}  model {}  harness {}{}{changed}{asleep}",
+        "{}  {:<6} {}  by {}  model {}  harness {}{}{changed}{asleep}{disk}",
         s(n, "/id"),
         s(n, "/op"),
         time(s(n, "/id")),

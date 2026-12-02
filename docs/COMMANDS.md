@@ -374,6 +374,9 @@ Options:
       --timeout <TIMEOUT>
           Wall time, e.g. 30m [default: limits.timeout]
 
+      --rm
+          Destroy the machine when the session ends instead of freezing its disk, like `docker run --rm`: the conversation, cost and exit code stay, and it ends as a node without a disk (nothing to fork, diff or judge from it). For runs whose disk you will not need, on backends with little room for snapshots. Such a session never sleeps
+
   -d, --detach
           Print the session IDs and return at once; the sessions keep running (`ooz wait` to watch them)
 
@@ -462,6 +465,9 @@ Options:
 
       --timeout <TIMEOUT>
           Wall time, e.g. 30m [default: limits.timeout]
+
+      --rm
+          Destroy the machine when the session ends instead of freezing its disk, like `docker run --rm`: the conversation, cost and exit code stay, and it ends as a node without a disk (nothing to fork, diff or judge from it). For runs whose disk you will not need, on backends with little room for snapshots. Such a session never sleeps
 
   -d, --detach
           Print the session IDs and return at once; the sessions keep running (`ooz wait` to watch them)

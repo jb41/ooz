@@ -162,6 +162,8 @@ pub struct Live {
     pub reading: bool,
     pub agent: Option<String>,
     pub posts: Vec<Instant>,
+    /// `ooz run --rm`: the end destroys the machine without a freeze, and the session never sleeps.
+    pub rm: bool,
     /// Set when the session's end could not freeze the machine: the machine is kept and the end waits here until
     /// `ooz stop` (or the next daemon start) freezes it.
     pub pending: Option<crate::ops::PendingStop>,

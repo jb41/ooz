@@ -369,6 +369,10 @@ Stop T1, start only the daemon (`ooz up daemon`), then `ooz run csv-1`: the daem
 code is 5 (`daemon_down`); with `--json` the error is one JSON object on stderr. Every error kind has its own exit
 code, the same in `ooz-bridge`: `ooz help errors`.
 
+`ooz run --rm` and `ooz fork --rm` skip the freeze, like `docker run --rm`: the machine is destroyed at the end, the
+conversation, cost and exit code stay, and the session ends as a node without a disk (`fork`, `diff` and `judge` of
+it say so). For runs whose disk you will not need, on a backend with little room for snapshots.
+
 A freeze that fails at the end of a session (a provider's snapshot stuck, say) is tried three times; then the
 machine is kept and `ooz ps` shows the session as `freeze failed`, with the plugin's reason under the table; `ooz run`
 and `ooz wait` print the reason, stop waiting for that session and exit 8. `ooz stop <session>` tries again, and so does the

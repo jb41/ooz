@@ -344,6 +344,13 @@ async fn sleep_session(
     let l = live
         .get_mut(&id)
         .ok_or_else(|| ApiError::not_found("no live session with this id"))?;
+    if l.rm {
+        return Err(ApiError::new(
+            StatusCode::CONFLICT,
+            "conflict",
+            "this session runs with --rm: it keeps no disk, so it cannot sleep with one; `ooz stop` ends it",
+        ));
+    }
     l.sleep_requested = true;
     l.stop_requested = true;
     Ok(Json(
@@ -1259,6 +1266,13 @@ async fn bridge_sleep(State(app): S, h: HeaderMap, b: Bytes) -> ApiResult<Json<V
             StatusCode::CONFLICT,
             "conflict",
             "this session is already ending",
+        ));
+    }
+    if l.rm {
+        return Err(ApiError::new(
+            StatusCode::CONFLICT,
+            "conflict",
+            "this session runs with --rm: it keeps no disk, so it cannot sleep with one; `ooz stop` ends it",
         ));
     }
     l.wake_at = until;
