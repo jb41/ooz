@@ -2,6 +2,7 @@
 
 #[macro_use]
 mod error;
+mod bridge;
 mod color;
 #[cfg(test)]
 mod docs_tests;

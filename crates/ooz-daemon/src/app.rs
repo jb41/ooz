@@ -68,8 +68,9 @@ pub struct DaemonConfig {
     /// `[backends.NAME]` tables from ooz.toml, sent as `config` with every `restore` (`create` gets the same table in
     /// its recipe), so copies and wakes get the backend's settings too (`timeout_s`, sizes).
     pub backend_config: HashMap<String, Value>,
-    /// Directory with `<arch>/ooz-bridge` static binaries.
-    pub bridge_dir: PathBuf,
+    /// Where `<arch>/ooz-bridge` (static binaries) for machines is; None: machines get none (`OOZ_BRIDGE_DIR=none`,
+    /// for tests and plugins under development).
+    pub bridge_dir: Option<PathBuf>,
     /// Who the CLI acts as in records (`user:<name>`).
     pub user: String,
     /// Reads ooz.toml and .env again (plugin commands, environment, backend tables) when a backend is unknown, so a

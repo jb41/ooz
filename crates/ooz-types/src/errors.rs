@@ -99,6 +99,7 @@ impl ErrorKind {
             "proxy_unreachable" => ErrorKind::DaemonDown,
             "rate_limited" => ErrorKind::Limit,
             "unauthorized" => ErrorKind::NotConfigured,
+            "not_configured" => ErrorKind::NotConfigured,
             _ => ErrorKind::Error,
         }
     }

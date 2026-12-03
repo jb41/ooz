@@ -85,6 +85,22 @@ machine either, and `ooz up -d` waits for them. A plugin says which kind it is w
   every session restores a node's snapshot into a new machine.
 - Reach out to the internet (the harness calls the proxy; setup steps install packages).
 
+## ooz-bridge in every machine
+
+`ooz create` uploads `ooz-bridge`, a small static Linux program, into each machine (`/opt/ooz/bin/ooz-bridge`), the
+build for the CPU the plugin names in `caps.arch` (`x86_64` or `aarch64`); a session refreshes it when the daemon's
+differs. It is the model relay that puts the current session token on every call (so an agent keeps working after a
+wake), the agent's commands (notes, graph reads, fork, sleep) and the deliveries to a harness that keeps running. A
+machine without it half-works, so `ooz create` refuses (exit 4) when there is none for the machine's CPU.
+
+Where the daemon takes it from, first match:
+
+| source | when |
+|---|---|
+| `OOZ_BRIDGE_DIR` | a folder with `<arch>/ooz-bridge`; `none` gives machines none (tests, a plugin under development) |
+| `target/bridge` of the source ooz was built from | a build from source, after `scripts/build-bridge.sh` |
+| `~/.cache/ooz/bridge/<version>/` (`$XDG_CACHE_HOME` when set) | an installed ooz: `ooz up` downloads both bridges of its own version from its GitHub release once, each checked against the release's SHA-256 |
+
 ## Protocol
 
 The daemon starts the plugin as a child process and speaks JSON-RPC 2.0 over its stdin/stdout, one JSON message per

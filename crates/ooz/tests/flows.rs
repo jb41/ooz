@@ -238,6 +238,7 @@ fn flows() {
     prices_and_reload(&p, &n0);
     pin_warning(&p, &n0);
     prune(&p, &n0);
+    missing_bridge(&p);
     down_and_reattach(&p, &n0);
     proxy_down(&p, &n0);
     drop(guard);
@@ -1259,6 +1260,37 @@ fn snapshots(p: &Project, n0: &str) {
     assert!(p.ok(&["ls"]).contains("disk gone at the backend"));
     println!(
         "ok   rm: snapshot deleted, record kept, a label needs -f, a shared snapshot stays until its last node; a snapshot gone at the backend is noted when found"
+    );
+}
+
+/// A daemon whose bridges lack the machines' CPU refuses `ooz create` (exit 4, the hint how to get one) and destroys
+/// the machine, instead of making one without `ooz-bridge` as it did.
+fn missing_bridge(p: &Project) {
+    let bridge = p.root.join("bridge");
+    std::fs::create_dir_all(bridge.join("x86_64")).unwrap();
+    std::fs::write(bridge.join("x86_64/ooz-bridge"), "another CPU's").unwrap();
+    p.ok(&["down", "--force"]);
+    p.ok(&["up", "-d"]);
+    let machines = || {
+        std::fs::read_dir(p.root.join(".fake-world/machines"))
+            .map(|d| d.count())
+            .unwrap_or(0)
+    };
+    let before = machines();
+    let o = p.run(&["create", "--image", "fake-image", "--command", "true"]);
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert!(
+        o.status.code() == Some(4)
+            && err.contains("no ooz-bridge for this backend's machines (fake)")
+            && err.contains("→ ooz help backends"),
+        "{err}"
+    );
+    assert_eq!(machines(), before, "the machine is destroyed");
+    std::fs::remove_dir_all(&bridge).unwrap();
+    p.ok(&["down", "--force"]);
+    p.ok(&["up", "-d"]);
+    println!(
+        "ok   create without a bridge for the machines' CPU: refused (exit 4) with the hint, the machine destroyed"
     );
 }
 
@@ -3278,13 +3310,14 @@ curl -s -w '\nHTTP %{http_code}\n' "$OPENAI_BASE_URL/chat/completions" \
             .env_remove("OOZ_URL")
             .env_remove("OOZ_KEY")
             .env_remove("OOZ_PROXY_KEY")
-            // Machines get the static bridge only where a test put one in `bridge/` (the Docker smoke test).
+            // Machines get the static bridge only where a test put one in `bridge/` (the Docker smoke test); the fake
+            // world's machines run on this computer, where two relays would share one port, so the rest get none.
             .env(
                 "OOZ_BRIDGE_DIR",
                 if self.root.join("bridge").is_dir() {
-                    self.root.join("bridge")
+                    self.root.join("bridge").into_os_string()
                 } else {
-                    self.root.join("no-bridge")
+                    "none".into()
                 },
             )
             .stdin(Stdio::null())

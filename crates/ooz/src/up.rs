@@ -178,12 +178,6 @@ pub fn plugins(p: &Project) -> Result<HashMap<String, Vec<String>>> {
     Ok(out)
 }
 
-fn bridge_dir() -> PathBuf {
-    std::env::var("OOZ_BRIDGE_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/bridge"))
-}
-
 /// A Cloudflare quick tunnel to a local port; returns the child (killed on drop) and its public URL.
 async fn open_tunnel(port: &str) -> Result<(tokio::process::Child, String)> {
     let mut child = tokio::process::Command::new("cloudflared")
@@ -314,6 +308,12 @@ stop it, or give this project another port: [{svc}] listen in ooz.toml\n→ ooz 
             );
         }
     }
+    // The bridges for machines, before anything starts (in the foreground also with -d, so a download shows).
+    let bridge_dir = if want("daemon") {
+        crate::bridge::ensure().await?
+    } else {
+        None
+    };
     if detach {
         return spawn_detached(p, services, tunnel).await;
     }
@@ -394,7 +394,7 @@ stop it, or give this project another port: [{svc}] listen in ooz.toml\n→ ooz 
             plugins: plugins(p)?,
             plugin_env: p.env.clone(),
             backend_config: p.backend_configs()?,
-            bridge_dir: bridge_dir(),
+            bridge_dir: bridge_dir.clone(),
             user: format!(
                 "user:{}",
                 std::env::var("USER").unwrap_or_else(|_| "local".into())

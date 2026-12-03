@@ -186,25 +186,34 @@ async fn prepare_world(
             ));
         }
     }
-    // The bridge binary for the machine's CPU, if it has been built (scripts/build-bridge.sh).
+    // The bridge binary for the machine's CPU. Without it a machine half-works (model calls go straight to the proxy,
+    // the agent's commands, deliveries and the token swap after a wake do not), so a missing one is an error.
     let caps = pool.caps().await?;
     let arch = caps.get("arch").and_then(Value::as_str).unwrap_or("x86_64");
-    let bridge = app.cfg.bridge_dir.join(arch).join("ooz-bridge");
-    match std::fs::read(&bridge) {
-        Ok(bytes) => {
-            pool.write(live, BRIDGE_PATH, &bytes, Some("755")).await?;
-            let r = pool.exec(live, &format!("ln -sf {BRIDGE_PATH} /usr/local/bin/ooz-bridge 2>/dev/null || sudo ln -sf {BRIDGE_PATH} /usr/local/bin/ooz-bridge"), &json!({}), None, 60).await?;
-            log.push_str(&format!(
-                "$ install ooz-bridge ({arch}, {} bytes) [exit {}]\n",
-                bytes.len(),
-                r.exit
-            ));
-        }
-        Err(_) => log.push_str(&format!(
-            "# ooz-bridge for {arch} not built, skipped ({})\n",
-            bridge.display()
-        )),
-    }
+    let Some(dir) = &app.cfg.bridge_dir else {
+        log.push_str("# ooz-bridge: none (OOZ_BRIDGE_DIR=none)\n");
+        return Ok(log);
+    };
+    let bridge = dir.join(arch).join("ooz-bridge");
+    let bytes = std::fs::read(&bridge).map_err(|_| {
+        ApiError::new(
+            axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+            "not_configured",
+            format!(
+                "no ooz-bridge for this backend's machines ({arch}) at {}: `ooz up` downloads this version's for an \
+                 installed ooz; from source, scripts/build-bridge.sh builds them, or point OOZ_BRIDGE_DIR at a folder \
+                 with <arch>/ooz-bridge\n→ ooz help backends",
+                bridge.display()
+            ),
+        )
+    })?;
+    pool.write(live, BRIDGE_PATH, &bytes, Some("755")).await?;
+    let r = pool.exec(live, &format!("ln -sf {BRIDGE_PATH} /usr/local/bin/ooz-bridge 2>/dev/null || sudo ln -sf {BRIDGE_PATH} /usr/local/bin/ooz-bridge"), &json!({}), None, 60).await?;
+    log.push_str(&format!(
+        "$ install ooz-bridge ({arch}, {} bytes) [exit {}]\n",
+        bytes.len(),
+        r.exit
+    ));
     Ok(log)
 }
 
@@ -1537,7 +1546,10 @@ async fn refresh_bridge(app: &App, pool: &Pool, sandbox: &str, sid: &str) {
     use sha2::{Digest, Sha256};
     let Ok(caps) = pool.caps().await else { return };
     let arch = caps.get("arch").and_then(Value::as_str).unwrap_or("x86_64");
-    let Ok(bytes) = std::fs::read(app.cfg.bridge_dir.join(arch).join("ooz-bridge")) else {
+    let Some(dir) = &app.cfg.bridge_dir else {
+        return;
+    };
+    let Ok(bytes) = std::fs::read(dir.join(arch).join("ooz-bridge")) else {
         return;
     };
     let want = hex::encode(Sha256::digest(&bytes));

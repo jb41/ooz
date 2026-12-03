@@ -496,3 +496,16 @@ plan's snapshot limit was reached).
 - **A snapshot gone at the backend is found lazily:** the restore that gets -32001 notes it on every node using it
   (`state: gone`). No protocol change; a check on demand (like `git fsck`) waits until someone needs it.
 - **No provider's own limits in the code** (Michał): `--rm` and `prune` work the same on every backend.
+
+## Where `ooz-bridge` comes from on an installed ooz (Michał, 2026-12-03)
+
+Installs go through dist's `curl | sh` installer, which installs only the program, so the two static `ooz-bridge`
+builds for machines (about 3 MB each) need another way onto the computer. Compiled into `ooz` (one file, always the
+same version) was weighed against downloading them: Michał chose the download, because machines are the only place a
+bridge runs, `ooz` stays small, and the release build makes them once instead of in every target's job. `ooz up`
+fetches both builds of its own version from its GitHub release into `~/.cache/ooz/bridge/<version>/`, checked against
+the release's SHA-256; a folder per version means a bridge never mismatches its daemon. `OOZ_BRIDGE_DIR` and a source
+build's `target/bridge` come first, and `OOZ_BRIDGE_DIR=none` makes machines without one (tests, plugins under
+development). A machine without a bridge half-works (model calls go straight to the proxy, nothing else does), so
+`ooz create` refuses when there is none instead of skipping it, as it did.
+

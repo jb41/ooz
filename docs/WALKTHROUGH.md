@@ -34,7 +34,8 @@ The commands assume your clone of ooz is in `~/code/ooz`; change the path where 
 
 ```sh
 cd ~/code/ooz && cargo build --release && export PATH="$HOME/code/ooz/target/release:$PATH"
-ls target/bridge/*/ooz-bridge || scripts/build-bridge.sh       # static bridge binaries for the machines
+ls target/bridge/*/ooz-bridge || scripts/build-bridge.sh       # static bridge binaries for the machines (an installed
+                                                                # ooz downloads its own at ooz up; ooz help backends)
 rm -rf ~/ooz-play && cp -R ~/code/ooz/examples/csvsum ~/ooz-play && cd ~/ooz-play
 ln -s ~/code/ooz/.env .env                                     # OPENROUTER_API_KEY lives there
 cat ooz.toml                                                    # read it: defaults, recipe, harness ping, judge

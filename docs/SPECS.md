@@ -13,6 +13,9 @@ One project = one directory with `ooz.toml`. Next to it:
 | `.env.example` | `ooz init` | the keys this project's defaults need, then every other built-in provider's and backend's key commented out; copy it to `.env` (`ooz init` keeps one that exists) |
 | `.ooz/` | ooz | the store (records, blobs), keys, logs, plugin scripts, tunnel URLs. Do not edit |
 
+Outside the project, one folder per user: `~/.cache/ooz/bridge/<version>/` (or under `$XDG_CACHE_HOME`), the
+`ooz-bridge` builds an installed ooz downloads at `ooz up` (`ooz help backends`).
+
 Every `ooz` command finds the project by walking up from the current directory (or `-C DIR`, which works like
 `git -C`: relative paths in arguments are relative to DIR too), like git and cargo.
 
@@ -20,7 +23,7 @@ Every `ooz` command finds the project by walking up from the current directory (
 
 | moment | what the daemon does in the machine | comes from |
 |---|---|---|
-| `ooz create` (once) | start a machine from `image`, create `workdir`, copy `files`, run `setup`, run `harness.install`, upload `ooz-bridge`, freeze the disk into a node | recipe, harness |
+| `ooz create` (once) | start a machine from `image`, create `workdir`, copy `files`, run `setup`, run `harness.install`, upload `ooz-bridge` for the machine's CPU (none there: refused, exit 4; `ooz help backends` says where it comes from), freeze the disk into a node | recipe, harness |
 | every session (`run`, `fork`) | restore the node's disk into a new machine, stop the agent's processes in it (on backends whose snapshots always keep memory the old harness comes back), set the variables below, copy the harness `files` (with `${OOZ_…}` filled), copy the session's `--file LOCAL:PATH` files (as they are), run `harness.command` in `workdir` | harness, the node's model, `ooz run` / `ooz fork` flags |
 | a harness that keeps running (`sleep_after`) is quiet | no model call in flight (the proxy reports each call's start and end), none for `sleep_after`, CPU under 10% over two probes 30 s apart, no `/run/ooz/stay-awake`: the daemon puts it to sleep, as `ooz sleep` does; its `--timeout`, its budget and the backend's `max_awake` put it to sleep too, instead of stopping it (backends that keep memory) | harness `sleep_after`, `[backends.NAME] max_awake` |
 | `ooz sleep` | freeze the disk and the memory into a node (`holds: ["disk", "ram"]`, `data.proc` = the harness process, `data.relay`), stop reason `sleep`, destroy the machine (backends that keep memory) | – |
