@@ -340,13 +340,53 @@ pub fn check_reserved(env: &Map<String, Value>, from: &str) -> ApiResult<()> {
     Ok(())
 }
 
+/// One reserved place for a session about to start, under `[limits] sessions`; given back when dropped (by then the
+/// session is in `live`, or it did not start).
+pub(crate) struct Slot(Arc<App>);
+
+impl Drop for Slot {
+    fn drop(&mut self) {
+        let mut r = self.0.reserved.lock().unwrap_or_else(|e| e.into_inner());
+        *r = r.saturating_sub(1);
+    }
+}
+
+/// Places for `n` sessions, all or none: the live sessions, the ones being started and these `n` stay within
+/// `[limits] sessions`, which stops a typo (`-n 500`) and an agent that forks itself again and again alike. Wakes of
+/// sleeping agents do not ask, so an agent never misses its job; they count once they run.
+pub(crate) fn reserve(app: &Arc<App>, n: usize) -> ApiResult<Vec<Slot>> {
+    let mut reserved = app.reserved.lock().unwrap_or_else(|e| e.into_inner());
+    let running = app.live.lock().unwrap_or_else(|e| e.into_inner()).len();
+    let max = app.cfg.max_sessions;
+    if running + *reserved + n > max {
+        let starting = if *reserved > 0 {
+            format!(" and {} starting", *reserved)
+        } else {
+            String::new()
+        };
+        return Err(ApiError::new(
+            axum::http::StatusCode::TOO_MANY_REQUESTS,
+            "limit",
+            format!(
+                "{n} more session(s) would pass [limits] sessions = {max} ({running} running{starting}): wait \
+                 for some to end (`ooz ps`), or raise it in ooz.toml and restart the daemon \
+                 (`ooz down && ooz up -d`)\n→ ooz help ooz.toml"
+            ),
+        ));
+    }
+    *reserved += n;
+    Ok((0..n).map(|_| Slot(app.clone())).collect())
+}
+
 /// Start n sessions from a node. With overrides, first write one `fork` node with the swapped parts.
 pub async fn fork(app: &Arc<App>, node_id: &str, req: ForkReq) -> ApiResult<Value> {
     let parent = get_node(app, node_id)?;
     let n = req.n.unwrap_or(1);
-    if n == 0 || n > 16 {
-        return Err(ApiError::invalid("n must be 1..16"));
+    if n == 0 {
+        return Err(ApiError::invalid("n must be at least 1"));
     }
+    // Before anything is written (a fork node, labels): the places for the sessions.
+    let mut slots = reserve(app, n)?;
     check_reserved(&req.env, "-e")?;
     if let Some(h) = req.overrides.as_ref().and_then(|o| o.harness.as_ref()) {
         check_reserved(&h.env, "the harness env")?;
@@ -459,8 +499,11 @@ pub async fn fork(app: &Arc<App>, node_id: &str, req: ForkReq) -> ApiResult<Valu
             claim,
             rm: req.rm,
         };
+        let slot = slots.pop();
         handles.push(tokio::spawn(async move {
-            start_session(&app, base, opts).await
+            let res = start_session(&app, base, opts).await;
+            drop(slot);
+            res
         }));
     }
     // Every start is awaited: a copy that could not start (a provider's quota, say) leaves the others running, and
@@ -500,8 +543,8 @@ pub async fn fork_live(
     n: usize,
     label: Option<String>,
 ) -> ApiResult<Value> {
-    if n == 0 || n > 16 {
-        return Err(ApiError::invalid("n must be 1..16"));
+    if n == 0 {
+        return Err(ApiError::invalid("n must be at least 1"));
     }
     let backend = {
         let live = app.live.lock().unwrap_or_else(|e| e.into_inner());
@@ -527,6 +570,8 @@ pub async fn fork_live(
     }
     let labels = copy_labels(app, label.as_deref(), n)?;
     app.check_proxy_up().await?;
+    // The agent hears at once when its copies would pass [limits] sessions.
+    let slots = reserve(app, n)?;
     let id = new_id();
     app.forks.lock().unwrap_or_else(|e| e.into_inner()).insert(
         id.clone(),
@@ -536,7 +581,7 @@ pub async fn fork_live(
     let labels2 = labels.clone();
     tokio::spawn(async move {
         tokio::time::sleep(Duration::from_secs(1)).await;
-        let res = copy_live(&app2, &pool, &sid2, labels2).await;
+        let res = copy_live(&app2, &pool, &sid2, labels2, slots).await;
         let sl = short_id(&sid2);
         let state = match res {
             Ok((node, copies, errors)) => {
@@ -575,6 +620,7 @@ async fn copy_live(
     pool: &Pool,
     sid: &str,
     labels: Vec<Option<String>>,
+    mut slots: Vec<Slot>,
 ) -> ApiResult<(String, Vec<Value>, Vec<String>)> {
     let (sandbox, from_id, heads, relay, limits, proc) = {
         let live = app.live.lock().unwrap_or_else(|e| e.into_inner());
@@ -650,11 +696,14 @@ async fn copy_live(
             claim,
             rm: false,
         };
+        let slot = slots.pop();
         handles.push(tokio::spawn(async move {
-            start_session(&app, node, opts)
+            let res = start_session(&app, node, opts)
                 .await
                 .and_then(Started::running)
-                .map(|s| json!({"session": s, "label": label}))
+                .map(|s| json!({"session": s, "label": label}));
+            drop(slot);
+            res
         }));
     }
     // Every start is awaited, so the copies that run are reported even when another one failed.

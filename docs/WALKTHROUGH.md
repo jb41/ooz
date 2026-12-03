@@ -153,6 +153,8 @@ ooz ps
 ooz wait $S
 ```
 
+- `-n` has no cap of its own: the project runs at most `[limits] sessions` (64) at once, and a fork that would pass
+  it is refused whole (exit 10). Machines start at most 8 at a time per backend; the rest wait their turn.
 - `-d` returns the session IDs at once (`-q` prints only them). A session is one run; its node exists only when it
   ends. `ooz ps` shows each running session's spend against its budget, its model calls, its time against the
   timeout and how much of that time went into model calls (MODEL; the rest is tools and the harness);

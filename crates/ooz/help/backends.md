@@ -165,7 +165,8 @@ Rules:
 - `meta` (`purpose`: create, session or judge; `session`; `node`; `name`) only helps people find machines at the
   provider (names, labels). Never depend on it.
 - The daemon may run several copies of the plugin at once, one per call in flight, and sends each copy one call at a
-  time. Keep no state in the plugin's memory: the provider is the state.
+  time (at most 8 machine starts, `create` and `restore`, at once per backend; the rest wait their turn). Keep no
+  state in the plugin's memory: the provider is the state.
 - stdout and stderr are UTF-8 text (invalid bytes replaced); file contents travel as base64.
 
 ## A complete minimal plugin

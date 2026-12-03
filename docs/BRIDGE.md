@@ -246,7 +246,8 @@ its own with its own budget, while you go on too. The command returns in every o
 it is: here it lists the copies; in a copy it prints `copy K of N`, so a script can branch on it (--json:
 `copy` in a copy, `copies` here). With --label NAME the copies become agents, NAME (-n 1) or NAME-1 …
 NAME-N: they sleep, wake and get messages (`ooz-bridge post @NAME-1 …`). Use it to try two ideas at once:
-after the fork each copy takes another path and posts what it found. On a backend that keeps only the disk:
+after the fork each copy takes another path and posts what it found. The copies count toward the project's
+[limits] sessions: a fork that would pass it is refused (exit 10). On a backend that keeps only the disk:
 unsupported (exit 9).
 
 Examples:

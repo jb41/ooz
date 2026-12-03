@@ -515,3 +515,20 @@ build's `target/bridge` come first, and `OOZ_BRIDGE_DIR=none` makes machines wit
 development). A machine without a bridge half-works (model calls go straight to the proxy, nothing else does), so
 `ooz create` refuses when there is none instead of skipping it, as it did.
 
+## How many sessions at once: `[limits] sessions` (Michał, 2026-12-03)
+
+`ooz fork -n` had a fixed cap of 16 from the first daemon (2026-11-17), never discussed; the agent's own fork copied
+it. It stood in the way of swarms (a hundred agents took seven forks) and guarded none of the real limits: the
+provider's quota of running machines, the computer that runs ooz (each plugin call in flight is a process), the money
+(n × budget), and an agent that forks itself again and again.
+
+- **`[limits] sessions` in ooz.toml, default 64:** how many sessions may run at once in the project. `run`, `fork -n`
+  and an agent's `ooz-bridge fork` reserve their places before anything is written, all or none, and past the limit
+  are refused (kind `limit`, exit 10) with how to raise it. One mechanism stops a typo (`-n 500`) and a fork chain
+  alike. Wakes of sleeping agents are never refused, so an agent does not miss its job; they count once they run.
+  The daemon reads it at `ooz up`.
+- **No cap on `-n` itself,** like `docker compose up --scale`; the provider's own quota still shows up as copies that
+  did not start, next to the ones that run.
+- **Machine starts in waves:** at most 8 `create` / `restore` calls in flight per backend (`plugin::PARALLEL_STARTS`,
+  like Compose's `COMPOSE_PARALLEL_LIMIT`), so a big fork does not start a plugin process and a provider call per copy
+  at the same moment. The plugins' `fork_max` in `caps` is still not read.

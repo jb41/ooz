@@ -163,7 +163,7 @@ generators. The operations marked `x-mcp-tool` are the tools an agent gets from 
     Fork {
         /// Node ID, label, or the ID of an ended session (its node)
         node: String,
-        /// Number of sessions
+        /// Number of sessions; the project runs at most [limits] sessions at once (64), a fork past it is refused
         #[arg(short = 'n', default_value_t = 1)]
         n: usize,
         /// Run with another model (provider/name); writes a fork node first

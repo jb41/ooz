@@ -430,7 +430,7 @@ Arguments:
 
 Options:
   -n <N>
-          Number of sessions
+          Number of sessions; the project runs at most [limits] sessions at once (64), a fork past it is refused
           
           [default: 1]
 

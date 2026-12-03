@@ -40,6 +40,8 @@ pub struct App {
     /// Agents (labels) whose session is being started: claimed before the machine is restored, released once the
     /// session is in `live` (or did not start), so two starts of one agent never overlap.
     pub starting: Mutex<std::collections::HashSet<String>>,
+    /// Sessions being started by `run`, `fork` and an agent's fork, not yet in `live` (`ops::reserve`).
+    pub reserved: Mutex<usize>,
     pub project_key: String,
     pub proxy_key: String,
     pub http: reqwest::Client,
@@ -73,6 +75,9 @@ pub struct DaemonConfig {
     pub bridge_dir: Option<PathBuf>,
     /// Who the CLI acts as in records (`user:<name>`).
     pub user: String,
+    /// `[limits] sessions`: how many sessions may run at once in the project, the live ones and the ones being
+    /// started (`ops::reserve`).
+    pub max_sessions: usize,
     /// Reads ooz.toml and .env again (plugin commands, environment, backend tables) when a backend is unknown, so a
     /// `[backends.NAME]` added while the daemon runs works without a restart.
     pub reload_plugins: Option<PluginsReload>,

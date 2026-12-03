@@ -69,6 +69,7 @@ pub async fn serve(
         forks: Mutex::new(HashMap::new()),
         waking: Mutex::new(std::collections::HashSet::new()),
         starting: Mutex::new(std::collections::HashSet::new()),
+        reserved: Mutex::new(0),
         project_key,
         proxy_key,
         http,

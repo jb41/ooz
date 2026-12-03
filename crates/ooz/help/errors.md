@@ -14,7 +14,7 @@ Every error has a kind, and every kind its own exit code, the same in `ooz` and 
 | 7 | `conflict` | the state does not allow it: a session still running, ooz already up, a file that exists |
 | 8 | `failed` | a machine, a world plugin, a model provider or a tunnel failed |
 | 9 | `unsupported` | the backend cannot do it |
-| 10 | `limit` | a budget, call or rate limit was reached |
+| 10 | `limit` | a budget, call, rate or session limit was reached |
 
 Exit codes that are not errors:
 

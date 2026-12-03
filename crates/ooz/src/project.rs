@@ -111,6 +111,9 @@ fn d_budget() -> f64 {
 fn d_timeout() -> String {
     "30m".into()
 }
+fn d_sessions() -> usize {
+    64
+}
 fn d_daemon_listen() -> String {
     "127.0.0.1:7777".into()
 }
@@ -179,12 +182,17 @@ pub struct LimitsCfg {
     pub budget: f64,
     #[serde(default = "d_timeout")]
     pub timeout: String,
+    /// How many sessions may run at once in the project (the daemon refuses more: `ooz run`, `ooz fork -n`, an
+    /// agent's `ooz-bridge fork`); read by `ooz up`.
+    #[serde(default = "d_sessions")]
+    pub sessions: usize,
 }
 impl Default for LimitsCfg {
     fn default() -> Self {
         LimitsCfg {
             budget: d_budget(),
             timeout: d_timeout(),
+            sessions: d_sessions(),
         }
     }
 }
@@ -683,6 +691,13 @@ impl Project {
 
     pub fn load(root: &Path) -> Result<Project> {
         let cfg: Config = load_toml(&root.join(FILE))?;
+        if cfg.limits.sessions == 0 {
+            fail!(
+                Invalid,
+                "{}: [limits] sessions must be at least 1 (how many sessions may run at once)\n→ ooz help ooz.toml",
+                root.join(FILE).display()
+            );
+        }
         let env_path = root.join(cfg.env_file.as_deref().unwrap_or(".env"));
         let env = ooz_types::local::read_dotenv(&env_path);
         Ok(Project {
@@ -1145,6 +1160,7 @@ harness = "mini-swe-agent"                            # built-in harness, or a [
 [limits]                                              # per session; `ooz run --budget/--timeout` override
 budget = 0.50                                         # USD of model calls
 timeout = "30m"
+sessions = 64                                         # running at once in this project (run, fork -n, agents' forks)
 
 [daemon]
 listen = "127.0.0.1:7777"

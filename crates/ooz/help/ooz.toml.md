@@ -27,6 +27,7 @@ judge = "hidden"                      # a [judges.NAME]
 [limits]                              # per session; ooz run --budget / --timeout override
 budget = 0.50                         # USD of model calls
 timeout = "30m"                       # 90s, 30m, 1h, 1h30m
+sessions = 64                         # running at once in this project (run, fork -n, agents' forks); more is refused, exit 10
 
 [daemon]
 listen = "127.0.0.1:7777"

@@ -8,12 +8,18 @@ release, the commit and when it was built. How releases are made: docs/DECISIONS
 
 ### Added
 
+- `[limits] sessions` in ooz.toml (default 64): how many sessions may run at once in the project. `ooz run`,
+  `ooz fork -n` and an agent's `ooz-bridge fork` past it are refused whole, nothing started (kind `limit`, exit 10),
+  with how to raise it; wakes of sleeping agents are never refused. Read by `ooz up`.
 - An installed ooz gets `ooz-bridge` for machines from its own version's GitHub release: `ooz up` downloads both
   builds once into `~/.cache/ooz/bridge/<version>/`, each checked against the release's SHA-256 (for releases built
   for the installer). `OOZ_BRIDGE_DIR=none` gives machines none, for tests and plugins under development.
 
 ### Changed
 
+- `ooz fork -n` and `ooz-bridge fork -n` are no longer capped at 16: `[limits] sessions` is the limit now.
+- Machines start in waves: at most 8 `create` / `restore` calls at once per backend, the rest wait their turn, so a
+  big fork does not start a plugin process and a provider call per copy at the same moment.
 - `ooz create` refuses (exit 4, with the hint how to get one) when there is no `ooz-bridge` for the machine's CPU;
   before, it made the machine without one, where the agent's commands, deliveries and the token after a wake did not
   work.

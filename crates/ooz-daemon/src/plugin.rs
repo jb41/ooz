@@ -111,6 +111,11 @@ impl Proc {
     }
 }
 
+/// Machine starts (`create`, `restore`) in flight at once per backend; the rest wait their turn, like Compose's
+/// `COMPOSE_PARALLEL_LIMIT`. A big `ooz fork -n` then starts in waves instead of one plugin process and one provider
+/// call per copy at the same moment.
+pub const PARALLEL_STARTS: usize = 8;
+
 pub struct Pool {
     backend: String,
     cmd: Vec<String>,
@@ -119,6 +124,7 @@ pub struct Pool {
     config: Value,
     cwd: Option<std::path::PathBuf>,
     idle: Mutex<Vec<Proc>>,
+    starts: tokio::sync::Semaphore,
     caps: tokio::sync::OnceCell<Value>,
 }
 
@@ -137,6 +143,7 @@ impl Pool {
             config,
             cwd,
             idle: Mutex::new(Vec::new()),
+            starts: tokio::sync::Semaphore::new(PARALLEL_STARTS),
             caps: tokio::sync::OnceCell::new(),
         }
     }
@@ -177,6 +184,7 @@ impl Pool {
 
     /// `meta` names and tags the machine at the provider (Docker container name and labels, E2B metadata).
     pub async fn create(&self, recipe: &Value, meta: &Value) -> Result<String, PluginError> {
+        let _turn = self.starts.acquire().await;
         let r = self
             .call("create", json!({"recipe": recipe, "meta": meta}))
             .await?;
@@ -324,6 +332,7 @@ impl Pool {
         n: usize,
         meta: &Value,
     ) -> Result<Vec<String>, PluginError> {
+        let _turn = self.starts.acquire().await;
         let r = self
             .call(
                 "restore",

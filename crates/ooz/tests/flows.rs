@@ -238,6 +238,7 @@ fn flows() {
     prices_and_reload(&p, &n0);
     pin_warning(&p, &n0);
     prune(&p, &n0);
+    session_limit(&p, &n0);
     missing_bridge(&p);
     down_and_reattach(&p, &n0);
     proxy_down(&p, &n0);
@@ -1291,6 +1292,57 @@ fn missing_bridge(p: &Project) {
     p.ok(&["up", "-d"]);
     println!(
         "ok   create without a bridge for the machines' CPU: refused (exit 4) with the hint, the machine destroyed"
+    );
+}
+
+/// `[limits] sessions` caps how many sessions run at once: a fork that would pass it is refused whole (exit 10,
+/// nothing started); below it, more than 16 copies start at once (the old fixed cap).
+fn session_limit(p: &Project, n0: &str) {
+    let ids = p.ok(&["fork", n0, "-n", "17", "--task", "true", "-d", "-q"]);
+    let ids: Vec<&str> = ids.split_whitespace().collect();
+    assert_eq!(ids.len(), 17, "{ids:?}");
+    let mut args = vec!["wait"];
+    args.extend(&ids);
+    let ended = p.json(&args);
+    assert!(
+        ended
+            .as_array()
+            .is_some_and(|a| a.len() == 17 && a.iter().all(|r| r["reason"] == "exit")),
+        "{ended}"
+    );
+    let toml = p.root.join("ooz.toml");
+    let orig = std::fs::read_to_string(&toml).unwrap();
+    std::fs::write(
+        &toml,
+        orig.replacen("[limits]\n", "[limits]\nsessions = 2\n", 1),
+    )
+    .unwrap();
+    p.ok(&["down"]);
+    p.ok(&["up", "-d"]);
+    let long = p.ok(&["run", n0, "--task", "sleep 30", "-d", "-q"]);
+    let sessions_before = p.json(&["ps", "-a"]).as_array().map_or(0, Vec::len);
+    let o = p.run(&["fork", n0, "-n", "2", "--task", "true", "-d", "-q"]);
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert!(
+        o.status.code() == Some(10)
+            && err.contains("[limits] sessions = 2 (1 running)")
+            && err.contains("ooz help ooz.toml"),
+        "{err}"
+    );
+    assert_eq!(
+        p.json(&["ps", "-a"]).as_array().map_or(0, Vec::len),
+        sessions_before,
+        "a refused fork starts nothing"
+    );
+    let one = p.ok(&["fork", n0, "--task", "true", "-d", "-q"]);
+    p.json(&["wait", one.trim()]);
+    p.ok(&["stop", long.trim()]);
+    p.json(&["wait", long.trim()]);
+    std::fs::write(&toml, &orig).unwrap();
+    p.ok(&["down"]);
+    p.ok(&["up", "-d"]);
+    println!(
+        "ok   [limits] sessions: a fork past it is refused whole (exit 10); 17 copies at once below it"
     );
 }
 

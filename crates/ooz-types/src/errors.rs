@@ -84,7 +84,7 @@ impl ErrorKind {
             }
             ErrorKind::Failed => "a machine, a world plugin, a model provider or a tunnel failed",
             ErrorKind::Unsupported => "the backend cannot do it",
-            ErrorKind::Limit => "a budget, call or rate limit was reached",
+            ErrorKind::Limit => "a budget, call, rate or session limit was reached",
         }
     }
 
@@ -97,7 +97,7 @@ impl ErrorKind {
             "unsupported" => ErrorKind::Unsupported,
             "provider_error" => ErrorKind::Failed,
             "proxy_unreachable" => ErrorKind::DaemonDown,
-            "rate_limited" => ErrorKind::Limit,
+            "rate_limited" | "limit" => ErrorKind::Limit,
             "unauthorized" => ErrorKind::NotConfigured,
             "not_configured" => ErrorKind::NotConfigured,
             _ => ErrorKind::Error,

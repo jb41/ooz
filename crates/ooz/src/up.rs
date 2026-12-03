@@ -399,6 +399,7 @@ stop it, or give this project another port: [{svc}] listen in ooz.toml\n→ ooz 
                 "user:{}",
                 std::env::var("USER").unwrap_or_else(|_| "local".into())
             ),
+            max_sessions: p.cfg.limits.sessions,
             reload_plugins: Some({
                 let root = p.root.clone();
                 std::sync::Arc::new(move || {

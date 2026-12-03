@@ -61,6 +61,7 @@ judge = "…"                           # a [judges.NAME]
 [limits]                              # per session; ooz run --budget / --timeout override
 budget = 0.50                         # USD of model calls
 timeout = "30m"                       # 90s, 30m, 1h
+sessions = 64                         # running at once in this project (run, fork -n, agents' forks); more is refused, exit 10
 
 [daemon]
 listen = "127.0.0.1:7777"
@@ -235,7 +236,7 @@ stderr as `{"error": {"kind", "exit_code", "message", "hint"}}` (`hint`: the hel
 | 7 | `conflict` | the state does not allow it: a session still running, ooz already up, a file that exists |
 | 8 | `failed` | a machine, a world plugin, a model provider or a tunnel failed |
 | 9 | `unsupported` | the backend cannot do it |
-| 10 | `limit` | a budget, call or rate limit was reached |
+| 10 | `limit` | a budget, call, rate or session limit was reached |
 
 Not errors: 0 done (for `run`, `fork`, `wait`: every session ended, whatever its own result); 1 from `ooz diff -q`
 (the nodes differ) and from `ooz provider test` / `ooz backend test` (the check failed); 124 the time of
