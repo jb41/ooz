@@ -4,7 +4,10 @@ What changed in each release of `ooz` and `ooz-bridge`, newest first, in the for
 [Keep a Changelog](https://keepachangelog.com). `ooz --version` and `ooz version` show which build you run: the
 release, the commit and when it was built. How releases are made: docs/DECISIONS.md, "Versions".
 
-## Unreleased
+## 0.9.0 (2026-12-03)
+
+ooz tells you when a newer release is out, once a day at a terminal, and `ooz self update` installs it over an ooz
+the installer put in place.
 
 ### Added
 
