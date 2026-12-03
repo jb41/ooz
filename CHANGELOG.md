@@ -8,6 +8,9 @@ release, the commit and when it was built. How releases are made: docs/DECISIONS
 
 ### Added
 
+- Installs without Rust: `curl -fsSL https://ooz.sh/install | sh` puts a prebuilt `ooz` into `~/.local/bin` (or
+  `$XDG_BIN_HOME`) and adds it to PATH, for macOS (Apple silicon, Intel) and Linux (x86_64, arm64, static). Each
+  release is built by dist from its tag, with checksums and GitHub attestations for every file.
 - `[limits] sessions` in ooz.toml (default 64): how many sessions may run at once in the project. `ooz run`,
   `ooz fork -n` and an agent's `ooz-bridge fork` past it are refused whole, nothing started (kind `limit`, exit 10),
   with how to raise it; wakes of sleeping agents are never refused. Read by `ooz up`.

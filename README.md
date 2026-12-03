@@ -45,15 +45,25 @@ ooz history start                         # what the agent and the model said
 
 ## Install
 
-ooz builds from source for now (macOS and Linux).
+```sh
+curl -fsSL https://ooz.sh/install | sh
+```
 
-What it needs:
+For macOS (Apple silicon and Intel) and Linux (x86_64 and arm64, one static build for every distribution). It puts
+`ooz` into `~/.local/bin` (or `$XDG_BIN_HOME`) and adds that to your PATH; `OOZ_INSTALL_DIR` picks another folder,
+`OOZ_NO_MODIFY_PATH=1` leaves PATH alone. The first `ooz up` downloads `ooz-bridge`, the small program each machine
+gets, for this version. Every [release](https://github.com/jb41/ooz/releases) carries the archives, their checksums and
+GitHub attestations (`gh attestation verify FILE -R jb41/ooz`).
 
-- [Rust](https://rustup.rs) (the version in `rust-toolchain.toml` installs by itself);
-- [Docker](https://docs.docker.com/get-docker/): the default backend, and the build of the in-machine tool;
+What it needs next to it:
+
+- [Docker](https://docs.docker.com/get-docker/): the default backend;
 - [uv](https://docs.astral.sh/uv/): the backends are small Python plugins that uv runs with their own dependencies;
 - a key from a model provider: [OpenRouter](https://openrouter.ai) reaches most models; fourteen others and four kinds of local server are built in;
 - for remote backends (E2B, Daytona, …) their key, and [cloudflared](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/) so their machines reach your computer (or a public address of your own).
+
+From source, with [Rust](https://rustup.rs) (the version in `rust-toolchain.toml` installs by itself) and Docker for
+the bridge build ([CONTRIBUTING.md](CONTRIBUTING.md)):
 
 ```sh
 git clone https://github.com/jb41/ooz && cd ooz
