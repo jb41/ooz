@@ -20,6 +20,8 @@ targets = [
 install-path = ["$XDG_BIN_HOME/", "$XDG_DATA_HOME/../bin", "~/.local/bin"]
 install-updater = false
 github-attestations = true
+# Attest every file at the end (the default attests only the archives' jobs, not the ooz-bridge builds).
+github-attestations-phase = "host"
 pr-run-mode = "plan"
 # After the release is out, its notes' wrapped lines are joined (.github/workflows/release-notes.yml).
 post-announce-jobs = ["./release-notes"]
