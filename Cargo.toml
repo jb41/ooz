@@ -27,3 +27,7 @@ ulid = "1"
 [profile.release]
 strip = true
 lto = "thin"
+
+# The profile dist builds releases with (dist-workspace.toml).
+[profile.dist]
+inherits = "release"

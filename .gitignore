@@ -17,3 +17,6 @@ docs/research/
 
 # macOS Finder files, in any folder
 .DS_Store
+
+# What scripts/release-bridges.sh makes for a release
+ooz-bridge-*-unknown-linux-musl*

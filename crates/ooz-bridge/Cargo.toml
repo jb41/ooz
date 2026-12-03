@@ -16,3 +16,6 @@ serde_json.workspace = true
 libc = "0.2"
 ureq = "3"
 
+# Not an archive of its own: it goes into machines, and releases carry it as ooz's extra artifacts.
+[package.metadata.dist]
+dist = false

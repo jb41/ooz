@@ -474,6 +474,12 @@ rings go to the daemon and Hermes's channel works inside the machine); RAM freez
   had uncommitted changes (scripts/build_version.rs, run by both crates' build.rs). `ooz version` shows this ooz and
   the build the project's daemon runs (from `/v1/health`), and says when they differ: a daemon keeps the build it
   started with until `ooz down && ooz up -d`. The daemon's first log line names its build.
+- Pushing the tag releases (Michał, 2026-12-03): dist (dist-workspace.toml, .github/workflows/release.yml, written
+  by `dist generate`) builds `ooz` for macOS arm64 and x86_64 and Linux x86_64 and arm64 (static musl), the two
+  `ooz-bridge` builds machines get (scripts/release-bridges.sh, cross-built with cargo-zigbuild), the shell
+  installer, checksums and GitHub attestations, and creates the GitHub Release with the version's CHANGELOG.md
+  section as notes; a last job joins the notes' wrapped lines, which GitHub would show as line breaks
+  (.github/workflows/release-notes.yml). A version with a pre-release part (`0.8.0-rc.1`) is a GitHub pre-release.
 
 ## What stays at the backend: `--rm`, `ooz rm`, `ooz prune` (Michał, 2026-12-02)
 

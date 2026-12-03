@@ -1,0 +1,26 @@
+# dist (https://axodotdev.github.io/cargo-dist/) makes the releases: a pushed tag vX.Y.Z builds ooz for each target in
+# CI, writes the shell installer (`curl -fsSL https://ooz.sh/install | sh`) and creates the GitHub Release with the
+# notes from CHANGELOG.md. `dist generate` rewrites .github/workflows/release.yml from this file; `dist plan` shows
+# what a release would make.
+[workspace]
+members = ["cargo:."]
+
+[dist]
+cargo-dist-version = "0.34.0"
+ci = "github"
+installers = ["shell"]
+# macOS on Apple silicon and Intel; Linux as static musl builds, so one binary runs on every distribution.
+targets = [
+    "aarch64-apple-darwin",
+    "x86_64-apple-darwin",
+    "x86_64-unknown-linux-musl",
+    "aarch64-unknown-linux-musl",
+]
+# Like uv: $XDG_BIN_HOME, else ~/.local/bin; the installer adds it to PATH (OOZ_NO_MODIFY_PATH=1 does not).
+install-path = ["$XDG_BIN_HOME/", "$XDG_DATA_HOME/../bin", "~/.local/bin"]
+install-updater = false
+github-attestations = true
+pr-run-mode = "plan"
+# After the release is out, its notes' wrapped lines are joined (.github/workflows/release-notes.yml).
+post-announce-jobs = ["./release-notes"]
+github-custom-job-permissions = { "release-notes" = { contents = "write" } }

@@ -40,3 +40,17 @@ libtest-mimic = "0.8.2"
 [[test]]
 name = "flows"
 harness = false
+
+# Released by dist (dist-workspace.toml), although the workspace does not publish to crates.io; each release also
+# carries the static ooz-bridge builds that an installed ooz downloads at `ooz up`.
+[package.metadata.dist]
+dist = true
+
+[[package.metadata.dist.extra-artifacts]]
+artifacts = [
+    "ooz-bridge-x86_64-unknown-linux-musl",
+    "ooz-bridge-x86_64-unknown-linux-musl.sha256",
+    "ooz-bridge-aarch64-unknown-linux-musl",
+    "ooz-bridge-aarch64-unknown-linux-musl.sha256",
+]
+build = ["../../scripts/release-bridges.sh"]

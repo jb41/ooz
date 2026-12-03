@@ -1,0 +1,30 @@
+# Run by the release workflow after dist publishes a release (post-announce-jobs in dist-workspace.toml). GitHub shows
+# every newline in a release's notes as a line break and CHANGELOG.md is wrapped at 120 columns, so the notes are
+# joined back into paragraphs and list items (scripts/release-notes.py).
+name: Release notes
+
+on:
+  workflow_call:
+    inputs:
+      plan:
+        required: true
+        type: string
+
+jobs:
+  join-lines:
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      PLAN: ${{ inputs.plan }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Join the wrapped lines of the release notes
+        run: |
+          TAG=$(python3 -c 'import json, os; print(json.loads(os.environ["PLAN"])["announcement_tag"])')
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json body --jq .body > "$RUNNER_TEMP/notes.md"
+          python3 scripts/release-notes.py < "$RUNNER_TEMP/notes.md" > "$RUNNER_TEMP/joined.md"
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --notes-file "$RUNNER_TEMP/joined.md"

@@ -21,5 +21,6 @@
 - Secrets only in `.env` next to `ooz.toml` (never printed, logged or committed).
 - Versions (docs/DECISIONS.md "Versions"): a change people or agents notice goes under `## Unreleased` in CHANGELOG.md
   in the same commit; at a checkpoint bump `version` in Cargo.toml's `[workspace.package]` (minor for a group of
-  features, patch for fixes), turn Unreleased into that version, commit `release X.Y.Z`, tag `vX.Y.Z`, push the tag.
-  `ooz version` shows which build the CLI and the daemon run.
+  features, patch for fixes), turn Unreleased into that version, commit `release X.Y.Z`, tag `vX.Y.Z`, push the tag:
+  the release workflow (dist, `dist-workspace.toml`) builds the binaries and the installer and creates the GitHub
+  Release. `ooz version` shows which build the CLI and the daemon run.
