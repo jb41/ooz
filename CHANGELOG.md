@@ -4,6 +4,17 @@ What changed in each release of `ooz` and `ooz-bridge`, newest first, in the for
 [Keep a Changelog](https://keepachangelog.com). `ooz --version` and `ooz version` show which build you run: the
 release, the commit and when it was built. How releases are made: docs/DECISIONS.md, "Versions".
 
+## Unreleased
+
+### Added
+
+- ooz says when a newer release is out, like `gh`: at most once a day, after a command that worked, one line on stderr
+  with the command that updates it; only at a terminal (not with `--json` or `-q`, not in CI), and
+  `OOZ_NO_UPDATE_NOTIFIER=1` turns it off. `ooz version` names the newest release.
+- `ooz self update`, like `rustup self update`: installs the newest release over an ooz the installer put in place
+  (by running that release's installer into the same folder); a build from source gets `git pull && cargo build
+  --release` instead.
+
 ## 0.8.0 (2026-12-03)
 
 ooz installs without Rust: `curl -fsSL https://ooz.sh/install | sh` puts a prebuilt `ooz` on macOS or Linux. Each

@@ -13,8 +13,10 @@ One project = one directory with `ooz.toml`. Next to it:
 | `.env.example` | `ooz init` | the keys this project's defaults need, then every other built-in provider's and backend's key commented out; copy it to `.env` (`ooz init` keeps one that exists) |
 | `.ooz/` | ooz | the store (records, blobs), keys, logs, plugin scripts, tunnel URLs. Do not edit |
 
-Outside the project, one folder per user: `~/.cache/ooz/bridge/<version>/` (or under `$XDG_CACHE_HOME`), the
-`ooz-bridge` builds an installed ooz downloads at `ooz up` (`ooz help backends`).
+Outside the project, per user: `~/.cache/ooz/bridge/<version>/` (or under `$XDG_CACHE_HOME`), the `ooz-bridge` builds
+an installed ooz downloads at `ooz up` (`ooz help backends`); `~/.cache/ooz/update.json`, when ooz last asked for the
+newest release; `~/.config/ooz/ooz-receipt.json` (or under `$XDG_CONFIG_HOME`), the installer's receipt, which
+`ooz self update` reads.
 
 Every `ooz` command finds the project by walking up from the current directory (or `-C DIR`, which works like
 `git -C`: relative paths in arguments are relative to DIR too), like git and cargo.
@@ -203,6 +205,16 @@ How the values reach the machine depends on where it runs:
 |---|---|---|
 | local Docker, or any backend whose plugin gives `caps.host` | `http://host.docker.internal:7778/v1` (Docker's name for the host; else the plugin's `caps.host`) | `http://host.docker.internal:7777` |
 | E2B, any remote world | `[proxy] public_url`, else the quick tunnel `https://<random>.trycloudflare.com/v1` | `[daemon] public_url`, else the tunnel |
+
+## Variables on your computer
+
+Read where `ooz` runs, never passed into a machine (`OOZ_*` is reserved inside machines only):
+
+| variable | read by | what it does |
+|---|---|---|
+| `OOZ_NO_UPDATE_NOTIFIER` | `ooz` | set (to anything): no daily notice of a newer release, and `ooz version` does not ask (like `GH_NO_UPDATE_NOTIFIER`) |
+| `OOZ_BRIDGE_DIR` | `ooz up` | a folder with `<arch>/ooz-bridge` for machines; `none` gives machines none (`ooz help backends`) |
+| `OOZ_INSTALL_DIR`, `OOZ_NO_MODIFY_PATH` | the installer | where `curl -fsSL https://ooz.sh/install \| sh` puts `ooz`, and `1` to leave PATH alone |
 
 ## Who talks to whom
 

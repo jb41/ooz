@@ -78,3 +78,14 @@ The machine knows only 6, 7 and 8 and holds one secret, its session token. Befor
 the proxy's `/health` and refuses with a clear error when the proxy is down.
 
 On your computer, `OOZ_URL` and `OOZ_KEY` point the CLI at another daemon (row 1), e.g. one on a server.
+
+## On your computer
+
+A few variables are read on the computer that runs `ooz`, never passed into a machine (the reservation of `OOZ_*`
+above is about the machine's environment):
+
+| variable | read by | what it does |
+|---|---|---|
+| `OOZ_NO_UPDATE_NOTIFIER` | `ooz` | set (to anything): no daily notice of a newer release, and `ooz version` does not ask (like `GH_NO_UPDATE_NOTIFIER`) |
+| `OOZ_BRIDGE_DIR` | `ooz up` | a folder with `<arch>/ooz-bridge` for machines; `none` gives machines none (`ooz help backends`) |
+| `OOZ_INSTALL_DIR`, `OOZ_NO_MODIFY_PATH` | the installer | where `curl -fsSL https://ooz.sh/install \| sh` puts `ooz`, and `1` to leave PATH alone |

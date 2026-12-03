@@ -11,6 +11,7 @@ mod help;
 mod pretty;
 mod project;
 mod up;
+mod update;
 mod version;
 mod viz;
 
@@ -125,9 +126,16 @@ the next `ooz up` re-attaches them, or freezes the ones whose harness ended.")]
 A build is the release, the commit it was built from with that commit's time, and when it was built; `+dirty` after \
 the commit means the build had uncommitted changes. `ooz --version` prints the same line for this ooz alone. A daemon \
 keeps running the build it started with: after a new build, `ooz down && ooz up -d` restarts it on the new one \
-(with sessions running, `ooz down --force` and then `ooz up -d` re-attaches them)."
+(with sessions running, `ooz down --force` and then `ooz up -d` re-attaches them).\n\nIt also asks GitHub for the \
+newest release and says how to update (`ooz self update`), unless OOZ_NO_UPDATE_NOTIFIER is set."
     )]
     Version,
+    /// This ooz itself: `ooz self update`, like `rustup self update`
+    #[command(name = "self")]
+    Myself {
+        #[command(subcommand)]
+        cmd: SelfCmd,
+    },
     /// Print the daemon's HTTP API as OpenAPI 3.1 JSON, like `hc schema`
     #[command(
         long_about = "Print the daemon's HTTP API as an OpenAPI 3.1 document (JSON on stdout), like herdr-core's \
@@ -594,6 +602,20 @@ struct CreateArgs {
     /// Why, stored on the node
     #[arg(long)]
     why: Option<String>,
+}
+
+#[derive(Subcommand)]
+enum SelfCmd {
+    /// Install the newest release over this ooz, like `rustup self update` and `uv self update`
+    #[command(
+        long_about = "Install the newest release over this ooz, like `rustup self update` and `uv self update`: it runs \
+that release's installer into the folder this ooz is in. Only for an ooz the installer put there (`curl -fsSL \
+https://ooz.sh/install | sh`, whose receipt names that folder); a build from source gets `git pull && cargo build \
+--release` instead. A daemon started before keeps its build until `ooz down && ooz up -d`.\n\nOnce a day, after a \
+command, ooz itself says when a newer release is out (on a terminal, not with --json or -q, not in CI); \
+OOZ_NO_UPDATE_NOTIFIER=1 turns that off."
+    )]
+    Update,
 }
 
 #[derive(clap::Args, Clone)]
@@ -1179,10 +1201,13 @@ async fn main() {
     unsafe {
         libc::signal(libc::SIGPIPE, libc::SIG_DFL);
     }
-    if let Err(e) = run().await {
-        // `--json` is global, so a plain look at the arguments also covers errors before or during parsing.
-        let json = std::env::args().any(|a| a == "--json");
-        std::process::exit(error::report(&e, json));
+    match run().await {
+        Ok(()) => update::finish().await,
+        Err(e) => {
+            // `--json` is global, so a plain look at the arguments also covers errors before or during parsing.
+            let json = std::env::args().any(|a| a == "--json");
+            std::process::exit(error::report(&e, json));
+        }
     }
 }
 
@@ -1229,6 +1254,20 @@ async fn run() -> Result<()> {
         cli_command().print_help()?;
         return Ok(());
     };
+    // Once a day, while the command runs: is there a newer ooz (said after it, for a person at a terminal).
+    if !matches!(
+        cmd,
+        Cmd::Version | Cmd::Myself { .. } | Cmd::Help { .. } | Cmd::Schema
+    ) && update::wanted(cli.json, cli.quiet)
+    {
+        update::start();
+    }
+    if let Cmd::Myself {
+        cmd: SelfCmd::Update,
+    } = &cmd
+    {
+        return update::self_update().await;
+    }
     if let Cmd::Init { backend, force } = &cmd {
         return init(&dir, backend, *force);
     }
@@ -1307,10 +1346,17 @@ async fn show_version(dir: &std::path::Path, out: &Out) -> Result<()> {
             })
         }
     };
+    let newest = if std::env::var_os("OOZ_NO_UPDATE_NOTIFIER").is_some_and(|v| !v.is_empty()) {
+        Value::Null
+    } else {
+        update::newest_for_version().await
+    };
     if out.json {
         println!(
             "{}",
-            serde_json::to_string_pretty(&json!({"client": client, "daemon": daemon}))?
+            serde_json::to_string_pretty(
+                &json!({"client": client, "daemon": daemon, "newest": newest})
+            )?
         );
         return Ok(());
     }
@@ -1334,6 +1380,19 @@ async fn show_version(dir: &std::path::Path, out: &Out) -> Result<()> {
             println!("daemon   {line}");
             println!("         {}", p.daemon_url());
         }
+    }
+    if let Some(v) = newest["version"].as_str() {
+        if newest["newer"] == true {
+            println!(
+                "newest   {} is out: {}",
+                color::yellow(v),
+                newest["update"].as_str().unwrap_or("")
+            );
+        } else {
+            println!("newest   {v}, this one");
+        }
+    } else if let Some(e) = newest["error"].as_str() {
+        println!("newest   unknown ({})", e.lines().next().unwrap_or(""));
     }
     Ok(())
 }
@@ -2500,6 +2559,7 @@ a wake its model calls carry the old token and fail"
         | Cmd::Logs { .. }
         | Cmd::Status
         | Cmd::Version
+        | Cmd::Myself { .. }
         | Cmd::Schema
         | Cmd::Provider { .. }
         | Cmd::Backend { .. }

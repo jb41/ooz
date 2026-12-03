@@ -532,3 +532,18 @@ provider's quota of running machines, the computer that runs ooz (each plugin ca
 - **Machine starts in waves:** at most 8 `create` / `restore` calls in flight per backend (`plugin::PARALLEL_STARTS`,
   like Compose's `COMPOSE_PARALLEL_LIMIT`), so a big fork does not start a plugin process and a provider call per copy
   at the same moment. The plugins' `fork_max` in `caps` is still not read.
+
+## Telling about a newer ooz, and `ooz self update` (Michał, 2026-12-03)
+
+- **The notice, like `gh`:** after any command that worked, at most once a day, one line on stderr naming the newer
+  release and the command that updates this ooz (`ooz self update` for the installer's, `git pull && cargo build` for a
+  source build, the `curl | sh` line otherwise). Only for a person at a terminal: never with `--json` or `-q`, when
+  stderr is not a terminal (agents and scripts), in CI, or with `OOZ_NO_UPDATE_NOTIFIER` set (Michał chose the
+  gh-style name; `OOZ_*` stays reserved inside machines, not on the computer). The check runs while the command does,
+  with a 2-second limit, and a failed one also waits a day, so an offline computer does not slow every command. The
+  daemon never checks. Michał chose any command over only `ooz up`, so a daemon running for weeks does not hide it.
+- **`ooz self update`, like `rustup self update` and `uv self update`:** for an ooz whose folder the installer's
+  receipt names, it runs the newest release's installer into that folder, after moving the running binary aside
+  (Linux will not overwrite a running file) and back if the installer fails. dist's updater library (axoupdater) does
+  the same, but it brings reqwest 0.13 with OpenSSL, which would end the static Linux builds.
+

@@ -125,8 +125,15 @@ fn flows() {
         ver["client"]["line"],
         "ooz status shows the daemon's build"
     );
+    // ooz self update only updates an ooz its installer put in place; this one is built from source.
+    let o = p.run(&["self", "update"]);
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert!(
+        o.status.code() == Some(7) && err.contains("built from source") && err.contains("git pull"),
+        "{err}"
+    );
     println!(
-        "ok   --version, ooz version, ooz status: the release, commit and build of the CLI and the daemon"
+        "ok   --version, ooz version, ooz status: the release, commit and build of the CLI and the daemon; self update of a source build refused"
     );
     up_guards(&p, up.port);
     let providers = p.json(&["provider", "ls"]);
@@ -3362,6 +3369,8 @@ curl -s -w '\nHTTP %{http_code}\n' "$OPENAI_BASE_URL/chat/completions" \
             .env_remove("OOZ_URL")
             .env_remove("OOZ_KEY")
             .env_remove("OOZ_PROXY_KEY")
+            // `ooz version` would ask GitHub for the newest release; the tests stay off the network.
+            .env("OOZ_NO_UPDATE_NOTIFIER", "1")
             // Machines get the static bridge only where a test put one in `bridge/` (the Docker smoke test); the fake
             // world's machines run on this computer, where two relays would share one port, so the rest get none.
             .env(

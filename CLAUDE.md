@@ -8,7 +8,9 @@
   binary"). A change to a command, flag, `ooz.toml` key or variable updates the help topic, docs/SPECS.md and
   docs/WALKTHROUGH.md in the same commit. Errors about something missing end with `→ ooz help <topic>`.
 - Config vs runtime: addresses, ports, providers, backends live in `ooz.toml`; per-session values are `OOZ_*`
-  variables set by the daemon (reserved, never set by users).
+  variables set by the daemon (reserved inside machines, never set by users there). On the user's computer a few
+  `OOZ_*` variables exist for ooz itself (`OOZ_NO_UPDATE_NOTIFIER`, `OOZ_BRIDGE_DIR`, the installer's
+  `OOZ_INSTALL_DIR`); docs/SPECS.md "Variables on your computer" lists them.
 - Where things are: docs/SPECS.md (every key and variable), docs/COMMANDS.md (every command and flag, generated:
   `OOZ_UPDATE_SNAPSHOTS=1 cargo test` rewrites it with the help snapshots), docs/BRIDGE.md (the same for
   `ooz-bridge`), docs/WALKTHROUGH.md (manual run), docs/DECISIONS.md, docs/ROADMAP.md (what comes next;

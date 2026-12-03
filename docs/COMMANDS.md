@@ -13,6 +13,8 @@ and exit codes: `ooz help errors`; the manual for agents: `ooz --skill`.
 | [`ooz logs`](#ooz-logs) | Show daemon and proxy logs |
 | [`ooz status`](#ooz-status) | Show services, addresses and the store |
 | [`ooz version`](#ooz-version) | Show which build this ooz is and which build the project's daemon runs, like `docker version` |
+| [`ooz self`](#ooz-self) | This ooz itself: `ooz self update`, like `rustup self update` |
+| [`ooz self update`](#ooz-self-update) | Install the newest release over this ooz, like `rustup self update` and `uv self update` |
 | [`ooz schema`](#ooz-schema) | Print the daemon's HTTP API as OpenAPI 3.1 JSON, like `hc schema` |
 | [`ooz create`](#ooz-create) | Build a machine, install a harness, freeze it into a node |
 | [`ooz run`](#ooz-run) | Run the harness from a node; prints the new node when it ends |
@@ -69,6 +71,7 @@ Commands:
   logs      Show daemon and proxy logs
   status    Show services, addresses and the store
   version   Show which build this ooz is and which build the project's daemon runs, like `docker version`
+  self      This ooz itself: `ooz self update`, like `rustup self update`
   schema    Print the daemon's HTTP API as OpenAPI 3.1 JSON, like `hc schema`
   create    Build a machine, install a harness, freeze it into a node
   run       Run the harness from a node; prints the new node when it ends
@@ -255,7 +258,59 @@ Show which build this ooz is and which build the project's daemon runs, like `do
 
 A build is the release, the commit it was built from with that commit's time, and when it was built; `+dirty` after the commit means the build had uncommitted changes. `ooz --version` prints the same line for this ooz alone. A daemon keeps running the build it started with: after a new build, `ooz down && ooz up -d` restarts it on the new one (with sessions running, `ooz down --force` and then `ooz up -d` re-attaches them).
 
+It also asks GitHub for the newest release and says how to update (`ooz self update`), unless OOZ_NO_UPDATE_NOTIFIER is set.
+
 Usage: ooz version [OPTIONS]
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+Global options:
+  -C <DIR>
+          Run as if started in DIR
+
+      --json
+          Print JSON instead of text
+
+  -q, --quiet
+          Print only IDs
+
+      --color <WHEN>
+          Color on a terminal: auto (not with NO_COLOR or TERM=dumb), always or never; --json and -q never are
+          
+          [default: auto]
+          [possible values: auto, always, never]
+```
+
+## ooz self
+
+```text
+This ooz itself: `ooz self update`, like `rustup self update`
+
+Usage: ooz self [OPTIONS] <COMMAND>
+
+Commands:
+  update  Install the newest release over this ooz, like `rustup self update` and `uv self update`
+
+Options:
+  -h, --help  Print help
+
+Global options:
+  -C <DIR>            Run as if started in DIR
+      --json          Print JSON instead of text
+  -q, --quiet         Print only IDs
+      --color <WHEN>  Color on a terminal: auto (not with NO_COLOR or TERM=dumb), always or never; --json and -q never are [default: auto] [possible values: auto, always, never]
+```
+
+## ooz self update
+
+```text
+Install the newest release over this ooz, like `rustup self update` and `uv self update`: it runs that release's installer into the folder this ooz is in. Only for an ooz the installer put there (`curl -fsSL https://ooz.sh/install | sh`, whose receipt names that folder); a build from source gets `git pull && cargo build --release` instead. A daemon started before keeps its build until `ooz down && ooz up -d`.
+
+Once a day, after a command, ooz itself says when a newer release is out (on a terminal, not with --json or -q, not in CI); OOZ_NO_UPDATE_NOTIFIER=1 turns that off.
+
+Usage: ooz self update [OPTIONS]
 
 Options:
   -h, --help

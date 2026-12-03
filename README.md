@@ -53,7 +53,8 @@ For macOS (Apple silicon and Intel) and Linux (x86_64 and arm64, one static buil
 `ooz` into `~/.local/bin` (or `$XDG_BIN_HOME`) and adds that to your PATH; `OOZ_INSTALL_DIR` picks another folder,
 `OOZ_NO_MODIFY_PATH=1` leaves PATH alone. The first `ooz up` downloads `ooz-bridge`, the small program each machine
 gets, for this version. Every [release](https://github.com/jb41/ooz/releases) carries the archives, their checksums and
-GitHub attestations (`gh attestation verify FILE -R jb41/ooz`).
+GitHub attestations (`gh attestation verify FILE -R jb41/ooz`). Once a day, after a command, ooz says when a newer
+release is out, and `ooz self update` installs it (`OOZ_NO_UPDATE_NOTIFIER=1` turns the notice off).
 
 What it needs next to it:
 
