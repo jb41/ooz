@@ -4,7 +4,12 @@ What changed in each release of `ooz` and `ooz-bridge`, newest first, in the for
 [Keep a Changelog](https://keepachangelog.com). `ooz --version` and `ooz version` show which build you run: the
 release, the commit and when it was built. How releases are made: docs/DECISIONS.md, "Versions".
 
-## Unreleased
+## 0.8.0 (2026-12-03)
+
+ooz installs without Rust: `curl -fsSL https://ooz.sh/install | sh` puts a prebuilt `ooz` on macOS or Linux. Each
+release is built by dist from its tag, with checksums and attestations for every file; an installed ooz downloads
+the `ooz-bridge` of its own version at `ooz up`, and `ooz create` refuses a machine that would get none.
+`[limits] sessions` caps how many sessions a project runs at once.
 
 ### Added
 
