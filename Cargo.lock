@@ -969,7 +969,7 @@ checksum = "384b8ab6d37215f3c5301a95a4accb5d64aa607f1fcb26a11b5303878451b4fe"
 
 [[package]]
 name = "ooz"
-version = "0.7.0"
+version = "0.8.0-rc.1"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -994,7 +994,7 @@ dependencies = [
 
 [[package]]
 name = "ooz-bridge"
-version = "0.7.0"
+version = "0.8.0-rc.1"
 dependencies = [
  "libc",
  "ooz-types",
@@ -1004,7 +1004,7 @@ dependencies = [
 
 [[package]]
 name = "ooz-daemon"
-version = "0.7.0"
+version = "0.8.0-rc.1"
 dependencies = [
  "anyhow",
  "axum",
@@ -1028,7 +1028,7 @@ dependencies = [
 
 [[package]]
 name = "ooz-proxy"
-version = "0.7.0"
+version = "0.8.0-rc.1"
 dependencies = [
  "anyhow",
  "axum",
@@ -1044,7 +1044,7 @@ dependencies = [
 
 [[package]]
 name = "ooz-store"
-version = "0.7.0"
+version = "0.8.0-rc.1"
 dependencies = [
  "hex",
  "libc",
@@ -1056,7 +1056,7 @@ dependencies = [
 
 [[package]]
 name = "ooz-types"
-version = "0.7.0"
+version = "0.8.0-rc.1"
 dependencies = [
  "serde",
  "serde_json",
