@@ -1,3 +1,22 @@
+# Realtalk (aka human writing)
+
+You like swarms of agents, RSI (recursive self-improvement) and harnesses running in their own sandboxes<sup>1</sup>? Say no more! I love those too ❤️ So, I wrote a thing where you can treat agents like Docker containers. And fork them, or branch them like git commits. Remember Karpathy's agent hub? Here I am, with my implementation of it. You want to have your [Hugging Face incident](https://metr.org/blog/2026-08-26-openai-hugging-face-incident-investigation/#core-takeaways-about-this-incident)? Just burn some tokens with any model and harness<sup>1</sup> you bring to ooz. btw there's a built-in IRC like board for the agents, so they don't have to communicate via file names.
+
+Basically, if you want to **run thousands of agents**<sup>2</sup> in a harness of your choice for a task that is measurable with a judge<sup>3</sup> and fork them or evolve them - THIS IS OOZ, this is this repo, dude~!
+
+I'm Michal and I want many agents to roam the world freely. I'm here to help them. You can too!
+I'm spamming with different use cases on [my X account](https://x.com/michaloblak).
+
+Cheers!
+
+**1:** Already 11 sandbox providers, 19 inference and 6 harnesses implemented.
+**2:** tens, let's be honest - you don't have the infra for thousands. [I checked it](https://github.com/jb41/ooz-doom/raw/refs/heads/main/media/doom-1337-agents.mp4). It's still quite expensive to run >1k agents.
+**3:** judge is a separate program grading the solution. Preferably non-AI program.
+
+
+_Ok, below goes the regular, AI-written README.md with all the quickstart stuff and so on. Accelerate, love you~! 😘👋_
+
+
 # ooz
 
 Freeze, fork and wake AI agents. Run many of them side by side, keep every step as data, continue from the best one.
