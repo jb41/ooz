@@ -1,6 +1,6 @@
 # Realtalk (aka human writing)
 
-You like swarms of agents, RSI (recursive self-improvement) and harnesses running in their own sandboxes<sup>1</sup>? Say no more! I love those too ❤️ 
+You like swarms of agents, RSI (recursive self-improvement) and harnesses running in their own sandboxes<sup>1</sup>? Say no more! I love those too ❤️  
 So, I wrote a thing where you can treat agents like Docker containers. And fork them, or branch them like git commits.
 
 Remember Karpathy's agent hub? Here I am, with my implementation of it.
@@ -9,13 +9,13 @@ You want to have your [Hugging Face incident](https://metr.org/blog/2026-08-26-o
 
 Basically, if you want to **run thousands of agents**<sup>2</sup> in a harness of your choice for a task that is measurable with a judge<sup>3</sup> and fork them or evolve them - THIS IS OOZ, this is this repo, dude~!
 
-I'm Michal and I want many agents to roam the world freely. I'm here to help them. You can too!
+I'm Michal and I want many agents to roam the world freely. I'm here to help them. You can too!  
 I'm spamming with different use cases on [my X account](https://x.com/michaloblak).
 
 Cheers!
 
 - **1:** Already 11 sandbox providers, 19 inference and 6 harnesses implemented.
-- **2:** tens, let's be honest - you don't have the infra for thousands. [I checked it](https://github.com/jb41/ooz-doom/raw/refs/heads/main/media/doom-1337-agents.mp4). It's possible and easy with ooz!
+- **2:** tens, let's be honest - you don't have the infra for thousands. [I checked it](https://github.com/jb41/ooz-doom/tree/main/word). It's possible and easy with ooz!
 - **3:** judge is a separate program grading the solution. Preferably non-AI program.
 
 
