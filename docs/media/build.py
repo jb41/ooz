@@ -1,10 +1,12 @@
 # Builds the README's animations as GIFs (GitHub's app does not play animated SVG, and Safari plays them slowly):
 # - the light and dark variants of each drawing in src/ (README.md shows them with <picture>, which follows the
 #   reader's GitHub theme), drawn at twice the size shown, so they stay sharp on high-density screens;
-# - terminal.gif, the harness race in a terminal, from race.cast through svg-term.
+# - terminal.gif, the harness race in a terminal, from race.cast through svg-term;
+# - doom-1337.gif, the wall of 1337 Doom screens, from a video of github.com/jb41/ooz-doom (only when asked for).
 # Each frame is the animation frozen at its exact time in headless Chrome; ffmpeg turns the frames into a GIF.
 # Needs Google Chrome, ffmpeg and svg-term (npm install -g svg-term-cli).
-# Run: python3 docs/media/build.py [fork-judge agent-life terminal]   (no names: all)
+# Run: python3 docs/media/build.py [fork-judge agent-life terminal]   (no names: all three)
+#      DOOM_MP4=~/ooz-doom/media/doom-1337-agents.mp4 python3 docs/media/build.py doom
 import math, os, re, shutil, subprocess, sys, tempfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -80,8 +82,33 @@ def terminal(tmp: Path):
     gif(tmp / "terminal", 10, 32, HERE / "terminal.gif")
 
 
+def doom(tmp: Path):
+    """The wall of 1337 Doom screens spelling DOOM (media/doom-1337-agents.mp4 of github.com/jb41/ooz-doom, its path
+    in DOOM_MP4): 16 moments of the 68 s video, most from the seconds in which the word appears, the first and the
+    last held longer. Small and in 32 colours, because every pixel of the wall changes and the file must stay under
+    400 KB."""
+    src = os.environ.get("DOOM_MP4")
+    if not src or not Path(src).expanduser().is_file():
+        sys.exit("doom: set DOOM_MP4 to media/doom-1337-agents.mp4 of github.com/jb41/ooz-doom")
+    d = tmp / "doom"
+    d.mkdir()
+    moments = [0, 4, 5, 6, 7, 8, 9, 10, 12, 14, 17, 21, 27, 36, 48, 67.8]  # seconds of the video
+    holds = [0.7] + [0.16] * (len(moments) - 2) + [3]  # seconds each one stays on screen
+    for i, t in enumerate(moments):
+        subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-ss", str(t), "-i", str(Path(src).expanduser()),
+                        "-frames:v", "1", "-vf", "scale=480:116:flags=area", str(d / f"{i:04d}.png")], check=True)
+    last = len(moments) - 1  # the concat list names the last frame twice, or its hold is dropped
+    (d / "list.txt").write_text("".join(f"file '{i:04d}.png'\nduration {h}\n" for i, h in enumerate(holds))
+                                + f"file '{last:04d}.png'\n")
+    out = HERE / "doom-1337.gif"
+    subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "concat", "-i", str(d / "list.txt"), "-vf",
+                    "split[a][b];[a]palettegen=stats_mode=full:max_colors=32[p];[b][p]paletteuse=dither=none",
+                    "-fps_mode", "vfr", "-loop", "0", str(out)], check=True)
+    print(f"{out.name}: {out.stat().st_size // 1024} KB")
+
+
 if __name__ == "__main__":
     names = sys.argv[1:] or [p.stem for p in sorted((HERE / "src").glob("*.svg"))] + ["terminal"]
     with tempfile.TemporaryDirectory() as tmp:
         for name in names:
-            terminal(Path(tmp)) if name == "terminal" else drawing(name, Path(tmp))
+            {"terminal": terminal, "doom": doom}.get(name, lambda t: drawing(name, t))(Path(tmp))

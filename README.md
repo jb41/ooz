@@ -196,6 +196,15 @@ The binary carries its own manual: `ooz --help` lists every command, `ooz help <
 | [examples/](examples/) | `csvsum` (a small task with hidden tests) and `c4` (a Connect Four race kit, with results) |
 | [CHANGELOG.md](CHANGELOG.md) | what changed in each release |
 
+## Examples
+
+**1337 agents playing Doom to write `DOOM` on a screen** [Link](https://github.com/jb41/ooz-doom)
+
+<p align="center">
+  <a href="https://github.com/jb41/ooz-doom"><img alt="A wall of 1337 Doom screens, all dark at the start; the agents walk until their screens spell DOOM" src="docs/media/doom-1337.gif" width="640"></a>
+</p>
+
+
 ## Contributing and security
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for building, the tests and the conventions, and [SECURITY.md](SECURITY.md) for the security model and how to report a problem.
