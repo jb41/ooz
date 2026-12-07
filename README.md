@@ -60,22 +60,37 @@ ooz history start                         # what the agent and the model said
 
 ## Why
 
-The bet behind ooz: many small, cheap agents working side by side get further than one expensive agent.
+Running **thousands** of agents in a swarm, measuring them, comparing their results and moving on from the best one should be as easy as running Docker containers or branching in git.
 
-A harness (Claude Code, Codex, pi) runs one agent from start to end. It cannot stop the agent halfway, copy it with its disk and memory, send the copies on with other models, score them and go on from the best one. ooz does that one floor up: the harness wraps the model, ooz wraps the harness, and the harness stays as its vendor ships it.
+### Thesis
+
+The world will be moved forward by many small, cheap agents working together as a swarm. Not one giant massive agent. _(ooz is a tool to check and use this thesis.)_
+
+### What's missing
+
+Harness is running (or is run by) a single agent from the start to the end. It can't stop it in the middle, copy disk and memory, and run copies of itself on other models, judge them and continue from the best run.
+
+ooz is doing this one layer up.
+
+Harness is wrapping the model. ooz is wrapping harnesses without changing them.
+
+### Agent's data
+
+Every agent's moment is a node in a graph - frozen machine, chat history, its cost. Because of this, nothing ever gets lost and you can always return to **any** saved moment instead of starting from scratch.
+
+### Does it even make sense?
 
 One measurement so far, on one task ([examples/c4](examples/c4/README.md)): agents write a Connect Four bot in 15 minutes and a judge without AI scores it from 0 to 1.
 
 - One Opus 5.5 run cost $0.33. Its bot scores 0.85 on 240 fresh games.
-- Sixteen DeepSeek V4.1 Flash runs cost $0.35 together: 8 first tries, then the best 4 forked twice. Their two best bots score 0.85 and 0.90 on the same games.
+- Sixteen DeepSeek V4.1 Flash runs cost $0.35 together, about 2 cents each: 8 first tries, then the best 4 forked twice. Their two best bots score 0.85 and 0.90 on the same games.
 - The same loop with four older small models did not get there: 48 runs for $0.91, the best bot got 0.70 from the judge, and none of 30 forks beat its parent.
 
-So the bet held from a certain model strength up, on this one task. ooz is the tool for asking the same of your own task:
+So the thesis held from a certain model strength up, on this one task.
 
-- **Many cheap attempts.** A harness on a cheap model costs cents a session (2 to 3 cents in the races above). ooz makes running, comparing and continuing such attempts one command each.
-- **Branch instead of restart.** A node is a full machine at one moment. Try three models on the same half-done task, or copy a running agent with its memory and let the copies take different paths.
-- **Nothing is lost.** Every session ends as a node; every model call is in the store with its tokens and cost; `ooz viz` draws the tree.
-- **Agents that live.** A personal assistant or a monitor can run for weeks: asleep with its memory most of the time, awake for its jobs, its messages and its webhooks, paid only while awake.
+### Agents that live
+
+A personal assistant or a monitor can run for weeks: asleep with its memory most of the time, awake for its jobs, its messages and its webhooks, paid only while awake.
 
 <p align="center">
   <picture>
