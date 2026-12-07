@@ -1,4 +1,11 @@
-# Realtalk (aka human writing)
+# ooz
+
+`ooz` is an open-source CLI that runs AI agents like Docker containers and forks them like git branches.
+An agent is Claude Code, Codex, OpenClaw or your own harness in its own sandbox. You start many copies from one snapshot, score each with a test command and continue from the best.
+It runs on your computer: a daemon keeps the model keys, gives every agent a budget and records every model call with its cost.
+
+
+## Realtalk _(aka human writing)_
 
 You like swarms of agents, RSI (recursive self-improvement) and harnesses running in their own sandboxes<sup>1</sup>? Say no more! I love those too ❤️  
 So, I wrote a thing where you can treat agents like Docker containers. And fork them, or branch them like git commits.
@@ -22,9 +29,7 @@ Cheers!
 _Ok, below goes the regular, AI-written README.md with all the quickstart stuff and so on. Accelerate, love you~! 😘👋_
 
 
-# ooz
-
-Freeze, fork and wake AI agents. Run many of them side by side, keep every step as data, continue from the best one.
+## What it does
 
 <p align="center">
   <picture>
@@ -55,7 +60,19 @@ ooz history start                         # what the agent and the model said
 
 ## Why
 
-- **Many cheap attempts.** A harness on a cheap model costs cents a session. In our Connect Four races DeepSeek V4.1 Flash in Claude Code reached what Opus 5.5 reached in one run, at about a twentieth of the price ([examples/c4](examples/c4/README.md)). ooz makes running, comparing and continuing such attempts one command each.
+The bet behind ooz: many small, cheap agents working side by side get further than one expensive agent.
+
+A harness (Claude Code, Codex, pi) runs one agent from start to end. It cannot stop the agent halfway, copy it with its disk and memory, send the copies on with other models, score them and go on from the best one. ooz does that one floor up: the harness wraps the model, ooz wraps the harness, and the harness stays as its vendor ships it.
+
+One measurement so far, on one task ([examples/c4](examples/c4/README.md)): agents write a Connect Four bot in 15 minutes and a judge without AI scores it from 0 to 1.
+
+- One Opus 5.5 run cost $0.33. Its bot scores 0.85 on 240 fresh games.
+- Sixteen DeepSeek V4.1 Flash runs cost $0.35 together: 8 first tries, then the best 4 forked twice. Their two best bots score 0.85 and 0.90 on the same games.
+- The same loop with four older small models did not get there: 48 runs for $0.91, the best bot got 0.70 from the judge, and none of 30 forks beat its parent.
+
+So the bet held from a certain model strength up, on this one task. ooz is the tool for asking the same of your own task:
+
+- **Many cheap attempts.** A harness on a cheap model costs cents a session (2 to 3 cents in the races above). ooz makes running, comparing and continuing such attempts one command each.
 - **Branch instead of restart.** A node is a full machine at one moment. Try three models on the same half-done task, or copy a running agent with its memory and let the copies take different paths.
 - **Nothing is lost.** Every session ends as a node; every model call is in the store with its tokens and cost; `ooz viz` draws the tree.
 - **Agents that live.** A personal assistant or a monitor can run for weeks: asleep with its memory most of the time, awake for its jobs, its messages and its webhooks, paid only while awake.
