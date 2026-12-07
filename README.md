@@ -1,7 +1,7 @@
 # ooz
 
-`ooz` is an open-source CLI that runs AI agents like Docker containers and forks them like git branches.
-An agent is Claude Code, Codex, OpenClaw or your own harness in its own sandbox. You start many copies from one snapshot, score each with a test command and continue from the best.
+`ooz` is an open-source CLI that runs AI agents like Docker containers and forks them like git branches.  
+An agent is Claude Code, Codex, OpenClaw or your own harness in its own sandbox. You start many copies from one snapshot, score each with a test command and continue from the best.  
 It runs on your computer: a daemon keeps the model keys, gives every agent a budget and records every model call with its cost.
 
 
