@@ -52,7 +52,10 @@ def caps(p):
     engine = json.loads(run(["docker", "info", "--format", "json"]))["Architecture"]  # the machines' CPU
     arch = {"arm64": "aarch64", "amd64": "x86_64"}.get(engine, engine)
     # `host`: machines run on this computer and reach it by this name (`--add-host` above); leave it out when they
-    # run at a provider, which makes them reach ooz at its public address.
+    # run at a provider, which makes them reach ooz at its public address. On Linux that name leads to the host's
+    # address on Docker's bridge, not to the 127.0.0.1 ooz listens on by default: this plugin then needs
+    # `listen = "0.0.0.0:…"` for the daemon and the proxy in ooz.toml (the built-in docker plugin passes the two
+    # ports on instead, `reach` in the protocol).
     return {"backend": "my-world", "disk_snapshot": True, "ram_snapshot": False, "fork_max": 16,
             "screen": False, "gpu": False, "os": ["linux"], "arch": arch, "host": "host.docker.internal"}
 

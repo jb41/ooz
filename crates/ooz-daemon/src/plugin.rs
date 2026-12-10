@@ -447,12 +447,21 @@ impl Pool {
 
     // ---------- typed helpers ----------
 
-    /// `meta` names and tags the machine at the provider (Docker container name and labels, E2B metadata).
-    pub async fn create(&self, recipe: &Value, meta: &Value) -> Result<String, PluginError> {
+    /// `meta` names and tags the machine at the provider (Docker container name and labels, E2B metadata). `reach`:
+    /// the daemon's and the proxy's addresses as the machine will use them (`App::reach`), for a plugin whose
+    /// machines run on this computer.
+    pub async fn create(
+        &self,
+        recipe: &Value,
+        meta: &Value,
+        reach: Option<&[String]>,
+    ) -> Result<String, PluginError> {
         let _turn = self.start_turn().await?;
-        let r = self
-            .call("create", json!({"recipe": recipe, "meta": meta}))
-            .await?;
+        let mut params = json!({"recipe": recipe, "meta": meta});
+        if let Some(reach) = reach {
+            params["reach"] = json!(reach);
+        }
+        let r = self.call("create", params).await?;
         str_field(&r, "live")
     }
 
@@ -590,20 +599,24 @@ impl Pool {
     }
 
     /// The copies get the backend's settings from ooz.toml as they are now (`config`, the table `create` gets in its
-    /// recipe): a snapshot does not carry them, and the daemon passes them, so a plugin keeps no state. `allow`: the
-    /// copies get no internet (`internet: false`) and reach only these `host:port` addresses (`App::no_internet`).
+    /// recipe): a snapshot does not carry them, and the daemon passes them, so a plugin keeps no state. `reach`: as
+    /// for `create`. `internet` false: the copies get no internet and reach only the addresses in `reach`
+    /// (`App::no_internet`).
     pub async fn restore(
         &self,
         snapshot: &str,
         n: usize,
         meta: &Value,
-        allow: Option<&[String]>,
+        reach: Option<&[String]>,
+        internet: bool,
     ) -> Result<Vec<String>, PluginError> {
         let _turn = self.start_turn().await?;
         let mut params = json!({"snapshot": snapshot, "n": n, "meta": meta, "config": self.config});
-        if let Some(allow) = allow {
+        if let Some(reach) = reach {
+            params["reach"] = json!(reach);
+        }
+        if !internet {
             params["internet"] = json!(false);
-            params["allow"] = json!(allow);
         }
         let r = self.call("restore", params).await?;
         Ok(r.get("lives")
@@ -1053,9 +1066,11 @@ echo $$ >> "$FAKE_DIR/ended"
         let starts = async |f: &Fake, turns: usize| {
             let calls = async {
                 tokio::join!(
-                    futures_util::future::join_all((0..6).map(|_| f.pool.create(&recipe, &gate))),
                     futures_util::future::join_all(
-                        (0..6).map(|_| f.pool.restore("snap", 1, &gate, None))
+                        (0..6).map(|_| f.pool.create(&recipe, &gate, None))
+                    ),
+                    futures_util::future::join_all(
+                        (0..6).map(|_| f.pool.restore("snap", 1, &gate, None, true))
                     ),
                 )
             };

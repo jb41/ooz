@@ -6,8 +6,10 @@
 
 Creates one machine, writes and reads files, runs a background process, freezes the disk, restores two copies,
 checks that both see the parent's file and diverge independently, then destroys everything it made. For a plugin
-that can start machines without internet (`caps.no_internet`) it also restores two such copies and checks what they
-reach: the allowed address, and neither the internet, another port of this computer nor each other.
+whose machines run on this computer (`caps.host`) it checks that a machine reaches a port that listens where the
+daemon and the proxy do (`--listen`, 127.0.0.1 by default). For a plugin that can start machines without internet (`caps.no_internet`) it also
+restores two such copies and checks what they reach: the allowed address, and neither the internet, another port of
+this computer nor each other.
 """
 import argparse
 import base64
@@ -106,23 +108,29 @@ def listener(bind, says):
     return srv.getsockname()[1]
 
 
-def no_internet(pl, caps, online, snapshot, config, made_lives):
+def put_probe(pl, live):
+    pl.ok("files_write", live=live, path="/tmp/ooz-probe.sh", content_b64=base64.b64encode(PROBE.encode()).decode())
+
+
+def probe_from(pl, live, host, port):
+    return pl.ok("exec", live=live, cmd=f"sh /tmp/ooz-probe.sh {host} {port}", timeout=20)
+
+
+def no_internet(pl, caps, online, snapshot, config, made_lives, allowed):
     """What two copies restored with `internet: false` reach. Every "cannot" has its control: the same probe works
-    from the machine `create` made (which has internet), or the check is skipped and says so."""
+    from the machine `create` made (which has internet), or the check is skipped and says so. `allowed`: the port
+    of this computer in `reach` (it listens where the daemon does), for a plugin with `caps.host`."""
     host = caps.get("host")
-    put = lambda lv: pl.ok("files_write", live=lv, path="/tmp/ooz-probe.sh",
-                           content_b64=base64.b64encode(PROBE.encode()).decode())
-    probe = lambda lv, h, p: pl.ok("exec", live=lv, cmd=f"sh /tmp/ooz-probe.sh {h} {p}", timeout=20)
-    # On this computer: the allowed port (as the daemon listens, on 127.0.0.1) and another one, on every address.
-    allowed, other = (listener("127.0.0.1", b"ooz\n"), listener("0.0.0.0", b"other\n")) if host else (None, None)
-    allow = [f"{host}:{allowed}"] if host else []
+    probe = lambda lv, h, p: probe_from(pl, lv, h, p)
+    # Another port of this computer, on every address.
+    other = listener("0.0.0.0", b"other\n") if host else None
+    reach = [f"{host}:{allowed}"] if host else []
     t1 = time.time()
-    lives = pl.ok("restore", snapshot=snapshot, n=2, config=config, internet=False, allow=allow)["lives"]
+    lives = pl.ok("restore", snapshot=snapshot, n=2, config=config, internet=False, reach=reach)["lives"]
     made_lives += lives
     check(len(lives) == 2, f"restore n=2 with internet: false ({time.time() - t1:.1f}s)")
-    put(online)
     for lv in lives:
-        put(lv)
+        put_probe(pl, lv)
     a, b = lives
     if host:
         r = probe(a, host, allowed)
@@ -160,6 +168,9 @@ def no_internet(pl, caps, online, snapshot, config, made_lives):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--recipe", required=True)
+    # The address the daemon listens on, without its port: a machine of a plugin with `caps.host` must reach a port
+    # that listens there (`ooz backend test` passes the host of `[daemon] listen`).
+    ap.add_argument("--listen", default="127.0.0.1")
     ap.add_argument("--color", choices=["auto", "always", "never"], default="auto")
     ap.add_argument("cmd", nargs=argparse.REMAINDER)
     a = ap.parse_args()
@@ -176,9 +187,22 @@ def main():
         check(caps.get("disk_snapshot") is True and (host is None or (isinstance(host, str) and host)),
               f"caps: {caps}")
 
-        live = pl.ok("create", recipe=json.loads(a.recipe))["live"]
+        # A plugin whose machines run on this computer gets the daemon's and the proxy's addresses as `reach`; here
+        # a port that listens where they do (127.0.0.1 unless ooz.toml says otherwise).
+        allowed = listener(a.listen, b"ooz\n") if host else None
+        reach = {"reach": [f"{host}:{allowed}"]} if host else {}
+        live = pl.ok("create", recipe=json.loads(a.recipe), **reach)["live"]
         made_lives.append(live)
         check(bool(live), f"create -> {live[:12]} ({time.time() - t0:.1f}s)")
+        put_probe(pl, live)
+        if host:
+            r = probe_from(pl, live, host, allowed)
+            if r["stdout"] != "ooz\n":
+                print(f"  A port that listens on {a.listen} of this computer, as the daemon and the proxy do, is not reached "
+                      f"from the machine as {host}:{allowed}. On Linux a container does not reach its host's 127.0.0.1: "
+                      "the plugin passes the ports in `reach` on (as ooz-world-docker does), or ooz runs with "
+                      "[daemon] listen and [proxy] listen on 0.0.0.0")
+            check(r["stdout"] == "ooz\n", f"the machine reaches this computer where ooz listens ({host}:{allowed}, on {a.listen})")
 
         r = pl.ok("exec", live=live, cmd="echo hello; echo oops >&2; exit 3")
         check(r["exit"] == 3 and r["stdout"] == "hello\n" and r["stderr"] == "oops\n", "exec: exit code, stdout, stderr")
@@ -226,7 +250,7 @@ def main():
 
         t1 = time.time()
         config = json.loads(a.recipe).get("config") or {}  # the daemon sends the [backends.NAME] table, as to create
-        lives = pl.ok("restore", snapshot=snap["snapshot"], n=2, config=config)["lives"]
+        lives = pl.ok("restore", snapshot=snap["snapshot"], n=2, config=config, **reach)["lives"]
         made_lives += lives
         check(len(lives) == 2, f"restore n=2 ({time.time() - t1:.1f}s)")
         for i, lv in enumerate(lives):
@@ -239,7 +263,7 @@ def main():
         check(r["stdout"] == "got abc\n", "process output files survive the freeze")
 
         if caps.get("no_internet") is True:
-            no_internet(pl, caps, live, snap["snapshot"], config, made_lives)
+            no_internet(pl, caps, live, snap["snapshot"], config, made_lives, allowed)
     finally:
         # Cleanup runs even after a failed check; a plugin that cannot destroy what it made fails here too, because
         # every leak is a paid machine or snapshot left running.

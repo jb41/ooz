@@ -673,8 +673,8 @@ the proxy.
 - **Never with internet by accident.** A plugin says `no_internet` in its `caps`; without it the daemon refuses the
   create and every restore of such a world (exit 9). A plugin that ignores an unknown parameter is thus never
   asked.
-- **In the protocol:** `restore` gets `internet: false` and `allow`, the `host:port` addresses the copies may
-  reach, which the daemon takes from the addresses it gives machines of that backend. So the same contract fits a
+- **In the protocol:** `restore` gets `internet: false`, and `reach`, the `host:port` addresses of the daemon and
+  the proxy as that backend's machines use them, is then all the copies may reach. So the same contract fits a
   provider with its own allow list (E2B, Daytona, Modal and Vercel have one) when their plugins learn it.
 - **On Docker,** measured on Docker Desktop 29.9.3 (macOS) and Docker Engine 29.1.3 (Ubuntu 26.04):
   - A network made with `--internal` and `enable_icc=false` has no route out, resolves no outside name and lets no
@@ -701,6 +701,26 @@ the proxy.
   looked at. The call record shows the call as sent, and the proxy's log names what was left out.
 - **What it does not close:** a model that searches by itself (an OpenRouter `:online` name, a Perplexity model),
   which is the route the person starting the session chose, and what the model knows.
+
+## Docker on Linux reaches ooz on 127.0.0.1 (Michał, 2026-12-10)
+
+Found while testing the sessions without internet on Linux, not caused by them: with Docker Engine on Linux no
+machine of the `docker` backend reached the daemon or the proxy with the default `listen` on `127.0.0.1`
+(`ooz-bridge: cannot reach ooz: Connection refused`). `host.docker.internal` leads to the host's address on
+Docker's bridge there, and only a listener on every address answers on it. Docker Desktop leads the name to the
+Mac's `127.0.0.1`, which is why it never showed: until then every real session on `docker` had run on a Mac.
+
+- **The plugin makes the name true, ooz keeps listening on `127.0.0.1`.** Listening on `0.0.0.0` by default would
+  open the daemon and the proxy to the whole network; listening on the bridge's address too would tie `ooz up` to
+  Docker being up, and to one backend. The Docker plugin already had the part that fits: a small container with
+  the host's network that passes a port on (the gates of machines without internet). On Linux it starts one per
+  port on the default bridge's address (`ooz-gate-bridge-PORT`, no firewall rules) when that port listens on
+  `127.0.0.1` only, and removes them with the last machine.
+- **`reach` in the protocol:** the daemon sends the two addresses with every `create` and `restore` of a backend
+  with `caps.host`. For a world without internet the same list is the only thing its machines reach, so the
+  `allow` of the first version of that feature (never released) became `reach`.
+- **`ooz backend test` checks it** with a port that listens where the daemon does. On Linux the minimal example
+  plugin fails that check until ooz listens on `0.0.0.0`, which is true of its sessions too and now said up front.
 
 ## `ooz up` raises its limit of open files (Michał, 2026-12-10)
 

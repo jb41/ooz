@@ -89,7 +89,10 @@ pub async fn create(app: &Arc<App>, req: CreateReq) -> ApiResult<Node> {
         req.model.name
     );
     let meta = json!({"purpose": "create", "name": "create"});
-    let live = pool.create(&req.world.recipe, &meta).await?;
+    let reach = app.reach(&req.world.backend).await?;
+    let live = pool
+        .create(&req.world.recipe, &meta, reach.as_deref())
+        .await?;
     let res = prepare_world(app, &pool, &live, &req).await;
     let frozen = match res {
         Ok(log) => match pool.freeze(&live, &["disk"]).await {
@@ -1073,13 +1076,14 @@ pub(crate) async fn restore_node(
     meta: &Value,
     how: &str,
 ) -> ApiResult<Vec<String>> {
-    let allow = if without_internet(&world.recipe) {
-        Some(app.no_internet(&world.backend).await?)
+    let internet = !without_internet(&world.recipe);
+    let reach = if internet {
+        app.reach(&world.backend).await?
     } else {
-        None
+        Some(app.no_internet(&world.backend).await?)
     };
     match pool
-        .restore(&world.snapshot, n, meta, allow.as_deref())
+        .restore(&world.snapshot, n, meta, reach.as_deref(), internet)
         .await
     {
         Ok(lives) => Ok(lives),

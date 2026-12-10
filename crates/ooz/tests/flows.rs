@@ -1385,7 +1385,7 @@ fn no_internet(p: &Project, up: &Upstream, online: &str, daemon_port: &str, prox
             .contains("no internet"),
         "{line}"
     );
-    let allow = json!([
+    let reach = json!([
         format!("localhost:{daemon_port}"),
         format!("localhost:{proxy_port}")
     ]);
@@ -1393,7 +1393,7 @@ fn no_internet(p: &Project, up: &Upstream, online: &str, daemon_port: &str, prox
     assert_eq!(r[0]["reason"], "exit", "{r}");
     assert_eq!(
         sent(),
-        json!({"internet": false, "allow": allow}),
+        json!({"internet": false, "reach": reach}),
         "a session's machine"
     );
     // Its child inherits the recipe: a judge of the child gets a machine without internet too.
@@ -1406,13 +1406,13 @@ fn no_internet(p: &Project, up: &Upstream, online: &str, daemon_port: &str, prox
     p.ok(&["fork", online, "--task", "true"]);
     assert_eq!(
         sent(),
-        json!({"internet": null, "allow": null}),
-        "a world with internet"
+        json!({"internet": null, "reach": reach}),
+        "a world with internet: the two addresses to make reachable, and no limit"
     );
     p.json(&["judge", "--with", "ok.toml", &child]);
     assert_eq!(
         sent(),
-        json!({"internet": false, "allow": allow}),
+        json!({"internet": false, "reach": reach}),
         "a judge's machine"
     );
     // The same call from both worlds: one that asks the provider to search and to load a picture from a URL.
@@ -4457,7 +4457,7 @@ mod fake_world {
                 // Whether the daemon asked for copies without internet, and what they may reach, for `no_internet`.
                 std::fs::write(
                     base.join("restore-internet.json"),
-                    json!({"internet": p["internet"], "allow": p["allow"]}).to_string(),
+                    json!({"internet": p["internet"], "reach": p["reach"]}).to_string(),
                 )
                 .unwrap();
                 // A test makes one restore fail (a provider's quota): the one whose mkdir wins (a removal is not

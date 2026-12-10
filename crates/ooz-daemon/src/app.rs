@@ -299,9 +299,35 @@ impl App {
         self.cfg.listen.rsplit(':').next().unwrap_or("7777")
     }
 
-    /// For a world without internet (`internet = false` in its recipe): the only addresses its machines may reach,
-    /// the daemon's and the proxy's as machines of this backend see them (`host:port`), which the plugin gets as
-    /// `allow` with every `restore`. A backend whose plugin cannot start such machines (no `no_internet` in its
+    /// The daemon's and the proxy's addresses as machines of this backend use them, as `host:port`: what a plugin
+    /// gets as `reach` with `create` and `restore`.
+    async fn ooz_addresses(&self, backend: &str) -> Result<Vec<String>, ApiError> {
+        let (daemon, proxy) = self.machine_urls(backend).await?;
+        let mut reach = Vec::new();
+        for url in [daemon, proxy] {
+            let at = host_port(&url).ok_or_else(|| {
+                ApiError::internal(format!("no host in the address machines get: {url}"))
+            })?;
+            if !reach.contains(&at) {
+                reach.push(at);
+            }
+        }
+        Ok(reach)
+    }
+
+    /// `reach` for a machine with internet. A backend whose machines run on this computer (`caps.host`) gets the
+    /// two addresses, because its plugin may have to make them reachable: on Linux a container does not reach the
+    /// `127.0.0.1` the daemon and the proxy listen on, and the Docker plugin passes the two ports on. A remote
+    /// backend gets none: its machines use the public addresses, which they reach by themselves.
+    pub async fn reach(&self, backend: &str) -> Result<Option<Vec<String>>, ApiError> {
+        Ok(match self.local_host(backend).await? {
+            Some(_) => Some(self.ooz_addresses(backend).await?),
+            None => None,
+        })
+    }
+
+    /// `reach` for a machine of a world without internet (`internet = false` in its recipe): the only addresses it
+    /// may reach, on any backend. A backend whose plugin cannot start such machines (no `no_internet` in its
     /// `caps`) is refused here, so a world that says "no internet" never runs with it.
     pub async fn no_internet(&self, backend: &str) -> Result<Vec<String>, ApiError> {
         let caps = self.pool(backend)?.caps().await?;
@@ -316,17 +342,7 @@ impl App {
                 ),
             ));
         }
-        let (daemon, proxy) = self.machine_urls(backend).await?;
-        let mut allow = Vec::new();
-        for url in [daemon, proxy] {
-            let at = host_port(&url).ok_or_else(|| {
-                ApiError::internal(format!("no host in the address machines get: {url}"))
-            })?;
-            if !allow.contains(&at) {
-                allow.push(at);
-            }
-        }
-        Ok(allow)
+        self.ooz_addresses(backend).await
     }
 
     /// The quick tunnels `ooz up` opened (`<store>/tunnel.json`), read at every call so a new tunnel needs no restart.

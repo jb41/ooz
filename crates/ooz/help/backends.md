@@ -41,7 +41,11 @@ cpu = 2
 memory_mb = 4096
 ```
 
-Machines on `docker` run on this computer and reach the daemon and the proxy at `host.docker.internal`. The other
+Machines on `docker` run on this computer and reach the daemon and the proxy at `host.docker.internal`, with the
+default `[daemon] listen` and `[proxy] listen` on `127.0.0.1`. In Docker Desktop (macOS) that name leads there by
+itself. With Docker Engine on Linux it leads to the host's address on Docker's bridge, which a listener on
+`127.0.0.1` does not answer, so the plugin passes the two ports on: one small container for each
+(`ooz-gate-bridge-PORT`, socat with the host's network), there while machines exist. The other
 built-in backends are remote: their machines reach them through `[daemon] public_url` and `[proxy] public_url`, or,
 without them, through Cloudflare quick tunnels that `ooz up` opens when `defaults.backend` is not `docker` (needs
 `cloudflared`); `ooz up --tunnel` opens them for a docker default too. Without either the daemon starts no remote
@@ -157,7 +161,9 @@ reaches the ooz daemon and the model proxy and nothing else. Of the built-in bac
 What to know:
 
 - On Linux the gates pass the ports on to `127.0.0.1`, so `[daemon] listen` and `[proxy] listen` must be on
-  `127.0.0.1` (the default) or `0.0.0.0`.
+  `127.0.0.1` (the default) or `0.0.0.0`. With `0.0.0.0` the ports already answer on Docker's addresses: nothing is
+  passed on, and a gate of the network without internet only sets the firewall. The gates of machines with
+  internet (`ooz-gate-bridge-PORT`, above) set no firewall rules.
 - Two ooz projects on one computer share the network; each has its own gates, because its ports differ. A machine
   could reach the other project's ports, where its session token opens nothing.
 - `ooz backend test docker` checks all of it on your Docker: from a machine without internet the allowed address
@@ -191,7 +197,8 @@ What to know:
 4. Use it: `ooz create --backend my-world --image python:3.12-slim-bookworm --label w`. A running daemon reads
    `ooz.toml` again when it meets a backend it does not know, so no restart is needed. The minimal plugin's machines
    run on this computer (`caps.host`), so they need no tunnel; machines at a provider need `ooz up --tunnel` or the
-   public URLs, like `e2b`'s.
+   public URLs, like `e2b`'s. On Linux the minimal plugin's machines reach ooz only when it listens on `0.0.0.0`
+   (`[daemon] listen`, `[proxy] listen`): `ooz backend test` says so (`reach` under "Protocol").
 
 ## What a provider must offer
 
@@ -240,7 +247,7 @@ environment, so it reads its provider key there.
 | method | params | result |
 |---|---|---|
 | `caps` | – | `{backend, disk_snapshot, ram_snapshot, fork_max, screen, gpu, os, arch, host?, parallel_starts?, no_internet?}` |
-| `create` | `recipe` (`image`, `workdir`, `setup`, `env`, `files`, `config`), `meta?` | `{live}` |
+| `create` | `recipe` (`image`, `workdir`, `setup`, `env`, `files`, `config`), `meta?`, `reach?` (`["host:port", …]`) | `{live}` |
 | `exec` | `live`, `cmd` (a string for `sh -c`), `env?`, `workdir?`, `timeout?` (s) | `{exit, stdout, stderr}` |
 | `spawn` | `live`, `cmd`, `env?`, `workdir?`, `stdin?` (text) | `{proc}` |
 | `proc_status` | `live`, `proc` | `{running, exit}` (`exit` = null while the process runs) |
@@ -248,7 +255,7 @@ environment, so it reads its provider key there.
 | `files_write` | `live`, `path`, `content_b64`, `mode?` (e.g. `"755"`) | `{}` |
 | `files_read` | `live`, `path` | `{content_b64}` |
 | `freeze` | `live`, `holds` (`["disk"]` or `["disk","ram"]`), `keep?` | `{snapshot, holds}` |
-| `restore` | `snapshot`, `n`, `config`, `meta?`, `internet?` (`false`), `allow?` (`["host:port", …]`) | `{lives: [...]}` |
+| `restore` | `snapshot`, `n`, `config`, `meta?`, `reach?` (`["host:port", …]`), `internet?` (`false`) | `{lives: [...]}` |
 | `destroy` | `live` | `{}` |
 | `delete_snapshot` | `snapshot` | `{}` |
 
@@ -266,15 +273,21 @@ Rules:
 - `caps.host` only when the machines run on the computer that runs ooz: the name they reach it by (Docker's
   `host.docker.internal`, which a container resolves with `--add-host host.docker.internal:host-gateway`). They then
   reach the daemon and the proxy there. Leave it out for machines at a provider: they get the public addresses.
+- `reach` comes with `create` and `restore` for a plugin with `caps.host`: the daemon's and the proxy's addresses
+  as the machine will use them, `host:port` (`host.docker.internal:7777` and `:7778`). The machine must reach
+  them, and ooz listens on `127.0.0.1` unless `ooz.toml` says otherwise. On macOS Docker's name leads there; on
+  Linux a container does not reach its host's `127.0.0.1`, so a plugin there passes the ports on (the Docker
+  plugin's `reachable`), or its users run ooz with `listen` on `0.0.0.0`. `ooz backend test` checks it with a port
+  that listens where the daemon does.
 - `caps.parallel_starts` only when the plugin knows how many machine starts (`create`, `restore`) its provider takes
   at once: a whole number, 1 or more. The daemon then sends at most that many at a time instead of 8;
   `parallel_starts` in `[backends.NAME]` goes before it.
 - `caps.no_internet: true` only when the plugin can start machines without internet. For a world whose recipe says
-  `internet = false` the daemon then sends `restore` with `internet: false` and `allow`: the only addresses the
-  copies may reach, as `host:port` (the daemon's and the proxy's as this backend's machines see them:
+  `internet = false` the daemon then sends `restore` with `internet: false`, and `reach` is then the only addresses
+  the copies may reach (the daemon's and the proxy's as this backend's machines see them:
   `host.docker.internal:7777` and `:7778` on a local backend, the hosts of the public addresses on a remote one).
   The copies reach those and nothing else: not the internet by name or by address, not another port of the computer
-  they run on, not each other. Answer -32002 for an `allow` the provider cannot honor. `create` never gets
+  they run on, not each other. Answer -32002 for a `reach` the provider cannot honor. `create` never gets
   `internet`: its machine installs things. Without the key in `caps` the daemon refuses such a world itself, so a
   plugin that does not know the parameter is never asked, and a world that says "no internet" never runs with it.
 - `create` needs only `image` and `config` (the `[backends.NAME]` table). The daemon itself creates `workdir`,

@@ -562,8 +562,9 @@ enum BackendCmd {
     /// List the built-in backends and those in ooz.toml, with the world plugin each one runs
     Ls,
     /// Run the conformance check on a backend's plugin: create a machine, exec, files, a background process, freeze,
-    /// two copies that diverge, where the plugin can two copies without internet and what they reach, destroy
-    /// everything (seconds; on a paid backend, cents)
+    /// two copies that diverge, for a backend on this computer that a machine reaches ooz where it listens, where
+    /// the plugin can two copies without internet and what they reach, destroy everything (seconds; on a paid
+    /// backend, cents)
     Test {
         /// Backend name
         name: String,
@@ -1489,6 +1490,15 @@ fn backend(p: &Project, out: &Out, cmd: &BackendCmd) -> Result<()> {
                 })
                 .arg("--recipe")
                 .arg(recipe.to_string())
+                // Where the daemon listens: a machine of a local backend must reach a port there.
+                .arg("--listen")
+                .arg(
+                    p.cfg
+                        .daemon
+                        .listen
+                        .rsplit_once(':')
+                        .map_or("127.0.0.1", |(host, _)| host),
+                )
                 .arg("--")
                 .args(cmd)
                 .current_dir(&p.root)

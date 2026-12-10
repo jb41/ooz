@@ -14,11 +14,18 @@ with the host's network), passes that port on to this computer, and a firewall c
 closes every other port of the host to the network. The gates and the chain go when the last machine without
 internet is destroyed; the empty network and the image `ooz-gate:1` stay.
 
+Machines with internet run on Docker's default network and reach this computer as `host.docker.internal`. In Docker
+Desktop that name leads to this computer's 127.0.0.1, where the daemon and the proxy listen. With Docker Engine on
+Linux it leads to the host's address on the bridge, which a listener on 127.0.0.1 does not answer: there the same
+kind of gate (`ooz-gate-bridge-PORT`, no firewall rules) passes the ports the daemon names in `reach` on, while such
+machines exist.
+
     uv run --script plugins/ooz-world-docker/ooz-world-docker.py
 """
 import base64
 import contextlib
 import fcntl
+import ipaddress
 import json
 import os
 import shlex
@@ -36,13 +43,15 @@ LABEL = "ooz"
 SNAP_REPO = "ooz-snap"
 PROC_DIR = "/var/lib/ooz/proc"
 HOST = "host.docker.internal"  # the name machines reach this computer by
+BRIDGE = "bridge"  # Docker's default network, where machines with internet run
 # The network of machines without internet. Its bridge has the same name: 15 characters, the most Linux allows.
 NO_INTERNET = "ooz-no-internet"
 GATE_IMAGE = ("ooz-gate", "1")  # Alpine with socat and iptables, made here on first use
 GATE_BASE = "alpine:3"
 # What a gate runs: its port in the firewall chain (set again every 30 s, in case something flushed the host's
 # rules), then the forwarding. Only packets that come in from the network's bridge reach the chain: the allowed
-# ports pass, everything else to this host is dropped.
+# ports pass, everything else to this host is dropped. TARGET "-": the port already answers on the network's
+# address (ooz listens on 0.0.0.0 on Linux), so there is nothing to pass on and the gate only keeps the chain.
 GATE = """set -e
 rules() {
   iptables -w -N OOZ-NO-INTERNET 2>/dev/null || true
@@ -52,8 +61,15 @@ rules() {
   iptables -w -C INPUT -i "$BRIDGE" -j OOZ-NO-INTERNET 2>/dev/null || iptables -w -I INPUT 1 -i "$BRIDGE" -j OOZ-NO-INTERNET
 }
 rules
-(while sleep 30; do rules; done) &
 echo ready
+if [ "$TARGET" = "-" ]; then
+  while sleep 30; do rules; done
+fi
+(while sleep 30; do rules; done) &
+exec socat "TCP-LISTEN:$PORT,bind=$GW,fork,reuseaddr" "TCP:$TARGET:$PORT"
+"""
+# What a gate for machines with internet runs: only the forwarding.
+GATE_PLAIN = """echo ready
 exec socat "TCP-LISTEN:$PORT,bind=$GW,fork,reuseaddr" "TCP:$TARGET:$PORT"
 """
 # Run once after the last gate is removed: the host's firewall is as it was before.
@@ -102,7 +118,7 @@ def run_machine(image, env=None, meta=None, gateway=None):
 def lock(name, how):
     """A lock between the copies of this plugin the daemon runs (`flock` on a file); yields whether it was taken,
     which only a lock asked for with LOCK_NB can fail. Two of them: `setup` (one copy at a time makes the network and
-    the gates) and `gates` (shared while copies without internet start, exclusive to remove the gates)."""
+    the gates) and `gates` (shared while machines start, exclusive to remove the gates)."""
     with open(os.path.join(tempfile.gettempdir(), f"ooz-world-docker-{name}.lock"), "w") as f:
         try:
             fcntl.flock(f, how)
@@ -168,9 +184,12 @@ def gate_image():
     return name
 
 
-def gate(gateway, port, target):
-    """The container that passes `gateway:port` on to `target:port` runs; made, or made again when the network is new."""
-    name = f"ooz-gate-{port}"
+def gate(kind, gateway, port, target):
+    """The container that passes `gateway:port` on to `target:port` runs; made, or made again when the network is new.
+    `kind`: "no-internet" (`ooz-gate-PORT`, which also sets the firewall chain of that network) or "bridge"
+    (`ooz-gate-bridge-PORT`, for machines with internet on Linux)."""
+    cut = kind == "no-internet"
+    name = f"ooz-gate-{port}" if cut else f"ooz-gate-{kind}-{port}"
     try:
         c = client.containers.get(name)
         if c.status == "running" and c.labels.get("ooz.gateway") == gateway and c.labels.get("ooz.target") == target:
@@ -179,10 +198,10 @@ def gate(gateway, port, target):
     except NotFound:
         pass
     c = client.containers.run(
-        gate_image(), command=["sh", "-c", GATE], entrypoint=[], detach=True, name=name, network_mode="host",
-        cap_add=["NET_ADMIN"], extra_hosts={HOST: "host-gateway"},
+        gate_image(), command=["sh", "-c", GATE if cut else GATE_PLAIN], entrypoint=[], detach=True, name=name,
+        network_mode="host", cap_add=["NET_ADMIN"] if cut else [], extra_hosts={HOST: "host-gateway"},
         environment={"GW": gateway, "PORT": str(port), "TARGET": target, "BRIDGE": NO_INTERNET},
-        labels={LABEL: "gate", "ooz.gateway": gateway, "ooz.target": target})
+        labels={LABEL: "gate", "ooz.gate": kind, "ooz.gateway": gateway, "ooz.target": target})
     deadline = time.time() + 20
     while time.time() < deadline:
         c.reload()
@@ -196,50 +215,118 @@ def gate(gateway, port, target):
         time.sleep(0.2)
     log = c.logs().decode("utf-8", "replace").strip()[-400:]
     c.remove(force=True)
-    raise RpcError(PROVIDER, f"the gate {name} did not start (it sets firewall rules for the network {NO_INTERNET} "
-                             f"and listens on {gateway}:{port}): {log or 'no output'}")
+    does = f"it sets firewall rules for the network {NO_INTERNET} and listens" if cut else "it listens"
+    raise RpcError(PROVIDER, f"the gate {name} did not start ({does} on {gateway}:{port}): {log or 'no output'}")
 
 
-def no_internet(allow):
-    """Make sure the network and a gate for every address in `allow` (`host.docker.internal:PORT`) are there; returns
-    the address the machines reach this computer at."""
+def ports_of(reach, only_here):
+    """The ports of this computer in `reach` (`host.docker.internal:PORT`). `only_here`: any other address is an
+    error (a machine without internet reaches nothing else); else it is skipped (a machine with internet reaches it
+    by itself)."""
     ports = set()
-    for a in allow or []:
+    for a in reach or []:
         host, _, port = str(a).rpartition(":")
-        if host != HOST or not port.isdigit():
+        if host == HOST and port.isdigit():
+            ports.add(int(port))
+        elif only_here:
             raise RpcError(UNSUPPORTED, f"a docker machine without internet reaches only this computer ({HOST}:PORT), "
                                         f"not {a}")
-        ports.add(int(port))
+    return sorted(ports)
+
+
+def no_internet(reach):
+    """Make sure the network and a gate for every address in `reach` are there; returns the address the machines
+    reach this computer at."""
+    ports = ports_of(reach, only_here=True)
     with lock("setup", fcntl.LOCK_EX):
         gateway = no_internet_network()
-        # On Linux a gate shares this computer's network, where the daemon and the proxy listen on 127.0.0.1; in
-        # Docker Desktop's VM it reaches this computer by the name machines use.
-        target = "127.0.0.1" if bridge_is_here(gateway) else HOST
-        for port in sorted(ports):
-            gate(gateway, port, target)
+        here = bridge_is_here(gateway)
+        for port in ports:
+            # In Docker Desktop's VM a gate reaches this computer by the name machines use.
+            gate("no-internet", gateway, port, gate_target(gateway, port) if here else HOST)
     return gateway
 
 
-def sweep():
-    """After a machine without internet is destroyed: when it was the last one, the gates and the firewall chain go
-    too. Not while copies start (they hold the `gates` lock), and never the reason a destroy fails."""
+def gate_target(gateway, port):
+    """Where a gate of the network without internet passes a port on with Docker Engine on Linux, where it shares
+    this computer's network: to 127.0.0.1, where the daemon and the proxy listen by default. "-" when the port
+    already answers on the network's address, because ooz listens on 0.0.0.0: a gate could not listen there too,
+    and there is nothing to pass on, only the firewall to set."""
     try:
+        c = client.containers.get(f"ooz-gate-{port}")
+        if c.status == "running" and c.labels.get("ooz.gateway") == gateway and c.labels.get("ooz.target") == "127.0.0.1":
+            return "127.0.0.1"  # the answer on that address is this gate's own
+    except NotFound:
+        pass
+    return "-" if answers(gateway, port) else "127.0.0.1"
+
+
+_bridge = []  # the answer of `bridge_gateway`, asked once in a plugin process
+
+
+def bridge_gateway():
+    """The host's address on Docker's default network when that network is on this computer (Docker Engine on
+    Linux): the address `host.docker.internal` gives machines with internet. None in Docker Desktop's VM, where the
+    name already leads to this computer's 127.0.0.1."""
+    if not _bridge:
+        gateway = None
+        try:
+            config = (client.networks.get(BRIDGE).attrs.get("IPAM") or {}).get("Config") or [{}]
+            gateway = config[0].get("Gateway")
+            if not gateway and config[0].get("Subnet"):  # Docker leaves it out until a container has run: the first address
+                gateway = str(next(ipaddress.ip_network(config[0]["Subnet"]).hosts()))
+        except (APIError, ValueError, StopIteration):
+            pass
+        _bridge.append(gateway if gateway and bridge_is_here(gateway) else None)
+    return _bridge[0]
+
+
+def answers(host, port):
+    try:
+        socket.create_connection((host, port), 0.5).close()
+        return True
+    except OSError:
+        return False
+
+
+def reachable(reach):
+    """A machine with internet reaches the addresses in `reach` (the daemon's and the proxy's). With Docker Engine on
+    Linux a port that listens on this computer's 127.0.0.1 only (the default of `[daemon] listen` and
+    `[proxy] listen`) does not answer on the bridge's address: a gate passes it on. A port that answers there
+    already (ooz listens on 0.0.0.0, or its gate runs) and one nothing listens on are left alone."""
+    gateway = bridge_gateway()
+    if not gateway:
+        return
+    need = [port for port in ports_of(reach, only_here=False) if not answers(gateway, port) and answers("127.0.0.1", port)]
+    if need:
+        with lock("setup", fcntl.LOCK_EX):
+            for port in need:
+                gate("bridge", gateway, port, "127.0.0.1")
+
+
+def sweep(kind, failed=False):
+    """After a machine is destroyed: when it was the last one of its kind ("no-internet", or "bridge" for machines
+    with internet), that kind's gates go too, with the firewall chain of the network without internet. Not while
+    machines start (they hold the `gates` lock), and never the reason a destroy fails. `failed`: a start did not
+    make its machines; what it set up for them goes the same way, the chain also when its gate is already gone."""
+    try:
+        gates = client.containers.list(all=True, filters={"label": f"ooz.gate={kind}"})
+        chain = kind == "no-internet" and (gates or failed) and client.images.list(name=":".join(GATE_IMAGE))
+        if not gates and not chain:
+            return
         with lock("gates", fcntl.LOCK_EX | fcntl.LOCK_NB) as free:
             if not free:
                 return
-            found = [n for n in client.networks.list(names=[NO_INTERNET]) if n.name == NO_INTERNET]
-            if not found:
-                return
-            found[0].reload()
-            gates = client.containers.list(all=True, filters={"label": f"{LABEL}=gate"})
-            if found[0].attrs.get("Containers") or not gates:
+            network = NO_INTERNET if kind == "no-internet" else BRIDGE
+            if client.containers.list(limit=1, filters={"label": f"{LABEL}=machine", "network": network}):
                 return
             for g in gates:
                 g.remove(force=True)
-            client.containers.run(gate_image(), command=["sh", "-c", UNGATE], entrypoint=[], remove=True,
-                                  network_mode="host", cap_add=["NET_ADMIN"], environment={"BRIDGE": NO_INTERNET})
+            if chain:
+                client.containers.run(gate_image(), command=["sh", "-c", UNGATE], entrypoint=[], remove=True,
+                                      network_mode="host", cap_add=["NET_ADMIN"], environment={"BRIDGE": NO_INTERNET})
     except Exception as e:  # noqa: BLE001 - the machine is gone; what is left is named, and the next sweep retries
-        print(f"ooz-world-docker: could not remove the gates of {NO_INTERNET}: {type(e).__name__}: {e}", file=sys.stderr)
+        print(f"ooz-world-docker: could not remove the {kind} gates: {type(e).__name__}: {e}", file=sys.stderr)
 
 
 def sh(c, cmd, env=None, workdir=None):
@@ -252,7 +339,7 @@ def caps(_):
     arch = {"arm64": "aarch64", "amd64": "x86_64"}.get(client.info().get("Architecture", ""), client.info().get("Architecture", ""))
     return {"backend": "docker", "disk_snapshot": True, "ram_snapshot": False, "fork_max": 64,
             "screen": False, "gpu": False, "os": ["linux"], "arch": arch,
-            "host": HOST,  # machines run here and reach this computer by that name (extra_hosts)
+            "host": HOST,  # machines run here and reach this computer by that name (extra_hosts, `reachable`)
             "no_internet": True}  # `restore` with `internet: false` (the network ooz-no-internet)
 
 
@@ -264,7 +351,13 @@ def create(p):
     if not client.images.list(name=image):
         print(f"ooz-world-docker: pulling {image}", file=sys.stderr)
         client.images.pull(image)
-    return {"live": run_machine(image, p.get("env"), p.get("meta"))}
+    try:
+        with lock("gates", fcntl.LOCK_SH):  # the gates are not removed while the machine starts
+            reachable(p.get("reach"))
+            return {"live": run_machine(image, p.get("env"), p.get("meta"))}
+    except Exception:
+        sweep("bridge", failed=True)
+        raise
 
 
 def exec_(p):
@@ -353,12 +446,17 @@ def freeze(p):
 
 
 def restore(p):
-    if p.get("internet") is not False:
-        return {"lives": copies(p, None)}
-    # `internet: false`: the copies reach only the addresses in `allow` (the daemon and the proxy). The gates are
-    # not removed while the copies start.
-    with lock("gates", fcntl.LOCK_SH):
-        return {"lives": copies(p, no_internet(p.get("allow")))}
+    # `internet: false`: the copies reach only the addresses in `reach` (the daemon's and the proxy's).
+    cut = p.get("internet") is False
+    try:
+        with lock("gates", fcntl.LOCK_SH):  # the gates are not removed while the copies start
+            if cut:
+                return {"lives": copies(p, no_internet(p.get("reach")))}
+            reachable(p.get("reach"))
+            return {"lives": copies(p, None)}
+    except Exception:
+        sweep("no-internet" if cut else "bridge", failed=True)
+        raise
 
 
 def copies(p, gateway):
@@ -380,8 +478,7 @@ def destroy(p):
     c = container(p["live"])
     without_internet = NO_INTERNET in ((c.attrs.get("NetworkSettings") or {}).get("Networks") or {})
     c.remove(force=True)
-    if without_internet:
-        sweep()
+    sweep("no-internet" if without_internet else "bridge")
     return {}
 
 

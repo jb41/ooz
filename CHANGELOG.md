@@ -23,12 +23,19 @@ release, the commit and when it was built. How releases are made: docs/DECISIONS
   such a session either: the proxy leaves out of its calls the provider's web search and web fetch tools, the
   fields that turn a provider's search on, remote MCP servers, and pictures or files given as a URL
   (`ooz help providers`, "Calls of a world without internet").
-- World plugins: `caps.no_internet`, and `restore` with `internet: false` and `allow` (the addresses the copies may
-  reach). The conformance check (`ooz backend test`) tries what such machines reach: the allowed address, and not
-  another port of the computer, the internet or each other.
+- World plugins: `reach` with `create` and `restore` for a plugin whose machines run on this computer (the
+  daemon's and the proxy's addresses as the machine will use them), `caps.no_internet`, and `restore` with
+  `internet: false` (then `reach` is all the copies may reach). The conformance check (`ooz backend test`) tries
+  that a machine reaches a port that listens where the daemon does, and what machines without internet reach: the
+  allowed address, and not another port of the computer, the internet or each other.
 
 ### Fixed
 
+- The `docker` backend works on Linux with the default settings. With Docker Engine on Linux no machine reached
+  the daemon or the proxy while they listened on `127.0.0.1`, the default (`ooz-bridge: cannot reach ooz:
+  Connection refused`; model calls failed with 502): `host.docker.internal` leads to the host's address on
+  Docker's bridge there, and only `listen = "0.0.0.0:…"` in `ooz.toml` made it work. The Docker plugin now passes
+  the two ports on from that address while machines exist. Docker Desktop was not affected.
 - The cost a provider reports on its Messages endpoint counts against the budget. On a provider with
   `api = "anthropic-messages"` the proxy kept only the token counts of an answer, so `usage.cost` from OpenRouter's
   Messages endpoint (`https://openrouter.ai/api/v1`) was dropped, in whole answers and in streams: without a
