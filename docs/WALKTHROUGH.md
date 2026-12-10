@@ -388,7 +388,8 @@ docker ps --filter label=ooz=gate                               # while such a m
 
 The agent's download fails (the name does not resolve), yet its model calls and `ooz-bridge` work: the machine reaches
 the daemon and the proxy, through the two gates, and nothing else. A judge of the new node runs without internet
-too. The same from a recipe: `internet = false` (`ooz help recipes`); how Docker does it and what stays behind:
+too, and the proxy leaves out of the session's calls what would make the model's provider search or fetch for it
+(`ooz help providers`, "Calls of a world without internet"). The same from a recipe: `internet = false` (`ooz help recipes`); how Docker does it and what stays behind:
 `ooz help backends`, "Machines without internet on `docker`". `ooz backend test docker` checks it on your Docker.
 
 ## Try: the proxy is down

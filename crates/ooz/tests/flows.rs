@@ -244,7 +244,7 @@ fn flows() {
     concurrency(&p, &n0);
     rejected_field(&p, &up, &n0);
     needed_field(&p, &up, &n0);
-    prices_and_reload(&p, &n0);
+    prices_and_reload(&p, &up, &n0);
     pin_warning(&p, &n0);
     prune(&p, &n0);
     session_limit(&p, &n0);
@@ -1353,8 +1353,11 @@ fn missing_bridge(p: &Project) {
 /// A world made with `--no-internet`: its node says so, and every machine restored from it (a session's, a judge's)
 /// comes from a `restore` with `internet: false` and the two addresses it may reach, the daemon's and the proxy's.
 /// A world with internet on the same backend gets a plain `restore`. A backend whose plugin cannot start such
-/// machines refuses the create (exit 9) before it makes anything. `online`: a node with internet on `fakehost`.
-fn no_internet(p: &Project, online: &str, daemon_port: &str, proxy_port: &str) {
+/// machines refuses the create (exit 9) before it makes anything. The provider does nothing on the internet for such
+/// a session either: the proxy leaves web search, the provider's own tools and content given as a URL out of its
+/// calls, and sends the same call of a session with internet as it came. `online`: a node with internet on
+/// `fakehost`.
+fn no_internet(p: &Project, up: &Upstream, online: &str, daemon_port: &str, proxy_port: &str) {
     let sent = || -> Value {
         let path = p.root.join(".fake-world/restore-internet.json");
         serde_json::from_str(&std::fs::read_to_string(path).unwrap_or_default()).unwrap_or_default()
@@ -1412,6 +1415,55 @@ fn no_internet(p: &Project, online: &str, daemon_port: &str, proxy_port: &str) {
         json!({"internet": false, "allow": allow}),
         "a judge's machine"
     );
+    // The same call from both worlds: one that asks the provider to search and to load a picture from a URL.
+    let ask = |marker: &str| {
+        format!(
+            r#"curl -s "$OPENAI_BASE_URL/chat/completions" -H "Authorization: Bearer $OPENAI_API_KEY" -H 'content-type: application/json' -d '{{"model":"x","plugins":[{{"id":"web"}}],"web_search_options":{{}},"tools":[{{"type":"openrouter:web_search"}},{{"type":"function","function":{{"name":"f","parameters":{{}}}}}}],"messages":[{{"role":"user","content":[{{"type":"text","text":"{marker}"}},{{"type":"image_url","image_url":{{"url":"https://example.com/a.png"}}}}]}}]}}'"#
+        )
+    };
+    p.json(&["fork", &id, "--task", &ask("probe-cut")]);
+    p.json(&["fork", online, "--task", &ask("probe-open")]);
+    let reqs = up.requests.lock().unwrap().clone();
+    let body = |marker: &str| -> Value {
+        reqs.iter()
+            .map(|q| q["body"].clone())
+            .find(|b| b.to_string().contains(marker))
+            .unwrap_or_else(|| panic!("no call with {marker} reached the provider"))
+    };
+    let (cut_call, open_call) = (body("probe-cut"), body("probe-open"));
+    assert!(
+        cut_call.get("plugins").is_none()
+            && cut_call.get("web_search_options").is_none()
+            && cut_call["tools"].as_array().map(Vec::len) == Some(1)
+            && cut_call["tools"][0]["function"]["name"] == "f",
+        "{cut_call}"
+    );
+    let parts = &cut_call["messages"][0]["content"];
+    assert!(
+        parts[1]["type"] == "text"
+            && parts[1]["text"]
+                .as_str()
+                .unwrap_or("")
+                .contains("https://example.com/a.png")
+            && !cut_call.to_string().contains("image_url"),
+        "{cut_call}"
+    );
+    assert!(
+        open_call["plugins"][0]["id"] == "web"
+            && open_call.get("web_search_options").is_some()
+            && open_call["tools"].as_array().map(Vec::len) == Some(2)
+            && open_call["messages"][0]["content"][1]["image_url"]["url"]
+                == "https://example.com/a.png",
+        "a session with internet: the call goes as it came: {open_call}"
+    );
+    let log = std::fs::read_to_string(p.root.join(".ooz/logs/proxy.log")).unwrap_or_default();
+    assert!(
+        log.contains("its world has no internet, so the web plugin was left out of its calls")
+            && log.contains("so the tool openrouter:web_search was left out")
+            && log.contains("so content given as a URL was left out"),
+        "the proxy log says what it left out:\n{}",
+        log.lines().rev().take(12).collect::<Vec<_>>().join("\n")
+    );
     // The default backend's plugin (`fake`) cannot: refused, and no machine is made for it.
     let machines = || {
         std::fs::read_dir(p.root.join(".fake-world/machines"))
@@ -1438,7 +1490,8 @@ fn no_internet(p: &Project, online: &str, daemon_port: &str, proxy_port: &str) {
     );
     println!(
         "ok   --no-internet: the node says so; a session's and a judge's machine are restored with internet: false \
-         and the daemon's and the proxy's addresses; a backend that cannot refuses the create (exit 9)"
+         and the daemon's and the proxy's addresses; the proxy leaves web search, provider tools and URL content \
+         out of its calls; a backend that cannot refuses the create (exit 9)"
     );
 }
 
@@ -2944,7 +2997,7 @@ fn needed_field(p: &Project, up: &Upstream, n0: &str) {
     );
 }
 
-fn prices_and_reload(p: &Project, n0: &str) {
+fn prices_and_reload(p: &Project, up: &Upstream, n0: &str) {
     let fork_with = |model: &str, task: &str, extra: &[&str]| {
         let mut args = vec!["fork", n0, "--model", model, "--task", task, "-d", "-q"];
         args.extend(extra);
@@ -3093,6 +3146,7 @@ fn prices_and_reload(p: &Project, n0: &str) {
     );
     no_internet(
         p,
+        up,
         local["id"].as_str().unwrap_or(""),
         &port("[daemon]"),
         &port("[proxy]"),

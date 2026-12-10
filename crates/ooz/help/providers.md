@@ -193,6 +193,30 @@ again when it meets a model without a price, so a price added while `ooz up` run
 cost and where it came from (`cost_from`: provider, prices or none) are kept on each recorded call
 (`ooz show <entry>`). `ooz provider ls` shows for each provider whether its cost is reported or priced.
 
+## Calls of a world without internet
+
+The machines of a world made with `internet = false` (`ooz help recipes`) reach only the daemon and the proxy. The
+model's provider still has internet, and a call can ask it to use it for the agent. For such a session the proxy
+leaves those parts out before the call goes to the provider, whichever format the harness speaks, and says so once
+in its log (`ooz logs proxy`: "its world has no internet, so … was left out of its calls"). The call record shows
+the call as it was sent.
+
+| left out | examples |
+|---|---|
+| tools the provider runs that reach the internet | OpenRouter's `openrouter:web_search`, Anthropic's `web_search_…` and `web_fetch_…`, Moonshot's `$web_search`; on an OpenAI Chat provider every tool that is not a `function` (or `custom`) tool |
+| fields that turn a provider's search on | OpenRouter's `plugins` entry `web` (other plugins stay), `web_search_options`, xAI's `search_parameters` |
+| remote MCP servers the provider would call | Anthropic's `mcp_servers` and its `mcp_toolset` tool |
+| content the provider would download | a picture, a PDF or a file given as an `http(s)` URL (`image_url`, `file`, a Messages `source` of type `url`); the model gets a line of text that says it was not loaded. Content sent whole (base64, `data:` URLs) stays |
+
+What stays: every tool the harness runs itself (its functions, Anthropic's bash, text editor, memory and computer
+use tools) and what a provider runs without the internet (Anthropic's code execution sandbox, its tool search). On
+a Messages provider a tool type the proxy does not know is left out too, so a new tool that reaches the internet is
+closed until ooz knows it; the log line names it.
+
+Two things this does not close. A model that searches by itself, such as an OpenRouter name ending in `:online` or
+a Perplexity model: the model is the route, which you choose with `--model` and a call cannot change. And what the
+model already knows.
+
 ## API formats
 
 Harnesses speak to the proxy in OpenAI Chat (`/v1/chat/completions`, most of them), in Anthropic's Messages

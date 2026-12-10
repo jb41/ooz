@@ -1527,6 +1527,7 @@ pub(crate) async fn start_session(
             agent: opts.advance.clone(),
             posts: Vec::new(),
             rm: opts.rm,
+            no_internet: without_internet(&world.recipe),
             pending: None,
         },
     );
@@ -3093,6 +3094,10 @@ pub fn register_open_sessions(app: &App) -> Vec<OpenSession> {
                 agent: advance.clone(),
                 posts: Vec::new(),
                 rm: data.get("rm").and_then(Value::as_bool).unwrap_or(false),
+                no_internet: node
+                    .world
+                    .as_ref()
+                    .is_some_and(|w| without_internet(&w.recipe)),
                 pending: None,
             },
         );

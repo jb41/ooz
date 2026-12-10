@@ -19,7 +19,10 @@ release, the commit and when it was built. How releases are made: docs/DECISIONS
   run on a network of their own without a way out (`ooz-no-internet`, Docker's `--internal`), two small containers
   pass the daemon's and the proxy's ports on, and a firewall chain closes the host's other ports to that network;
   all of it goes when the last such machine does. A backend that cannot start such machines refuses the create
-  (exit 9): of the built-in ones only `docker` can for now.
+  (exit 9): of the built-in ones only `docker` can for now. The model's provider does nothing on the internet for
+  such a session either: the proxy leaves out of its calls the provider's web search and web fetch tools, the
+  fields that turn a provider's search on, remote MCP servers, and pictures or files given as a URL
+  (`ooz help providers`, "Calls of a world without internet").
 - World plugins: `caps.no_internet`, and `restore` with `internet: false` and `allow` (the addresses the copies may
   reach). The conformance check (`ooz backend test`) tries what such machines reach: the allowed address, and not
   another port of the computer, the internet or each other.

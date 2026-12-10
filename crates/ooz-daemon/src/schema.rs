@@ -338,7 +338,7 @@ pub fn ops() -> Vec<Op> {
             .returns("the bytes"),
         op("GET", "/v1/tokens/{token}", "token", Proxy, "What a session token may do: its session, model route, budget (for the proxy)")
             .params(vec![path("token", "session token")])
-            .returns("{session, model, active, ...}"),
+            .returns("{session, model, active, ...; internet: false for a session of a world without internet}"),
         op("POST", "/v1/calls", "record_call", Proxy, "Record one model call (the proxy, after each call)")
             .body(object(&[
                 ("token", s("session token"), true),

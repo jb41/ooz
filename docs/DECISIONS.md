@@ -690,8 +690,17 @@ the proxy.
     restores, so nothing of ooz runs when no such machine does.
   - Not chosen: a gate attached to both networks (it needs traffic between containers, so the machines would
     reach each other); a firewall rule inside each machine (one more container per machine start).
-- **What it does not close:** the model itself. An agent can still ask the model for what it knows, and a provider
-  with web search behind the model's API would bring the internet back through the proxy.
+- **The provider does nothing on the internet for the agent either** (Michał, the same day: "a możesz to
+  dodać?"). The proxy passes a call's fields on, so an agent could ask the provider to search or fetch for it:
+  OpenRouter's `web` plugin and `openrouter:web_search` tool, Anthropic's `web_search` and `web_fetch` server
+  tools and its MCP connector, a picture or a PDF given as a URL (a screenshot service turns any page into one).
+  The daemon tells the proxy with the token that the session's world has no internet, and the proxy leaves those
+  parts out of its calls (`ooz-proxy/src/no_internet.rs`; the fields are from the providers' documentation of
+  2026-12-10). On an OpenAI Chat provider only `function` and `custom` tools pass; on a Messages provider a list
+  of tool types known to need no internet passes and an unknown type does not, so a new tool is closed until
+  looked at. The call record shows the call as sent, and the proxy's log names what was left out.
+- **What it does not close:** a model that searches by itself (an OpenRouter `:online` name, a Perplexity model),
+  which is the route the person starting the session chose, and what the model knows.
 
 ## `ooz up` raises its limit of open files (Michał, 2026-12-10)
 

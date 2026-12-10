@@ -6,6 +6,7 @@
 //! entries.
 
 pub mod anthropic;
+pub mod no_internet;
 pub mod responses;
 
 use axum::Router;
@@ -328,6 +329,28 @@ impl Proxy {
         Ok(v)
     }
 
+    /// Say in the log what was left out of a call because its session's world has no internet (`no_internet`), once
+    /// for each thing in a session.
+    fn cut(&self, session: &str, taken: Vec<String>) {
+        for what in taken {
+            if self
+                .warned
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .insert(format!("no internet:{session}:{what}"))
+            {
+                tracing::warn!(
+                    "session {}: its world has no internet, so {what} was left out of its calls (the provider \
+                     would have used the internet for it; → ooz help recipes)",
+                    session
+                        .chars()
+                        .skip(session.len().saturating_sub(6))
+                        .collect::<String>()
+                );
+            }
+        }
+    }
+
     /// Tell the daemon a call started or ended, so it never puts a session to sleep in the middle of one.
     async fn mark(&self, session: &str, event: &str) {
         let _ = self
@@ -498,9 +521,21 @@ async fn call(
         Err(r) => return *r,
     };
     let stream = req.get("stream").and_then(Value::as_bool).unwrap_or(false);
+    // A session of a world without internet: nothing in its calls makes the provider use the internet for it.
+    let cut = info["internet"] == false;
     if route["api"] == "anthropic-messages" {
+        let mut req = req;
+        let mut taken = if cut {
+            no_internet::chat(&mut req)
+        } else {
+            Vec::new()
+        };
         let mut areq = anthropic::chat_to_messages(&req, route["name"].as_str().unwrap_or(""));
         merge_params(&mut areq, route);
+        if cut {
+            taken.extend(no_internet::messages(&mut areq));
+            p.cut(&session, taken);
+        }
         let t0 = Instant::now();
         let (resp, status) =
             match post_messages(&p, format!("{upstream}/messages"), &key, &areq, None).await {
@@ -532,6 +567,9 @@ async fn call(
         );
     }
     let mut req = upstream_request(route, req);
+    if cut {
+        p.cut(&session, no_internet::chat(&mut req));
+    }
     let known: Vec<String> = p
         .rejected
         .lock()
@@ -927,6 +965,9 @@ async fn messages(State(p): S, h: HeaderMap, body: Bytes) -> Response {
     let mut areq = req;
     areq["model"] = route["name"].clone();
     merge_params(&mut areq, route);
+    if info["internet"] == false {
+        p.cut(&session, no_internet::messages(&mut areq));
+    }
     let (resp, status) =
         match post_messages(&p, format!("{upstream}/messages"), &key, &areq, Some(&h)).await {
             Ok(r) => r,

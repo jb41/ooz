@@ -56,6 +56,11 @@ internet = false                      # every machine after create: no internet
   agent's own `ooz-bridge fork`), a judge's, and the copies `ooz diff` and `ooz-bridge cat` read. It reaches two
   addresses: the ooz daemon (notes, messages, the graph) and the model proxy. The model's provider is called by the
   proxy on your computer, not by the machine.
+- The model's provider does nothing on the internet for the agent either. The provider itself has internet, and
+  a call can ask it to search the web, fetch a page or load a picture from a URL; the proxy leaves those parts out
+  of the session's calls (`ooz help providers`, "Calls of a world without internet"). A model that searches by
+  itself (OpenRouter's `:online` names, Perplexity's models) is your choice with `--model`: do not pick one for
+  such a world.
 - It is a property of the world, not of one run. The key is kept in the node (`world.recipe.internet` in
   `ooz show NODE --json`; `ooz ls` and `ooz show` mark the node `no internet`) and goes to every node made from it,
   so no later command starts such a lineage with internet, and the store shows how each node was run.

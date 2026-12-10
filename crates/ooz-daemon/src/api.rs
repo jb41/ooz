@@ -849,7 +849,7 @@ async fn token_info(
     let l = live
         .get(&sid)
         .ok_or_else(|| ApiError::not_found("session is not live"))?;
-    Ok(Json(json!({
+    let mut info = json!({
         "session": sid,
         "node": l.node,
         "model": l.model,
@@ -858,7 +858,12 @@ async fn token_info(
         "calls": l.calls,
         "limit_calls": l.limits.calls,
         "active": !l.limits.spent(l.spent_usd, l.calls) && !l.stop_requested,
-    })))
+    });
+    // Only for a world without internet: the proxy then leaves out of the calls what would use it at the provider.
+    if l.no_internet {
+        info["internet"] = json!(false);
+    }
+    Ok(Json(info))
 }
 
 #[derive(Deserialize)]
