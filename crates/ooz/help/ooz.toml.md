@@ -112,7 +112,7 @@ node, so a node never changes when you edit a file later. To use an edited harne
 |---|---|---|
 | providers | `openrouter`, `openai`, `anthropic`, `together`, `hf`, `deepseek`, `deepinfra`, `fireworks`, `chutes`, `groq`, `cerebras`, `moonshot`, `zai`, `gemini`, `xai`, and local `ollama`, `vllm`, `llamacpp`, `lmstudio` | `ooz help providers`, `ooz provider ls` |
 | harnesses | `mini-swe-agent` (default), `claude-code`, `codex`, `pi`, and `hermes` and `openclaw`, which keep running | `ooz help harnesses`, `ooz harness ls` |
-| backends | `docker` (default), `e2b`, `daytona`, `modal`, `vercel`, `blaxel`, `freestyle`, `morph`, `instabox`, `boat`, `podman` | `ooz help backends`, `ooz backend ls` |
+| backends | `docker` (default), `e2b`, `daytona`, `modal`, `vercel`, `blaxel`, `freestyle`, `morph`, `instabox`, `boat`, `podman`, `cube` | `ooz help backends`, `ooz backend ls` |
 
 ## When ooz reads what
 

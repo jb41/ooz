@@ -365,7 +365,7 @@ async fn sleep_session(
             "unsupported",
             format!(
                 "backend {backend} keeps only the disk, so a machine cannot sleep with its memory; `ooz stop` freezes \
-                 the disk. Memory: e2b, daytona, blaxel, freestyle, morph, podman\n→ ooz help backends"
+                 the disk. Memory: e2b, daytona, blaxel, freestyle, morph, podman, cube\n→ ooz help backends"
             ),
         ));
     }

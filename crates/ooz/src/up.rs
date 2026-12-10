@@ -63,6 +63,10 @@ pub(crate) const PLUGINS: &[(&str, &str)] = &[
         "podman",
         include_str!("../../../plugins/ooz-world-podman/ooz-world-podman.py"),
     ),
+    (
+        "cube",
+        include_str!("../../../plugins/ooz-world-cube/ooz-world-cube.py"),
+    ),
 ];
 /// Written next to the plugins so a new plugin can be checked without the repository (`ooz help backends`).
 const CONFORMANCE: &str = include_str!("../../../plugins/conformance.py");

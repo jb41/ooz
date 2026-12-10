@@ -44,11 +44,13 @@ through chat (in our Connect Four races nobody read the shared channel after the
 records the version it saw, so a fork restores both; when a version is made; where the filesystem lives, so every
 backend can mount it.
 
-### Sandboxes from a server of your own
+### A swarm wider than one server
 
-A backend for an open-source sandbox service on one big server you rent: a fixed price however many machines run, and
-no vendor limits. Candidates: E2B's self-hosted stack (Firecracker on one Linux machine), Incus, OpenSandbox. It counts
-when it passes `ooz backend test`, ideally with memory snapshots.
+The `cube` backend runs machines on a CubeSandbox cluster of your own, but everything that grows from one
+`ooz create` stays on the cluster node that holds its snapshot, so one server is the ceiling of one swarm (in our
+runs a 64-core, 256 GB server held about 250 working agents of one core each). To work out: CubeSandbox's shared
+snapshot storage, so that a copy starts on any node; what such a copy costs in time; how the plugin then spreads the
+copies of one fork over the nodes.
 
 ## Ideas
 

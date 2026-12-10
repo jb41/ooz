@@ -573,6 +573,7 @@ pub const BACKEND_KEYS: &[(&str, &[&str])] = &[
     ("instabox", &["INSTABOX_API_KEY"]),
     ("boat", &["BOAT_API_KEY"]),
     ("podman", &[]),
+    ("cube", &[]),
 ];
 
 /// `.env.example` for a new project (`ooz init`): first the keys its defaults need, to fill in, then every other
@@ -1209,6 +1210,16 @@ impl Project {
 }
 
 /// The ooz.toml `ooz init` writes: every default spelled out, so the file doubles as documentation.
+/// What `ooz init --backend cube` puts into ooz.toml: the one built-in backend whose table must be filled in before
+/// the first machine (the address of the cluster).
+pub const INIT_CUBE: &str = r#"[backends.cube]                                       # CubeSandbox on servers of your own; `ooz help backends`
+api_url = "http://203.0.113.5:3000"                   # CubeAPI on the cluster's control node: put yours here
+# cpu = 1                                             # the size of new machines
+# memory_mb = 2048
+# disk_gb = 4
+# node = "203.0.113.7"                                # the cluster node new machines are built on; else the least busy
+"#;
+
 pub const INIT_TOML: &str = r#"# ooz project. `ooz up` starts the daemon and the model proxy; secrets go in .env next to this file.
 # Every value below is the default; delete what you do not change.
 

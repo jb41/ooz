@@ -17,6 +17,12 @@ release, the commit and when it was built. How releases are made: docs/DECISIONS
   per backend, until now always 8. A plugin can give its own number as `parallel_starts` in `caps`; ooz.toml goes
   before it, and without either it stays 8. Read at `ooz up`, like the two above; a bad value is refused when
   ooz.toml is read (`ooz help backends`).
+- Backend `cube`: machines on a CubeSandbox cluster on servers of your own (github.com/TencentCloud/CubeSandbox, open
+  source, with an API that follows E2B's), so a swarm costs the servers it runs on and no provider's quota applies.
+  It needs one key, `[backends.cube] api_url` (`ooz init --backend cube` writes the table). The plugin builds its
+  templates from the recipe's image, keeps disk and memory, and `ooz create` builds on the least busy cluster node,
+  or on the one `node` names. Sessions, forks and wakes run on the cluster node that holds their snapshot; when it
+  has no room, the error names the node. `ooz help backends`, "Servers of your own".
 
 ### Changed
 

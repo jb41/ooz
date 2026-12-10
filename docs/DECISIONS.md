@@ -616,3 +616,41 @@ such calls a second; 10,000 would make about 6,700. So the direction turns aroun
   (`/run/ooz/harness`) keep the answer for the session that wakes it and for a daemon that restarts.
 - **The rest of the loop keeps its pace:** stop and sleep requests, the limits and the quiet check are looked at
   every 1.5 s; they read the daemon's own memory, not the machine.
+
+## CubeSandbox gets its own plugin: `cube` (Michał, 2026-12-10)
+
+A run of 400 real sessions on a CubeSandbox cluster of our own (2026-12-03) went through the `e2b` plugin, with
+`E2B_API_URL` pointed at the cluster. It worked, but the template had to be built by hand on the cluster (the plugin
+talks to envd inside the machine, and a template has none unless it is put there), and ooz had no say in which
+server a machine lands on. Michał chose a separate plugin over more switches in `e2b`.
+
+- **Machines, commands, files and snapshots stay on the E2B SDK, pinned (`e2b==2.64.0`).** CubeSandbox's API follows
+  E2B's, so that part is the `e2b` plugin's code. One address for all machines, with the machine named in a header
+  (`sandbox_url`), is how CubeSandbox's proxy is reached; the SDK marks that mode as going away in its next major
+  version, hence the pin.
+- **The plugin builds its templates** through CubeMaster's `POST /cube/template/from-image`, with envd in the
+  request, one template per image, machine size and cluster node. envd comes once from CubeSandbox's base image,
+  read through the registry's HTTP API (no Docker on the computer that runs ooz), and is kept in the cache folder;
+  `envd` in `[backends.cube]` names a file instead.
+- **Placement is the plugin's job.** CubeSandbox starts a sandbox only on a node that has its template, so a
+  template limited to one node (`distribution_scope`) is how a machine is placed. `ooz create` takes `node`, else the
+  healthy node with the fewest machines; between equals, the one that holds the fewest snapshots. The cluster's count
+  of machines is seconds old, so the plugin also counts its own choices of the last minute (a file in the cache
+  folder, under a lock); without it several `ooz create`s at once all chose the same node.
+- **A fork stays on its parent's node.** CubeSandbox keeps a snapshot on the node that took it, and a copy starts
+  only there. Michał: this is how CubeSandbox works, and the plugin's part is to handle it plainly, not to hide it by
+  moving snapshots around. So the help says it, and a full node answers with its name and what to do. Shared snapshot
+  storage, which CubeSandbox also offers, is not tested (docs/ROADMAP.md).
+- **The cluster's addresses travel in the plugin's IDs** (`<sandbox id>@<api_url>,<sandbox_url>`). `exec`, the file
+  calls, `freeze` and `destroy` get only the machine's ID, and any of the daemon's plugin processes may serve them.
+  The other ways were the daemon sending `config` with every call (a change of the protocol for one plugin) and the
+  plugin reading ooz.toml (it does not know the project). `restore` gets `config`, and the addresses there win, so a
+  cluster that moved still wakes its snapshots.
+- **Four address keys, one to give.** `api_url` (CubeAPI) must be there; `sandbox_url` (CubeProxy), `master_url`
+  (CubeMaster) and `ops_url` (CubeOps) default to its host on CubeSandbox's ports. Three were agreed; the fourth,
+  `ops_url`, came while building: the list of nodes with their machine counts is only in CubeOps.
+- **`parallel_starts: 32` in its `caps`:** CubeSandbox starts machines in about a second each, so the daemon's
+  default of 8 at once would be the slow part of a big fork.
+- **Checked on 2026-12-10** on two DigitalOcean servers (CubeSandbox 0.8.0, PVM mode): `ooz backend test cube`,
+  a real session with a fork through the daemon and tunnels, memory copies, a full node, three plugin processes
+  building one template at once, six machines made at once (three and three). docs/SUPPORT.md has the times.

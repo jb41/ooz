@@ -48,7 +48,8 @@ row updated here.
 
 ## Backends
 
-Checked on 2026-11-24, 25 and 26; e2b, daytona and freestyle again on 2026-11-30 (after the review 4-plugins fixes).
+Checked on 2026-11-24, 25 and 26; e2b, daytona and freestyle again on 2026-11-30 (after the review 4-plugins fixes);
+cube on 2026-12-10.
 "Conformance" is `ooz backend test`. "Real session": the daemon and a Cloudflare tunnel
 (`ooz up --tunnel`), `ooz create --backend X --harness ping` (two model calls through the proxy), `ooz run`,
 `ooz fork`, `ooz judge` in a fresh copy. "Memory fork": a counter runs in the background, freeze with memory, two
@@ -67,6 +68,7 @@ copies, the counter keeps going in both.
 | `boat` | passes, 169 s (a snapshot takes about 130 s) | passes | no | the $20 plan, past the trial | Docker-in-VM; Docker's data lives in /srv/ooz because boat's snapshots do not keep /var/lib/docker |
 | `instabox` | passes, 208 s | passes, but slowly (below) | no | a paid plan (the free one allows one machine) | Docker-in-VM |
 | `blaxel` | passes, 16 s (2026-11-26; a freeze 0.4-0.8 s, two copies that answer commands 2.6-3.2 s) | passes | yes (also sleep and wake, `ooz-bridge fork` from inside); `DEMO_BACKEND=blaxel demo/m2.sh` passes (2026-11-27, 971 s, $0.0074) | snapshots and fork enabled for the workspace (a Blaxel preview; asked by email 2026-11-24, enabled 2026-11-26); for Hermes 8 GB per machine (asked 2026-11-26, raised 2026-11-27; 4096 MB before, `QUOTA_EXCEEDED` above it) | the machine's files live in its memory (the disk is 80% of `memory_mb`), so Hermes needs `memory_mb = 8192`: it is 2.3 GB of files and its web build is killed for memory in 4096. A fresh copy is `DEPLOYED` before it answers commands (502 until then, up to about 18 s), and some never answer (2 of 11 forks of the 8 GB Hermes machine, still 502 after 25 minutes): the plugin deletes a copy that does not answer in 45 s and forks again, up to 3 times |
+| `cube` | passes, 25 s with the first build of a template, 14 s after (2026-12-10; CubeSandbox 0.8.0 on two DigitalOcean servers, PVM mode) | passes: `ooz create` 4-6 s, a ping session 8-11 s, `ooz fork -n 12` 11 s | yes: a counter in the background keeps counting in two copies; `ooz sleep` and a wake with `ooz run <node>`: the harness goes on and the machine reports its end | a CubeSandbox cluster of your own; no account | copies run on the cluster node that holds their snapshot; six `ooz create`s at once landed three and three on the two servers; a full node answers with its name; the daemon starts 32 machines at once (the plugin's `parallel_starts`) |
 
 ## Bugs the real accounts found (fixed)
 
@@ -124,6 +126,10 @@ Earlier checks by hand, on Docker:
 
 ## Still open
 
+- `cube` on 2026-12-10: twice a call that involved a memory snapshot took about 29 s instead of under a second (once
+  the restore of a sleeping session, once the freeze itself). CubeMaster's log shows the request arriving at once and
+  the answer 29 s later, so the wait is inside the cluster; about twenty other memory freezes and restores took
+  0.2 to 1.5 s. Not explained.
 - `instabox` on 2026-11-25: snapshots took 14 to 17 minutes, and one stayed "pending" past the plugin's 30-minute
   deadline (78 s on 2026-11-24). That session ended without a node, and the daemon destroyed its machine, so its work
   was lost. Fixed on 2026-11-25: a failed freeze is tried three times, then the machine is kept and the session

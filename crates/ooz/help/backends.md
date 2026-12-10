@@ -22,6 +22,7 @@ calls into the provider's API. Adding a provider means writing one plugin; nothi
 | `instabox` | `INSTABOX_API_KEY` in `.env` | `template` (default InstaBox's `agent-browser`; it needs Docker), `vcpus` and `memory_mb` (one of the plan's sizes), `timeout_s` (default 3600) | disk (InstaBox snapshots keep no memory; Docker restarts the container in each copy) | conformance passed 2026-11-24 (208 s, on a paid plan) |
 | `boat` | `BOAT_API_KEY` in `.env`; a paid plan past the trial (boat refuses saved snapshots during the free trial) | `type` (`small` by default, `default`, `large`, `xlarge`), `timeout_s` (default 3600) | disk (saved snapshots keep no memory; Docker restarts the container in each copy) | conformance passed 2026-11-24 (169 s; a snapshot takes about 130 s) |
 | `podman` | Linux with podman 4.4+; for memory snapshots CRIU 3.16+ and root (`sudo -n podman` is used when sudo asks no password) | – | disk, or disk and memory (CRIU checkpoint, restored as many containers as asked) | conformance passed 2026-11-24 on Ubuntu (podman 5.7, CRIU 4.2, in a Lima VM on a Mac); copies from a memory snapshot keep running processes |
+| `cube` | a CubeSandbox cluster on servers of your own, reachable from the computer that runs ooz ("Servers of your own" below) | `api_url` (the cluster's CubeAPI, the one key it must have), `cpu` (cores, default 1), `memory_mb` (default 2048), `disk_gb` (default 4), `node` (the cluster node new machines are built on; default the least busy), `template` (a ready CubeSandbox template instead of building one from the image), `envd`, `sandbox_url`, `master_url`, `ops_url`, `timeout_s` (default 3600) | disk, or disk and memory | conformance passed 2026-12-10 (25 s; CubeSandbox 0.8.0 on two servers) |
 
 Some providers start only their own Linux VMs, not container images (`freestyle`, `morph`, `instabox`, `boat`):
 there the recipe's image runs in the VM as the Docker container `ooz`, and exec, spawn and files act inside that
@@ -47,6 +48,62 @@ without them, through Cloudflare quick tunnels that `ooz up` opens when `default
 machine and says so. A quick tunnel's names take 1-3 minutes to reach DNS: until then the daemon starts no remote
 machine either, and `ooz up -d` waits for them. A plugin says which kind it is with `caps.host` (below).
 
+## Servers of your own: `cube`
+
+CubeSandbox (github.com/TencentCloud/CubeSandbox, Apache-2.0) runs microVM sandboxes on Linux servers you rent or
+own: one control node and any number of compute nodes, behind an API that follows E2B's. With the `cube` backend ooz
+machines run there: the cost is the servers, however many machines run, and no provider's quota applies. Installing
+the cluster is CubeSandbox's part (its one-click installer; the servers need KVM, or CubeSandbox's PVM kernel where
+a cloud gives none).
+
+```toml
+[defaults]
+backend = "cube"
+
+[backends.cube]
+api_url = "http://203.0.113.5:3000"       # CubeAPI on the control node: the one key cube must have
+cpu = 1                                   # the size of new machines: cores, memory, disk
+memory_mb = 2048
+disk_gb = 4
+# node = "203.0.113.7"                    # build new machines on this cluster node; without it: the least busy one
+# timeout_s = 3600                        # how long a machine may live
+# template = "my-template"                # a ready CubeSandbox template instead of one built from the recipe's image
+# envd = "/path/to/envd"                  # the in-machine service put into built templates, instead of CubeSandbox's
+# sandbox_url = "http://203.0.113.5:80"   # CubeProxy, CubeMaster, CubeOps: by default api_url's host on these ports
+# master_url = "http://203.0.113.5:8089"
+# ops_url = "http://203.0.113.5:3010"
+```
+
+- **Four services on the control node.** CubeAPI (`api_url`, port 3000) starts, snapshots and ends machines;
+  CubeProxy (`sandbox_url`, port 80) carries commands and files into them; CubeMaster (`master_url`, port 8089)
+  builds templates; CubeOps (`ops_url`, port 3010) lists the nodes. CubeMaster and CubeOps ask for no key: keep
+  their ports closed to the internet and run ooz where it reaches them (a server next to the cluster, or SSH
+  tunnels). Reach CubeMaster on port 8089 itself: it tells the nodes to fetch a new template from its own address
+  and the port your request named, so a tunnel that changes the port breaks template builds. A cluster that checks
+  API keys gets `CUBE_API_KEY` from `.env`.
+- **Templates.** The first machine from an image on a node makes a CubeSandbox template there: CubeMaster pulls the
+  image (one the control node can pull), adds envd, the service inside a machine that the plugin talks to, and
+  hands the template to the node. About 10 s for `python:3.12-slim-bookworm`; after that a machine of the same
+  image, size and node starts in about a second. The templates are named `ooz-<hash>` (`cubemastercli tpl list`).
+  envd comes once from CubeSandbox's base image (`ghcr.io/tencentcloud/cubesandbox-base`, 10 MB, kept in
+  `~/.cache/ooz/cube/`); `envd` names a file of yours instead. With `template`, `node` and the three size keys do
+  nothing: the template has its own.
+- **Where machines run.** `ooz create` builds the machine on `node`, else on the healthy node with the fewest
+  machines (between equals, the one that holds the fewest snapshots), so several `ooz create`s spread over the
+  cluster. Every session, fork and wake then starts on the node of its snapshot: CubeSandbox keeps a snapshot on the
+  node that took it, and a copy starts only there. So everything that grows from one `ooz create` runs on one
+  cluster node, and that node's room is the ceiling of that swarm. For a swarm wider than a node, make one
+  `ooz create` per node and fork each.
+- **A full node.** When the node that holds a snapshot has no room, the copies that do not fit do not start, and
+  the error names the node (`cluster node 203.0.113.7 has no room for 40 more machines`). End machines there,
+  raise the node's limits (`mvm_limit` and the CPU and memory quotas in Cubelet's `dynamicconf/conf.yaml`), or
+  start from a node made on another server.
+- **Many starts at once.** CubeSandbox starts a machine in about a second, so the plugin asks the daemon for 32
+  machine starts in flight instead of 8 (`parallel_starts` in its `caps`; the key of the same name in
+  `[backends.cube]` goes before it, "Plugin processes and machine starts" below).
+- **What machines reach.** The internet, so `[daemon] public_url` and `[proxy] public_url` (or the tunnels), like
+  any remote backend's machines. On our test cluster they did not reach the servers' private addresses (10.x):
+  give public ones.
 ## Plugin processes and machine starts
 
 A plugin process handles one call at a time, so the daemon keeps a pool of them for each backend: a call takes a

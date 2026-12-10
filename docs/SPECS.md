@@ -15,7 +15,8 @@ One project = one directory with `ooz.toml`. Next to it:
 
 Outside the project, per user: `~/.cache/ooz/bridge/<version>/` (or under `$XDG_CACHE_HOME`), the `ooz-bridge` builds
 an installed ooz downloads at `ooz up` (`ooz help backends`); `~/.cache/ooz/update.json`, when ooz last asked for the
-newest release; `~/.config/ooz/ooz-receipt.json` (or under `$XDG_CONFIG_HOME`), the installer's receipt, which
+newest release; `~/.cache/ooz/cube/`, what the `cube` backend keeps (envd for its templates, which nodes it chose in
+the last minute); `~/.config/ooz/ooz-receipt.json` (or under `$XDG_CONFIG_HOME`), the installer's receipt, which
 `ooz self update` reads.
 
 Every `ooz` command finds the project by walking up from the current directory (or `-C DIR`, which works like
@@ -54,7 +55,7 @@ Every key is optional; the values shown are the defaults.
 env_file = ".env"                     # secrets file, relative to ooz.toml
 
 [defaults]                            # used when a command does not say
-backend = "docker"                    # where machines run: docker, e2b, daytona, modal, vercel, blaxel, freestyle, morph, instabox, boat, podman
+backend = "docker"                    # where machines run: docker, e2b, daytona, modal, vercel, blaxel, freestyle, morph, instabox, boat, podman, cube
 model = "…"                           # provider/name; no default: set it or pass --model
 harness = "mini-swe-agent"            # built in, or a [harnesses.NAME]
 recipe = "…"                          # a [recipes.NAME]; without it, create uses only the defaults below
@@ -96,6 +97,10 @@ plugin_idle = "60s"                   # any backend: a plugin process not used t
 # instabox: template = "agent-browser" (the VM the recipe image runs in, as a Docker container), vcpus = 4, memory_mb = 8192, timeout_s = 3600
 # boat: type = "small" (the VM the recipe image runs in, as a Docker container), timeout_s = 3600
 # podman: no settings (Linux only; memory snapshots need CRIU and rootful podman)
+# cube: api_url = "http://203.0.113.5:3000" (CubeAPI of a CubeSandbox cluster of your own; the one key it must have), cpu = 1, memory_mb = 2048,
+#       disk_gb = 4, node = "…" (the cluster node new machines are built on; else the least busy), template = "…" (a ready CubeSandbox template),
+#       envd = "…" (a local envd binary for built templates), timeout_s = 3600, and sandbox_url, master_url, ops_url (CubeProxy, CubeMaster,
+#       CubeOps; by default api_url's host on ports 80, 8089 and 3010)
 
 [recipes.NAME]                        # the machine, like a Dockerfile
 image = "python:3.12-slim-bookworm"   # container image; E2B builds a template from it on first use
@@ -152,7 +157,7 @@ workdir replace, setup and files add).
 | harness | `pi` | pi 1.6.1, a minimal coding agent, one-shot (`pi --mode json`); task from `--task`, else `/work/TASK.md`; OpenAI Chat through the relay |
 | harness | `hermes` | Hermes Agent 0.23.4, a daemon harness (`hermes gateway run`); the model through the relay, its API server on `127.0.0.1:8642` in the machine as the channel; needs about 2 GiB of memory (`ooz help harnesses`) |
 | harness | `openclaw` | OpenClaw 2026.11.10, a daemon harness (`openclaw gateway run`) with scheduled jobs and memory; OpenAI Chat through the relay; installed with npm on Node.js 24 (about 650 MB) |
-| backends | `docker`, `e2b`, `daytona`, `modal`, `vercel`, `blaxel`, `freestyle`, `morph`, `instabox`, `boat`, `podman` | world plugins embedded in `ooz`, run with `uv`; `[backends.X] command` adds or replaces one; keys and settings in `ooz help backends` |
+| backends | `docker`, `e2b`, `daytona`, `modal`, `vercel`, `blaxel`, `freestyle`, `morph`, `instabox`, `boat`, `podman`, `cube` | world plugins embedded in `ooz`, run with `uv`; `[backends.X] command` adds or replaces one; keys and settings in `ooz help backends` |
 
 ### Models
 
@@ -239,7 +244,7 @@ Read where `ooz` runs, never passed into a machine (`OOZ_*` is reserved inside m
 | 2 | proxy → daemon | `[daemon] listen`, or `[proxy] daemon_url` | proxy key `.ooz/keys/proxy.key` (or `OOZ_PROXY_KEY`) |
 | 3 | proxy → model provider | the route's URL | the variable named in the route's `key_env`, from `.env` |
 | 4 | daemon → world plugin | stdin/stdout of a child process | – (the plugin gets `.env` in its environment) |
-| 5 | world plugin → provider API | Docker socket; the provider's API | Docker: none; E2B: `E2B_API_KEY`; Daytona: `DAYTONA_API_KEY`; Modal: `MODAL_TOKEN_ID`, `MODAL_TOKEN_SECRET`; Vercel: `VERCEL_TOKEN`, `VERCEL_TEAM_ID`, `VERCEL_PROJECT_ID`; Blaxel: `BL_API_KEY`, `BL_WORKSPACE`; Freestyle: `FREESTYLE_API_KEY`; Morph: `MORPH_API_KEY`; InstaBox: `INSTABOX_API_KEY`; boat: `BOAT_API_KEY`; Podman: none (local) |
+| 5 | world plugin → provider API | Docker socket; the provider's API | Docker: none; E2B: `E2B_API_KEY`; Daytona: `DAYTONA_API_KEY`; Modal: `MODAL_TOKEN_ID`, `MODAL_TOKEN_SECRET`; Vercel: `VERCEL_TOKEN`, `VERCEL_TEAM_ID`, `VERCEL_PROJECT_ID`; Blaxel: `BL_API_KEY`, `BL_WORKSPACE`; Freestyle: `FREESTYLE_API_KEY`; Morph: `MORPH_API_KEY`; InstaBox: `INSTABOX_API_KEY`; boat: `BOAT_API_KEY`; Podman: none (local); CubeSandbox: `CUBE_API_KEY` only when the cluster checks keys |
 | 6 | harness in the machine → `ooz-bridge relay` → proxy | `OOZ_RELAY_URL` (= `OPENAI_BASE_URL`) on localhost; the relay sends to `OOZ_PROXY_URL` | the relay puts the current session's token (from `/run/ooz/session.json`) on every call |
 | 7 | `ooz-bridge` in the machine → daemon | `OOZ_URL` | `OOZ_SESSION_TOKEN` |
 

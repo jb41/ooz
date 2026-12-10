@@ -732,6 +732,27 @@ fn backend_keys_match_help() {
     }
 }
 
+/// `ooz init --backend cube` writes the table cube cannot work without, as valid TOML that the project loads.
+#[test]
+fn init_cube_writes_its_table() {
+    let dir = std::env::temp_dir().join(format!("ooz-init-cube-test-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    crate::init(&dir, "cube", false).unwrap();
+    let text = std::fs::read_to_string(dir.join("ooz.toml")).unwrap();
+    let toml: toml::Value = toml::from_str(&text).unwrap();
+    assert_eq!(toml["defaults"]["backend"].as_str(), Some("cube"), "{text}");
+    assert!(
+        toml["backends"]["cube"]["api_url"].as_str().is_some(),
+        "{text}"
+    );
+    // No other backend gets a table of its own.
+    crate::init(&dir, "e2b", true).unwrap();
+    let text = std::fs::read_to_string(dir.join("ooz.toml")).unwrap();
+    assert!(!text.contains("[backends.cube]"), "{text}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// `ooz init` writes .env.example with the keys the defaults need, to fill in, and keeps one that exists.
 #[test]
 fn init_writes_env_example() {

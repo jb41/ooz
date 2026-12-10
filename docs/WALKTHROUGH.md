@@ -237,6 +237,11 @@ ooz create --backend daytona --label csv-d
 ooz run csv-d
 ```
 
+On servers of your own, with no provider: the `cube` backend runs machines on a CubeSandbox cluster. It needs one
+key, `[backends.cube] api_url` (the cluster's address; `ooz init --backend cube` writes the table), and no key in
+`.env`; then `ooz backend test cube` and `ooz create --backend cube` as above. `ooz help backends`, "Servers of your
+own", has the rest: the size of machines, which cluster node they run on, and why a fork stays on its parent's node.
+
 ## Try: Hermes, an agent that keeps running
 
 ```sh

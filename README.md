@@ -175,7 +175,7 @@ The harness race of [examples/c4](examples/c4/README.md), the same model in four
 |---|---|
 | harnesses | `mini-swe-agent` (default), `claude-code`, `codex`, `pi`, `hermes` and `openclaw` (both keep running); pinned versions, others with `--harness NAME@VERSION`; `ooz harness test` checks one with real sessions |
 | model providers | OpenRouter, OpenAI, Anthropic (native Messages API), Together, Hugging Face, DeepSeek, DeepInfra, Groq, Cerebras, Gemini, xAI, Moonshot, Z.ai, Chutes, Fireworks, and local servers (Ollama, vLLM, llama.cpp, LM Studio); any OpenAI-compatible endpoint in `ooz.toml` |
-| backends | `docker` (default), `e2b`, `daytona`, `modal`, `vercel`, `blaxel`, `freestyle`, `morph`, `instabox`, `boat`, `podman`; a backend is a small plugin (`ooz help backends`), and `ooz backend test` checks one |
+| backends | `docker` (default), `e2b`, `daytona`, `modal`, `vercel`, `blaxel`, `freestyle`, `morph`, `instabox`, `boat`, `podman`, `cube` (CubeSandbox on servers of your own); a backend is a small plugin (`ooz help backends`), and `ooz backend test` checks one |
 
 What passed on real accounts, per provider, backend and harness: [docs/SUPPORT.md](docs/SUPPORT.md).
 
