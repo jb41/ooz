@@ -4,14 +4,17 @@ What changed in each release of `ooz` and `ooz-bridge`, newest first, in the for
 [Keep a Changelog](https://keepachangelog.com). `ooz --version` and `ooz version` show which build you run: the
 release, the commit and when it was built. How releases are made: docs/DECISIONS.md, "Versions".
 
-## Unreleased
+## 0.11.0 (2026-12-10)
+
+ooz for benchmark runs: sessions that reach only the ooz daemon and the model proxy and not the internet, with the
+model's provider kept off it too, and a call limit you can set. Two fixes came out of testing it: the `docker`
+backend on Linux, and the cost of answers from a provider's Messages endpoint.
 
 ### Added
 
 - `[limits] calls` in `ooz.toml` and `--calls N` on `ooz run` and `ooz fork`: how many model calls one session may
   make. It was a fixed 300, which stays the default. A session past it ends as `limit`, like one past its budget;
   wakes and an agent's own forks keep the limit of the session they come from.
-
 - Sessions without internet: `internet = false` in a recipe, or `ooz create --no-internet`. `ooz create` itself
   keeps the internet (the image, `setup`, the harness's install); every machine started from the node and from its
   descendants (a session's, a judge's, the copies `ooz diff` and `ooz-bridge cat` read) reaches only the ooz daemon
