@@ -113,7 +113,9 @@ jq . .ooz/nodes.jsonl                                           # the store is p
 ooz run csv-1
 ```
 
-No `--task`, so the harness reads `/work/TASK.md`. The label `csv-1` follows the agent to the new node.
+No `--task`, so the harness reads `/work/TASK.md`. The label `csv-1` follows the agent to the new node. Three limits
+end a session that does not end itself, each from `[limits]` in `ooz.toml` unless the command says otherwise:
+`--budget` ($0.50 of model calls), `--timeout` (30 minutes) and `--calls` (300 model calls).
 
 1. T1: restore into `ooz-s-<6 chars>-…`, a new session token (only its fingerprint goes into the start record),
    `session.json` and `/opt/ooz/mini-ooz.yaml` written (with `${OOZ_MODEL_NAME}` filled), `mini` started.

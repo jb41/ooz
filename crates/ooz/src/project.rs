@@ -111,6 +111,9 @@ fn d_budget() -> f64 {
 fn d_timeout() -> String {
     "30m".into()
 }
+fn d_calls() -> u64 {
+    300
+}
 fn d_sessions() -> usize {
     64
 }
@@ -183,6 +186,9 @@ pub struct LimitsCfg {
     pub budget: f64,
     #[serde(default = "d_timeout")]
     pub timeout: String,
+    /// Model calls one session may make (`--calls` overrides); at least 1.
+    #[serde(default = "d_calls")]
+    pub calls: u64,
     /// How many sessions may run at once in the project (the daemon refuses more: `ooz run`, `ooz fork -n`, an
     /// agent's `ooz-bridge fork`); read by `ooz up`.
     #[serde(default = "d_sessions")]
@@ -193,6 +199,7 @@ impl Default for LimitsCfg {
         LimitsCfg {
             budget: d_budget(),
             timeout: d_timeout(),
+            calls: d_calls(),
             sessions: d_sessions(),
         }
     }
@@ -677,8 +684,8 @@ fn price_hint(spec: &str) -> String {
     format!(
         "Add its price to {FILE} (USD per 1M tokens, from the provider's price page):\n\
          \n  [prices]\n  \"{spec}\" = {{ input = 0.15, output = 0.60 }}\n\n\
-         or start sessions with --no-budget if an unenforced budget is fine: then only the 300-call limit and \
-         --timeout stop them.\n→ ooz help providers"
+         or start sessions with --no-budget if an unenforced budget is fine: then only the call limit (--calls, \
+         300 by default) and --timeout stop them.\n→ ooz help providers"
     )
 }
 
@@ -745,6 +752,13 @@ impl Project {
             fail!(
                 Invalid,
                 "{}: [limits] sessions must be at least 1 (how many sessions may run at once)\n→ ooz help ooz.toml",
+                root.join(FILE).display()
+            );
+        }
+        if cfg.limits.calls == 0 {
+            fail!(
+                Invalid,
+                "{}: [limits] calls must be at least 1 (model calls one session may make)\n→ ooz help ooz.toml",
                 root.join(FILE).display()
             );
         }
@@ -1198,10 +1212,14 @@ impl Project {
         &self,
         budget: Option<f64>,
         timeout: Option<&str>,
+        calls: Option<u64>,
         no_budget: bool,
     ) -> Result<serde_json::Value> {
         let timeout_s = parse_duration(timeout.unwrap_or(&self.cfg.limits.timeout))?;
-        let mut l = serde_json::json!({"budget": budget.unwrap_or(self.cfg.limits.budget), "timeout_s": timeout_s});
+        let mut l = serde_json::json!({
+            "budget": budget.unwrap_or(self.cfg.limits.budget), "timeout_s": timeout_s,
+            "calls": calls.unwrap_or(self.cfg.limits.calls),
+        });
         if no_budget {
             l["no_budget"] = serde_json::json!(true);
         }
@@ -1230,10 +1248,11 @@ harness = "mini-swe-agent"                            # built-in harness, or a [
 # recipe = "NAME"                                     # a [recipes.NAME] below; without it: image python:3.12-slim-bookworm
 # judge = "NAME"                                      # a [judges.NAME] below
 
-[limits]                                              # per session; `ooz run --budget/--timeout` override
+[limits]                                              # per session; `ooz run --budget/--timeout/--calls` override
 budget = 0.50                                         # USD of model calls
 timeout = "30m"
-sessions = 64                                         # running at once in this project (run, fork -n, agents' forks)
+calls = 300                                           # model calls
+sessions = 64                                        # running at once in this project (run, fork -n, agents' forks)
 
 [daemon]
 listen = "127.0.0.1:7777"
@@ -1432,6 +1451,32 @@ command = "python3 mine.py"
                 "{key} = {value}: {e:?}"
             );
         }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The call limit of a session: `--calls` over `[limits] calls` over 300; `calls = 0` is refused at load.
+    #[test]
+    fn call_limit_comes_from_the_flag_then_ooz_toml() {
+        let dir = std::env::temp_dir().join(format!("ooz-call-limit-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(FILE), "").unwrap();
+        let p = Project::load(&dir).unwrap();
+        assert_eq!(p.limits(None, None, None, false).unwrap()["calls"], 300);
+        std::fs::write(dir.join(FILE), "[limits]\ncalls = 40\n").unwrap();
+        let p = Project::load(&dir).unwrap();
+        assert_eq!(p.limits(None, None, None, false).unwrap()["calls"], 40);
+        assert_eq!(p.limits(None, None, Some(7), true).unwrap()["calls"], 7);
+        std::fs::write(dir.join(FILE), "[limits]\ncalls = 0\n").unwrap();
+        let e = match Project::load(&dir) {
+            Ok(_) => panic!("calls = 0 should be refused"),
+            Err(e) => e,
+        };
+        assert_eq!(crate::error::kind_of(&e), crate::error::Kind::Invalid);
+        let e = format!("{e:#}");
+        assert!(
+            e.contains("[limits] calls must be at least 1") && e.ends_with("→ ooz help ooz.toml"),
+            "{e:?}"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 

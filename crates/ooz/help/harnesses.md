@@ -274,7 +274,7 @@ change existing nodes.
 | stop reason | when |
 |---|---|
 | `exit` | `command` exited (its exit code is in the stop record) |
-| `limit` | wall time (`--timeout`), budget (`--budget`) or 300 model calls spent |
+| `limit` | wall time (`--timeout`), budget (`--budget`) or model calls (`--calls`, 300 by default) spent |
 | `killed` | `ooz stop <session>` |
 | `sleep` | `ooz sleep <session>`: the disk and the memory froze into a node; `ooz run <node>` wakes the same processes where they stopped (backends that keep memory) |
 | `error` | the harness could not start, or the machine failed |

@@ -645,12 +645,15 @@ struct SessionArgs {
     #[arg(long, conflicts_with = "no_budget")]
     budget: Option<f64>,
     /// Start even when nothing tells ooz what the model's calls cost (no cost in its answers, no [prices] entry):
-    /// spend then stops nothing, only the 300-call limit and --timeout do
+    /// spend then stops nothing, only the call limit (--calls) and --timeout do
     #[arg(long)]
     no_budget: bool,
     /// Wall time, e.g. 30m [default: limits.timeout]
     #[arg(long)]
     timeout: Option<String>,
+    /// Model calls the session may make, 1 or more [default: limits.calls]
+    #[arg(long, value_name = "N", value_parser = clap::value_parser!(u64).range(1..))]
+    calls: Option<u64>,
     /// Destroy the machine when the session ends instead of freezing its disk, like `docker run --rm`: the
     /// conversation, cost and exit code stay, and it ends as a node without a disk (nothing to fork, diff or judge
     /// from it). For runs whose disk you will not need, on backends with little room for snapshots. Such a session
@@ -870,7 +873,7 @@ fn session_body(p: &Project, s: &SessionArgs) -> Result<Map<String, Value>> {
     }
     b.insert(
         "limits".into(),
-        p.limits(s.budget, s.timeout.as_deref(), s.no_budget)?,
+        p.limits(s.budget, s.timeout.as_deref(), s.calls, s.no_budget)?,
     );
     Ok(b)
 }

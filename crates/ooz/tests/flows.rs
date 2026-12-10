@@ -551,6 +551,16 @@ fn stop_reasons_and_proxy(p: &Project, up: &Upstream, n0: &str) {
         "--task",
         "for i in 1 2 3 4 5 6; do sh call.sh; sleep 0.2; done; sleep 30",
     ]);
+    let s_call_limit = start(&[
+        "fork",
+        n0,
+        "--calls",
+        "2",
+        "--budget",
+        "5",
+        "--task",
+        "for i in 1 2 3 4 5 6; do sh call.sh; sleep 0.2; done; sleep 30",
+    ]);
     let s_timeout = start(&["fork", n0, "--timeout", "2s", "--task", "sleep 30"]);
     let s_stop = start(&["fork", n0, "--task", "sleep 30"]);
     let s_nokey = start(&[
@@ -578,7 +588,14 @@ fn stop_reasons_and_proxy(p: &Project, up: &Upstream, n0: &str) {
         "{rows} {err}"
     );
     let all = [
-        &s_exit, &s_calls, &s_budget, &s_timeout, &s_stop, &s_nokey, &s_fail,
+        &s_exit,
+        &s_calls,
+        &s_budget,
+        &s_call_limit,
+        &s_timeout,
+        &s_stop,
+        &s_nokey,
+        &s_fail,
     ];
     let mut args = vec!["wait", "--json"];
     args.extend(all.iter().map(|s| s.as_str()));
@@ -684,6 +701,24 @@ fn stop_reasons_and_proxy(p: &Project, up: &Upstream, n0: &str) {
     );
     println!(
         "ok   stop reason limit: budget spent after 3 calls; ps -a and show say $0.6000 / $0.50, 3 / 300 calls"
+    );
+
+    // `--calls 2` under a budget that would allow 25 calls: the call limit stops it.
+    let c = r(&s_call_limit);
+    assert_eq!(
+        (c["reason"].as_str(), c["calls"].as_u64()),
+        (Some("limit"), Some(2)),
+        "{c}"
+    );
+    let shown = p.ok(&["show", &s_call_limit]);
+    assert!(
+        shown.contains("spent $0.4000 / $5.00") && shown.contains("calls 2 / 2"),
+        "{shown}"
+    );
+    let o = p.run(&["fork", n0, "--calls", "0", "-d"]);
+    assert_eq!(o.status.code(), Some(2), "--calls 0 is refused by the CLI");
+    println!(
+        "ok   stop reason limit: --calls 2 stops a session after 2 calls; --calls 0 is refused"
     );
 
     let t = r(&s_timeout);

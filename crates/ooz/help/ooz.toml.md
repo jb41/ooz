@@ -24,9 +24,10 @@ harness = "mini-swe-agent"            # built in, or a [harnesses.NAME]
 recipe = "csvsum"                     # a [recipes.NAME]; without it, create uses only the image default
 judge = "hidden"                      # a [judges.NAME]
 
-[limits]                              # per session; ooz run --budget / --timeout override
+[limits]                              # per session; ooz run --budget / --timeout / --calls override
 budget = 0.50                         # USD of model calls
 timeout = "30m"                       # 90s, 30m, 1h, 1h30m
+calls = 300                           # model calls; 1 or more
 sessions = 64                         # running at once in this project (run, fork -n, agents' forks); more is refused, exit 10
 
 [daemon]

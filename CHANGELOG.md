@@ -4,6 +4,14 @@ What changed in each release of `ooz` and `ooz-bridge`, newest first, in the for
 [Keep a Changelog](https://keepachangelog.com). `ooz --version` and `ooz version` show which build you run: the
 release, the commit and when it was built. How releases are made: docs/DECISIONS.md, "Versions".
 
+## Unreleased
+
+### Added
+
+- `[limits] calls` in `ooz.toml` and `--calls N` on `ooz run` and `ooz fork`: how many model calls one session may
+  make. It was a fixed 300, which stays the default. A session past it ends as `limit`, like one past its budget;
+  wakes and an agent's own forks keep the limit of the session they come from.
+
 ## 0.10.1 (2026-12-10)
 
 Fixes from a run of 400 sessions on 0.10.0: `ooz up` raises its own limit of open files, so the daemon and the proxy

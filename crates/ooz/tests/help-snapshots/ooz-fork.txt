@@ -47,10 +47,13 @@ Options:
           Model budget in USD [default: limits.budget]
 
       --no-budget
-          Start even when nothing tells ooz what the model's calls cost (no cost in its answers, no [prices] entry): spend then stops nothing, only the 300-call limit and --timeout do
+          Start even when nothing tells ooz what the model's calls cost (no cost in its answers, no [prices] entry): spend then stops nothing, only the call limit (--calls) and --timeout do
 
       --timeout <TIMEOUT>
           Wall time, e.g. 30m [default: limits.timeout]
+
+      --calls <N>
+          Model calls the session may make, 1 or more [default: limits.calls]
 
       --rm
           Destroy the machine when the session ends instead of freezing its disk, like `docker run --rm`: the conversation, cost and exit code stay, and it ends as a node without a disk (nothing to fork, diff or judge from it). For runs whose disk you will not need, on backends with little room for snapshots. Such a session never sleeps

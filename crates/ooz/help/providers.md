@@ -147,8 +147,9 @@ params = { provider = { only = ["deepinfra/fp8", "relace/fp4"], allow_fallbacks 
 
 ## Budget and cost
 
-`--budget` (default `limits.budget`, $0.50) caps the model spend of one session. When a session's budget or call
-limit (300 calls) is spent, the proxy answers 402 and the daemon stops the session and freezes it into a node.
+`--budget` (default `limits.budget`, $0.50) caps the model spend of one session, `--calls` (default `limits.calls`,
+300) the number of its model calls. When a session's budget or call limit is spent, the proxy answers 402 and the
+daemon stops the session and freezes it into a node.
 
 Where the cost of a call comes from:
 
@@ -160,7 +161,7 @@ Where the cost of a call comes from:
    Anthropic's price for its 5-minute cache).
 3. Otherwise nothing, and the budget could not stop a session. `ooz run` and `ooz fork` then refuse to start it,
    say which price to add, and point at `--no-budget`: a session started with it has no budget (`ooz ps` shows
-   `none`), and only the 300-call limit and `--timeout` stop it. `ooz create` warns when it makes such a node.
+   `none`), and only the call limit (`--calls`) and `--timeout` stop it. `ooz create` warns when it makes such a node.
    Local servers (`localhost`, `127.0.0.1`) count as free.
 
 ```sh
@@ -210,7 +211,7 @@ Every call is recorded as an OpenAI Chat conversation, whichever formats it went
 |---|---|---|
 | 401 `upstream_key_missing`, "X is not set on the proxy" | the key variable is not in `.env` | add it to `.env`; the proxy reads `.env` again on the next call, no restart |
 | 401 `invalid_api_key`, "unknown or expired session token" | the session ended; tokens die with their session | – |
-| 402 `budget_exceeded` | the session spent its budget or 300 calls | a larger `--budget` on the next run |
+| 402 `budget_exceeded` | the session spent its budget or its model calls | a larger `--budget` or `--calls` on the next run |
 | 502 `upstream_unreachable` | the provider's URL does not answer | check `url` |
 | 4xx/5xx from the provider | passed through as the provider sent it | the proxy log (`ooz logs proxy`) shows the first 300 characters |
 

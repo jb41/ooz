@@ -179,7 +179,11 @@ pub fn ops() -> Vec<Op> {
             false,
         ),
         ("timeout_s", int("wall time in seconds"), false),
-        ("calls", int("model calls allowed (300 by default)"), false),
+        (
+            "calls",
+            int("model calls allowed (300 when left out; the CLI sends [limits] calls or --calls)"),
+            false,
+        ),
         (
             "no_budget",
             json!({"type": "boolean", "description": "start without a known cost (only the call limit and the time stop it)"}),
