@@ -590,20 +590,22 @@ impl Pool {
     }
 
     /// The copies get the backend's settings from ooz.toml as they are now (`config`, the table `create` gets in its
-    /// recipe): a snapshot does not carry them, and the daemon passes them, so a plugin keeps no state.
+    /// recipe): a snapshot does not carry them, and the daemon passes them, so a plugin keeps no state. `allow`: the
+    /// copies get no internet (`internet: false`) and reach only these `host:port` addresses (`App::no_internet`).
     pub async fn restore(
         &self,
         snapshot: &str,
         n: usize,
         meta: &Value,
+        allow: Option<&[String]>,
     ) -> Result<Vec<String>, PluginError> {
         let _turn = self.start_turn().await?;
-        let r = self
-            .call(
-                "restore",
-                json!({"snapshot": snapshot, "n": n, "meta": meta, "config": self.config}),
-            )
-            .await?;
+        let mut params = json!({"snapshot": snapshot, "n": n, "meta": meta, "config": self.config});
+        if let Some(allow) = allow {
+            params["internet"] = json!(false);
+            params["allow"] = json!(allow);
+        }
+        let r = self.call("restore", params).await?;
         Ok(r.get("lives")
             .and_then(Value::as_array)
             .map(|a| {
@@ -1053,7 +1055,7 @@ echo $$ >> "$FAKE_DIR/ended"
                 tokio::join!(
                     futures_util::future::join_all((0..6).map(|_| f.pool.create(&recipe, &gate))),
                     futures_util::future::join_all(
-                        (0..6).map(|_| f.pool.restore("snap", 1, &gate))
+                        (0..6).map(|_| f.pool.restore("snap", 1, &gate, None))
                     ),
                 )
             };

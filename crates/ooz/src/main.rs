@@ -562,7 +562,8 @@ enum BackendCmd {
     /// List the built-in backends and those in ooz.toml, with the world plugin each one runs
     Ls,
     /// Run the conformance check on a backend's plugin: create a machine, exec, files, a background process, freeze,
-    /// two copies that diverge, destroy everything (seconds; on a paid backend, cents)
+    /// two copies that diverge, where the plugin can two copies without internet and what they reach, destroy
+    /// everything (seconds; on a paid backend, cents)
     Test {
         /// Backend name
         name: String,
@@ -589,6 +590,11 @@ struct CreateArgs {
     /// Where the harness and the judge run [default: /work]
     #[arg(long, help_heading = "World")]
     workdir: Option<String>,
+    /// Sessions and judges from this node get machines without internet: they reach only the ooz daemon and the
+    /// model proxy. This create keeps the internet (the image, --setup, the harness's install). Same as
+    /// `internet = false` in the recipe; needs a backend that can (docker)
+    #[arg(long, help_heading = "World")]
+    no_internet: bool,
     /// Where machines run: a built-in backend or a [backends.NAME] (`ooz backend ls`) [default: defaults.backend]
     #[arg(long, help_heading = "World")]
     backend: Option<String>,
@@ -1934,6 +1940,7 @@ async fn command(p: &Project, c: &Client, out: &Out, cmd: Cmd) -> Result<()> {
                 &a.setup,
                 &a.file,
                 a.workdir.as_deref(),
+                a.no_internet,
             )?;
             let h = p.harness(
                 a.harness.as_deref(),
@@ -1947,19 +1954,28 @@ async fn command(p: &Project, c: &Client, out: &Out, cmd: Cmd) -> Result<()> {
             }
             if !out.quiet && !out.json {
                 eprintln!(
-                    "creating: {} machine from {} (image {}), harness {}, model {}/{} …",
+                    "creating: {} machine from {} (image {}), harness {}, model {}/{}{} …",
                     w.backend,
                     w.from,
                     w.image,
                     h.name,
                     model["provider"].as_str().unwrap_or(""),
-                    model["name"].as_str().unwrap_or("")
+                    model["name"].as_str().unwrap_or(""),
+                    if w.internet {
+                        ""
+                    } else {
+                        ", no internet in its sessions"
+                    }
                 );
             }
             let files = c.files(w.files).await?;
-            let world = json!({"backend": w.backend, "recipe": {
+            let mut world = json!({"backend": w.backend, "recipe": {
                 "image": w.image, "workdir": w.workdir, "setup": w.setup, "env": w.env, "files": files, "config": w.config,
             }});
+            // Only when cut: a recipe without the key is one with internet, as every recipe before it was.
+            if !w.internet {
+                world["recipe"]["internet"] = json!(false);
+            }
             let body = json!({"world": world, "harness": c.harness(h).await?, "model": model, "label": a.label, "why": a.why});
             let node = c.post("/v1/nodes", body).await?;
             out.show(&node, |v| ids_of(v, "/id"), pretty::node_print);

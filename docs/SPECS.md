@@ -109,6 +109,9 @@ workdir = "/work"                     # created before anything else; the harnes
 setup = []                            # commands run once while building, as root, from /
 env = {}                              # environment of the setup commands
 files = {}                            # "/path/in/machine" = "local file" (relative to ooz.toml), or { path = "…", mode = "755" }
+internet = true                       # false: every machine restored from this world (a session's, a judge's, a diff's, a cat's) reaches only the
+                                      # ooz daemon and the model proxy; `ooz create` itself keeps the internet. Also `ooz create --no-internet`.
+                                      # Kept in the node (`world.recipe.internet`), so descendants inherit it. Backends: docker; others refuse (exit 9)
 
 [harnesses.NAME]                      # the agent program; named like a built-in (hermes), it completes it: given keys win, env and files merge
 install = ""                          # once, the last step of create

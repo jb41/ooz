@@ -97,6 +97,23 @@ pub struct PluginsCfg {
 
 pub type PluginsReload = Arc<dyn Fn() -> Option<PluginsCfg> + Send + Sync>;
 
+/// `host:port` of a URL, with the scheme's own port when the URL names none.
+pub fn host_port(url: &str) -> Option<String> {
+    let (scheme, rest) = url.split_once("://")?;
+    let at = rest.split(['/', '?', '#']).next()?.rsplit('@').next()?;
+    if at.is_empty() {
+        return None;
+    }
+    let has_port = at
+        .rsplit_once(':')
+        .is_some_and(|(_, p)| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()));
+    Some(if has_port {
+        at.to_string()
+    } else {
+        format!("{at}:{}", if scheme == "https" { 443 } else { 80 })
+    })
+}
+
 /// Limits of one session.
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Limits {
@@ -277,6 +294,36 @@ impl App {
 
     fn daemon_port(&self) -> &str {
         self.cfg.listen.rsplit(':').next().unwrap_or("7777")
+    }
+
+    /// For a world without internet (`internet = false` in its recipe): the only addresses its machines may reach,
+    /// the daemon's and the proxy's as machines of this backend see them (`host:port`), which the plugin gets as
+    /// `allow` with every `restore`. A backend whose plugin cannot start such machines (no `no_internet` in its
+    /// `caps`) is refused here, so a world that says "no internet" never runs with it.
+    pub async fn no_internet(&self, backend: &str) -> Result<Vec<String>, ApiError> {
+        let caps = self.pool(backend)?.caps().await?;
+        if caps["no_internet"] != true {
+            return Err(ApiError::new(
+                StatusCode::NOT_IMPLEMENTED,
+                "unsupported",
+                format!(
+                    "the backend {backend} cannot start machines without internet (its plugin's caps have no \
+                     `no_internet`), and the recipe says internet = false: use a backend that can (docker), or \
+                     leave the key out\n→ ooz help backends"
+                ),
+            ));
+        }
+        let (daemon, proxy) = self.machine_urls(backend).await?;
+        let mut allow = Vec::new();
+        for url in [daemon, proxy] {
+            let at = host_port(&url).ok_or_else(|| {
+                ApiError::internal(format!("no host in the address machines get: {url}"))
+            })?;
+            if !allow.contains(&at) {
+                allow.push(at);
+            }
+        }
+        Ok(allow)
     }
 
     /// The quick tunnels `ooz up` opened (`<store>/tunnel.json`), read at every call so a new tunnel needs no restart.
@@ -557,6 +604,34 @@ pub fn obj(v: Value) -> ooz_types::Data {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The addresses a machine without internet may reach are the `host:port` of the URLs it gets: a local
+    /// backend's name with the daemon's and the proxy's ports, a public address with its scheme's port.
+    #[test]
+    fn host_and_port_of_the_addresses_machines_get() {
+        for (url, at) in [
+            (
+                "http://host.docker.internal:7777",
+                Some("host.docker.internal:7777"),
+            ),
+            (
+                "http://host.docker.internal:7778/v1",
+                Some("host.docker.internal:7778"),
+            ),
+            ("https://ooz.example.com", Some("ooz.example.com:443")),
+            (
+                "https://ab-cd.trycloudflare.com/v1",
+                Some("ab-cd.trycloudflare.com:443"),
+            ),
+            ("http://10.0.0.5/v1", Some("10.0.0.5:80")),
+            ("http://[::1]:7777/v1", Some("[::1]:7777")),
+            ("http://[::1]/v1", Some("[::1]:80")),
+            ("host.docker.internal:7777", None),
+            ("http:///v1", None),
+        ] {
+            assert_eq!(host_port(url).as_deref(), at, "{url}");
+        }
+    }
 
     /// Remote machines start only with an address for both the daemon and the proxy, and not while a quick tunnel is
     /// on its way to DNS.

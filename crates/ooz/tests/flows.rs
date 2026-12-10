@@ -1350,6 +1350,98 @@ fn missing_bridge(p: &Project) {
     );
 }
 
+/// A world made with `--no-internet`: its node says so, and every machine restored from it (a session's, a judge's)
+/// comes from a `restore` with `internet: false` and the two addresses it may reach, the daemon's and the proxy's.
+/// A world with internet on the same backend gets a plain `restore`. A backend whose plugin cannot start such
+/// machines refuses the create (exit 9) before it makes anything. `online`: a node with internet on `fakehost`.
+fn no_internet(p: &Project, online: &str, daemon_port: &str, proxy_port: &str) {
+    let sent = || -> Value {
+        let path = p.root.join(".fake-world/restore-internet.json");
+        serde_json::from_str(&std::fs::read_to_string(path).unwrap_or_default()).unwrap_or_default()
+    };
+    let cut = p.json(&[
+        "create",
+        "--backend",
+        "fakehost",
+        "--image",
+        "x",
+        "--command",
+        "sh -c \"$OOZ_TASK\"",
+        "--no-internet",
+    ]);
+    let id = cut["id"].as_str().unwrap_or("").to_string();
+    assert_eq!(cut["world"]["recipe"]["internet"], false, "{cut}");
+    let line = p.ok(&["ls", "-a"]);
+    let row = line.lines().find(|l| l.starts_with(&id)).unwrap_or("");
+    assert!(row.contains("no internet"), "{line}");
+    assert!(
+        !line
+            .lines()
+            .find(|l| l.starts_with(online))
+            .unwrap_or("")
+            .contains("no internet"),
+        "{line}"
+    );
+    let allow = json!([
+        format!("localhost:{daemon_port}"),
+        format!("localhost:{proxy_port}")
+    ]);
+    let r = p.json(&["fork", &id, "--task", "true"]);
+    assert_eq!(r[0]["reason"], "exit", "{r}");
+    assert_eq!(
+        sent(),
+        json!({"internet": false, "allow": allow}),
+        "a session's machine"
+    );
+    // Its child inherits the recipe: a judge of the child gets a machine without internet too.
+    let child = r[0]["node"].as_str().unwrap_or("").to_string();
+    std::fs::write(
+        p.root.join("ok.toml"),
+        "command = \"echo '{\\\"score\\\": 1}'\"\n",
+    )
+    .unwrap();
+    p.ok(&["fork", online, "--task", "true"]);
+    assert_eq!(
+        sent(),
+        json!({"internet": null, "allow": null}),
+        "a world with internet"
+    );
+    p.json(&["judge", "--with", "ok.toml", &child]);
+    assert_eq!(
+        sent(),
+        json!({"internet": false, "allow": allow}),
+        "a judge's machine"
+    );
+    // The default backend's plugin (`fake`) cannot: refused, and no machine is made for it.
+    let machines = || {
+        std::fs::read_dir(p.root.join(".fake-world/machines"))
+            .map(|d| d.count())
+            .unwrap_or(0)
+    };
+    let before = machines();
+    let o = p.run(&[
+        "create",
+        "--image",
+        "x",
+        "--command",
+        "true",
+        "--no-internet",
+    ]);
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert!(
+        o.status.code() == Some(9)
+            && err.contains("the backend fake cannot start machines without internet")
+            && err.trim_end().ends_with("→ ooz help backends")
+            && machines() == before,
+        "{:?} {err}",
+        o.status.code()
+    );
+    println!(
+        "ok   --no-internet: the node says so; a session's and a judge's machine are restored with internet: false \
+         and the daemon's and the proxy's addresses; a backend that cannot refuses the create (exit 9)"
+    );
+}
+
 /// `[limits] sessions` caps how many sessions run at once: a fork that would pass it is refused whole (exit 10,
 /// nothing started); below it, more than 16 copies start at once (the old fixed cap).
 fn session_limit(p: &Project, n0: &str) {
@@ -2909,7 +3001,7 @@ fn prices_and_reload(p: &Project, n0: &str) {
     std::fs::write(
         p.root.join("ooz.toml"),
         format!(
-            "{}\n[backends.fake2]\ncommand = \"{exe} --fake-world\"\nplugin_processes = 5\nplugin_idle = \"1s\"\nparallel_starts = 3\n\n[backends.fakehost]\ncommand = \"{exe} --fake-world --host localhost\"\n",
+            "{}\n[backends.fake2]\ncommand = \"{exe} --fake-world\"\nplugin_processes = 5\nplugin_idle = \"1s\"\nparallel_starts = 3\n\n[backends.fakehost]\ncommand = \"{exe} --fake-world --host localhost --no-internet\"\n",
             std::fs::read_to_string(p.root.join("ooz.toml")).unwrap(),
             exe = exe.display()
         ),
@@ -2998,6 +3090,12 @@ fn prices_and_reload(p: &Project, n0: &str) {
     );
     println!(
         "ok   a backend whose plugin gives caps.host: its machines reach the daemon and the proxy by that name"
+    );
+    no_internet(
+        p,
+        local["id"].as_str().unwrap_or(""),
+        &port("[daemon]"),
+        &port("[proxy]"),
     );
     // The CLI reads the new price: no refusal.
     let (late_price, _) = fork("far/nocost-late", "sh call.sh");
@@ -3947,6 +4045,8 @@ mod fake_world {
     const NOT_FOUND: i64 = -32001;
     /// `--fake-world --host NAME`: the plugin says its machines run on this computer and reach it as NAME (caps.host).
     static HOST: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    /// `--fake-world --no-internet`: the plugin says it can start machines without internet (caps.no_internet).
+    static NO_INTERNET: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
 
     /// State lives on disk under the plugin's working directory (the project root), because the daemon may run
     /// several copies of a plugin.
@@ -3957,6 +4057,9 @@ mod fake_world {
             .position(|a| a == "--host")
             .and_then(|i| args.get(i + 1).cloned());
         HOST.set(host).unwrap();
+        NO_INTERNET
+            .set(args.iter().any(|a| a == "--no-internet"))
+            .unwrap();
         let base = std::env::current_dir().unwrap().join(".fake-world");
         std::fs::create_dir_all(base.join("machines")).unwrap();
         std::fs::create_dir_all(base.join("snapshots")).unwrap();
@@ -4098,6 +4201,9 @@ mod fake_world {
                                       "screen": false, "gpu": false, "os": ["linux"], "arch": "fake"});
                 if let Some(host) = HOST.get().cloned().flatten() {
                     caps["host"] = json!(host);
+                }
+                if NO_INTERNET.get() == Some(&true) {
+                    caps["no_internet"] = json!(true);
                 }
                 Ok(caps)
             }
@@ -4294,6 +4400,12 @@ mod fake_world {
                 }
                 // What the daemon passed as `config` (the [backends.fake] table), for `restore_config`.
                 std::fs::write(base.join("restore-config.json"), p["config"].to_string()).unwrap();
+                // Whether the daemon asked for copies without internet, and what they may reach, for `no_internet`.
+                std::fs::write(
+                    base.join("restore-internet.json"),
+                    json!({"internet": p["internet"], "allow": p["allow"]}).to_string(),
+                )
+                .unwrap();
                 // A test makes one restore fail (a provider's quota): the one whose mkdir wins (a removal is not
                 // exclusive on every file system, a mkdir is).
                 if base.join("restore-fails-once").exists()

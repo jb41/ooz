@@ -278,6 +278,9 @@ pub struct RecipeCfg {
     pub env: BTreeMap<String, String>,
     #[serde(default)]
     pub files: BTreeMap<String, FileSrc>,
+    /// `false`: the machines of sessions and judges from this world have no internet; they reach only the ooz daemon
+    /// and the model proxy. `ooz create` itself keeps it, for the image, `setup` and the harness's install.
+    pub internet: Option<bool>,
 }
 
 #[derive(Deserialize, Default, Clone)]
@@ -333,6 +336,8 @@ pub struct World {
     pub files: Vec<FileSpec>,
     pub config: serde_json::Value,
     pub from: String,
+    /// False: machines restored from this world have no internet (`[recipes.NAME] internet`, `--no-internet`).
+    pub internet: bool,
 }
 
 pub struct HarnessSpec {
@@ -890,7 +895,9 @@ impl Project {
         setup: &[String],
         files: &[String],
         workdir: Option<&str>,
+        no_internet: bool,
     ) -> Result<World> {
+        // `--no-internet` alone still means the default recipe, without internet.
         let flags = image.is_some() || !setup.is_empty() || !files.is_empty() || workdir.is_some();
         let name = recipe.map(String::from).or_else(|| {
             if flags {
@@ -943,6 +950,7 @@ impl Project {
             files: out_files,
             config,
             from,
+            internet: !no_internet && r.internet.unwrap_or(true),
         })
     }
 
@@ -1278,6 +1286,7 @@ listen = "127.0.0.1:7778"
 # workdir = "/work"
 # setup = ["apt-get update && apt-get install -y git"]   # run once while building, as root
 # files = { "/work/TASK.md" = "TASK.md" }               # machine path = local file
+# internet = false                                    # sessions and judges reach only ooz (the daemon, the model proxy); create keeps the internet
 
 # [harnesses.NAME]                                    # the agent program
 # install = "pip install my-agent"                    # once, at the end of create
@@ -1454,6 +1463,32 @@ command = "python3 mine.py"
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// A world has internet unless its recipe says `internet = false` or the command says `--no-internet`; the
+    /// flag alone still takes the default recipe.
+    #[test]
+    fn a_world_without_internet_comes_from_the_recipe_or_the_flag() {
+        let dir = std::env::temp_dir().join(format!("ooz-no-internet-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join(FILE),
+            "[defaults]\nrecipe = \"open\"\n[recipes.open]\nimage = \"a\"\n[recipes.cut]\nimage = \"b\"\ninternet = false\n",
+        )
+        .unwrap();
+        let p = Project::load(&dir).unwrap();
+        let world = |recipe: Option<&str>, flag: bool| {
+            let w = p.world(None, recipe, None, &[], &[], None, flag).unwrap();
+            (w.image, w.internet)
+        };
+        assert_eq!(world(None, false), ("a".to_string(), true));
+        assert_eq!(world(Some("cut"), false), ("b".to_string(), false));
+        assert_eq!(
+            world(None, true),
+            ("a".to_string(), false),
+            "the default recipe, cut"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// The call limit of a session: `--calls` over `[limits] calls` over 300; `calls = 0` is refused at load.
     #[test]
     fn call_limit_comes_from_the_flag_then_ooz_toml() {
@@ -1489,7 +1524,7 @@ command = "python3 mine.py"
             (err(p.model_route(Some("nope/m"))), "providers"),
             (err(p.model_route(Some("noslash"))), "providers"),
             (
-                err(p.world(None, Some("nope"), None, &[], &[], None)),
+                err(p.world(None, Some("nope"), None, &[], &[], None, false)),
                 "recipes",
             ),
             (err(p.harness(Some("nope"), None, None, true)), "harnesses"),

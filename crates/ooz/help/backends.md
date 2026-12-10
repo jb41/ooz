@@ -11,7 +11,7 @@ calls into the provider's API. Adding a provider means writing one plugin; nothi
 
 | backend | needs | settings in `[backends.NAME]` | freeze keeps | checked |
 |---|---|---|---|---|
-| `docker` | Docker running on this computer | – | disk | conformance passes |
+| `docker` | Docker running on this computer | – | disk | conformance passes, with machines without internet (below), on Docker Desktop (macOS) and Docker Engine (Linux), 2026-12-10 |
 | `e2b` | `E2B_API_KEY` in `.env` | `template` (a ready E2B template instead of building one from the image), `cpu`, `memory_mb`, `timeout_s` (sandbox lifetime, default 3600) | disk, or disk and memory | conformance passed 2026-11-23 |
 | `daytona` | `DAYTONA_API_KEY` in `.env`: a Daytona v2 project key with read, write and delete on sandboxes, images and snapshots (`daytona key mint --name ooz --permission read:sandboxes,write:sandboxes,delete:sandboxes,read:images,write:images,delete:images,read:snapshots,write:snapshots,delete:snapshots`); keys from the old platform (v0) do not work | `image` (a Daytona image instead of pulling the recipe's), `cpu` (cores), `memory_mb`, `disk_gb`, `region`, `timeout_s` (default 3600) | disk; or disk and memory, except on a copy made from a disk-only freeze | conformance passed 2026-11-24 (24 s) |
 | `modal` | `MODAL_TOKEN_ID` and `MODAL_TOKEN_SECRET` in `.env` | `cpu`, `memory_mb`, `region`, `timeout_s` (default 3600), `app` (Modal app, default `ooz`) | disk (Modal's memory snapshots end the source sandbox) | conformance passed 2026-11-24 (25 s) |
@@ -132,6 +132,38 @@ parallel_starts = 32                  # start more machines side by side, up to 
 - The daemon reads the three keys at `ooz up` (for a backend added while it runs: when it first uses it).
 - The plugin gets them with the rest of the table and ignores them.
 
+## Machines without internet on `docker`
+
+A recipe with `internet = false` (`ooz help recipes`) gives every session and judge of its world a machine that
+reaches the ooz daemon and the model proxy and nothing else. Of the built-in backends `docker` can; on the others
+`ooz create` refuses such a recipe (exit 9). What the Docker plugin does, with Docker's own parts:
+
+- **A network with no way out.** The machines run on the Docker network `ooz-no-internet`, made on first use with
+  `docker network create --internal` (Compose's `internal: true`) and no traffic between its containers
+  (`enable_icc=false`). A machine there has no route to the internet, names outside do not resolve, and it does not
+  reach the other machines.
+- **Two gates to ooz.** Such a network does not reach this computer either, so for each allowed port (the
+  daemon's and the proxy's, 7777 and 7778 by default) one small container, `ooz-gate-PORT`, passes it on (socat,
+  with the host's network). The machines find the gates under the same name as always, `host.docker.internal`, so
+  `OOZ_URL` and the proxy's address do not change.
+- **The host's other ports closed.** On Linux a container reaches every service of the host that listens on all
+  addresses (ssh, a database, a local model server). A gate therefore also sets a firewall chain,
+  `OOZ-NO-INTERNET`, on what comes in from that network: the allowed ports pass, the rest is dropped (iptables, run
+  in the gate's container: nothing is installed on the host). No other rule of the host is touched.
+- **Nothing left running.** When the last machine without internet is destroyed, the gates and the firewall chain
+  go too. The empty network and the image of the gates (`ooz-gate:1`, Alpine with socat and iptables, made on first
+  use, which needs the internet once) stay.
+
+What to know:
+
+- On Linux the gates pass the ports on to `127.0.0.1`, so `[daemon] listen` and `[proxy] listen` must be on
+  `127.0.0.1` (the default) or `0.0.0.0`.
+- Two ooz projects on one computer share the network; each has its own gates, because its ports differ. A machine
+  could reach the other project's ports, where its session token opens nothing.
+- `ooz backend test docker` checks all of it on your Docker: from a machine without internet the allowed address
+  answers, and another port of this computer, `example.com` (by name and by address) and a second such machine do
+  not, each with its control from a machine that has internet.
+
 ## Add a backend
 
 1. Write a plugin (the protocol and a complete minimal plugin are below).
@@ -207,7 +239,7 @@ environment, so it reads its provider key there.
 
 | method | params | result |
 |---|---|---|
-| `caps` | – | `{backend, disk_snapshot, ram_snapshot, fork_max, screen, gpu, os, arch, host?, parallel_starts?}` |
+| `caps` | – | `{backend, disk_snapshot, ram_snapshot, fork_max, screen, gpu, os, arch, host?, parallel_starts?, no_internet?}` |
 | `create` | `recipe` (`image`, `workdir`, `setup`, `env`, `files`, `config`), `meta?` | `{live}` |
 | `exec` | `live`, `cmd` (a string for `sh -c`), `env?`, `workdir?`, `timeout?` (s) | `{exit, stdout, stderr}` |
 | `spawn` | `live`, `cmd`, `env?`, `workdir?`, `stdin?` (text) | `{proc}` |
@@ -216,7 +248,7 @@ environment, so it reads its provider key there.
 | `files_write` | `live`, `path`, `content_b64`, `mode?` (e.g. `"755"`) | `{}` |
 | `files_read` | `live`, `path` | `{content_b64}` |
 | `freeze` | `live`, `holds` (`["disk"]` or `["disk","ram"]`), `keep?` | `{snapshot, holds}` |
-| `restore` | `snapshot`, `n`, `config`, `meta?` | `{lives: [...]}` |
+| `restore` | `snapshot`, `n`, `config`, `meta?`, `internet?` (`false`), `allow?` (`["host:port", …]`) | `{lives: [...]}` |
 | `destroy` | `live` | `{}` |
 | `delete_snapshot` | `snapshot` | `{}` |
 
@@ -237,6 +269,14 @@ Rules:
 - `caps.parallel_starts` only when the plugin knows how many machine starts (`create`, `restore`) its provider takes
   at once: a whole number, 1 or more. The daemon then sends at most that many at a time instead of 8;
   `parallel_starts` in `[backends.NAME]` goes before it.
+- `caps.no_internet: true` only when the plugin can start machines without internet. For a world whose recipe says
+  `internet = false` the daemon then sends `restore` with `internet: false` and `allow`: the only addresses the
+  copies may reach, as `host:port` (the daemon's and the proxy's as this backend's machines see them:
+  `host.docker.internal:7777` and `:7778` on a local backend, the hosts of the public addresses on a remote one).
+  The copies reach those and nothing else: not the internet by name or by address, not another port of the computer
+  they run on, not each other. Answer -32002 for an `allow` the provider cannot honor. `create` never gets
+  `internet`: its machine installs things. Without the key in `caps` the daemon refuses such a world itself, so a
+  plugin that does not know the parameter is never asked, and a world that says "no internet" never runs with it.
 - `create` needs only `image` and `config` (the `[backends.NAME]` table). The daemon itself creates `workdir`,
   writes `files` and runs `setup` with the recipe's `env` through `exec` and `files_write`. `recipe` has no
   provider-specific keys.

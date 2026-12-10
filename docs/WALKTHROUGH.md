@@ -376,6 +376,21 @@ curl -s -H "Authorization: Bearer $(cat .ooz/keys/project.key)" http://127.0.0.1
 
 `ooz schema` prints every operation, with the key each one needs, as an OpenAPI document.
 
+## Try: sessions without internet
+
+```sh
+ooz create --no-internet --label sealed                         # the create itself has internet: image, setup, harness
+ooz ls -a | grep sealed                                         # the node is marked `no internet`
+ooz fork sealed --task "Download http://example.com with python3 and tell me what happened."
+docker network inspect ooz-no-internet --format '{{.Internal}}' # true: Docker's own network without a way out
+docker ps --filter label=ooz=gate                               # while such a machine runs: ooz-gate-7777, ooz-gate-7778
+```
+
+The agent's download fails (the name does not resolve), yet its model calls and `ooz-bridge` work: the machine reaches
+the daemon and the proxy, through the two gates, and nothing else. A judge of the new node runs without internet
+too. The same from a recipe: `internet = false` (`ooz help recipes`); how Docker does it and what stays behind:
+`ooz help backends`, "Machines without internet on `docker`". `ooz backend test docker` checks it on your Docker.
+
 ## Try: the proxy is down
 
 Stop T1, start only the daemon (`ooz up daemon`), then `ooz run csv-1`: the daemon refuses at once with

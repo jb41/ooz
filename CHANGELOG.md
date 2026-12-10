@@ -12,6 +12,18 @@ release, the commit and when it was built. How releases are made: docs/DECISIONS
   make. It was a fixed 300, which stays the default. A session past it ends as `limit`, like one past its budget;
   wakes and an agent's own forks keep the limit of the session they come from.
 
+- Sessions without internet: `internet = false` in a recipe, or `ooz create --no-internet`. `ooz create` itself
+  keeps the internet (the image, `setup`, the harness's install); every machine started from the node and from its
+  descendants (a session's, a judge's, the copies `ooz diff` and `ooz-bridge cat` read) reaches only the ooz daemon
+  and the model proxy. The node keeps the key, `ooz ls` and `ooz show` mark it `no internet`. On Docker the machines
+  run on a network of their own without a way out (`ooz-no-internet`, Docker's `--internal`), two small containers
+  pass the daemon's and the proxy's ports on, and a firewall chain closes the host's other ports to that network;
+  all of it goes when the last such machine does. A backend that cannot start such machines refuses the create
+  (exit 9): of the built-in ones only `docker` can for now.
+- World plugins: `caps.no_internet`, and `restore` with `internet: false` and `allow` (the addresses the copies may
+  reach). The conformance check (`ooz backend test`) tries what such machines reach: the allowed address, and not
+  another port of the computer, the internet or each other.
+
 ### Fixed
 
 - The cost a provider reports on its Messages endpoint counts against the budget. On a provider with

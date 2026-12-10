@@ -4,7 +4,7 @@ Usage: ooz backend [OPTIONS] <COMMAND>
 
 Commands:
   ls    List the built-in backends and those in ooz.toml, with the world plugin each one runs
-  test  Run the conformance check on a backend's plugin: create a machine, exec, files, a background process, freeze, two copies that diverge, destroy everything (seconds; on a paid backend, cents)
+  test  Run the conformance check on a backend's plugin: create a machine, exec, files, a background process, freeze, two copies that diverge, where the plugin can two copies without internet and what they reach, destroy everything (seconds; on a paid backend, cents)
 
 Options:
   -h, --help  Print help

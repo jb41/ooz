@@ -74,8 +74,13 @@ pub fn node_line(n: &Value) -> String {
         (_, true) => format!("  {}", crate::color::dim("no disk")),
         _ => String::new(),
     };
+    let internet = if n["world"]["recipe"]["internet"] == false {
+        format!("  {}", crate::color::dim("no internet"))
+    } else {
+        String::new()
+    };
     format!(
-        "{}  {:<6} {}  by {}  model {}  harness {}{}{changed}{asleep}{disk}",
+        "{}  {:<6} {}  by {}  model {}  harness {}{}{changed}{asleep}{disk}{internet}",
         s(n, "/id"),
         s(n, "/op"),
         time(s(n, "/id")),

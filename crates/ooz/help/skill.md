@@ -21,7 +21,7 @@ printed it, so it matches the version you have.
 
 | job | command |
 |---|---|
-| build a machine with the agent installed | `ooz create --label a` (defaults from ooz.toml; `--model provider/name`, `--recipe`, `--harness`) |
+| build a machine with the agent installed | `ooz create --label a` (defaults from ooz.toml; `--model provider/name`, `--recipe`, `--harness`; `--no-internet`: its sessions and judges reach only ooz) |
 | run the agent once | `ooz run a --task "Fix the failing test" -d -q`, then `ooz wait` (below) |
 | several attempts at once | `ooz fork a -n 3 --task "Fix the failing test" -d -q`; another model: `--model provider/name` |
 | see what runs | `ooz ps`: running sessions with spend against budget, calls, time |

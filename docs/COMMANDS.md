@@ -46,7 +46,7 @@ and exit codes: `ooz help errors`; the manual for agents: `ooz --skill`.
 | [`ooz provider test`](#ooz-provider-test) | Two real calls to a model, shaped as the proxy shapes them: a streamed tool call, then the answer to the tool's result. Checks the URL, the key, the model name, tool calls, usage in streams and cost (cents) |
 | [`ooz backend`](#ooz-backend) | Backends (where machines run): list them, check one with the plugin conformance test (like `docker plugin ls`) |
 | [`ooz backend ls`](#ooz-backend-ls) | List the built-in backends and those in ooz.toml, with the world plugin each one runs |
-| [`ooz backend test`](#ooz-backend-test) | Run the conformance check on a backend's plugin: create a machine, exec, files, a background process, freeze, two copies that diverge, destroy everything (seconds; on a paid backend, cents) |
+| [`ooz backend test`](#ooz-backend-test) | Run the conformance check on a backend's plugin: create a machine, exec, files, a background process, freeze, two copies that diverge, where the plugin can two copies without internet and what they reach, destroy everything (seconds; on a paid backend, cents) |
 | [`ooz harness`](#ooz-harness) | Harnesses (the agent programs): list them, check one with real sessions |
 | [`ooz harness ls`](#ooz-harness-ls) | List the built-in harnesses and those in ooz.toml: version, one-shot or keeps running, the API it speaks |
 | [`ooz harness outdated`](#ooz-harness-outdated) | Compare each harness's pinned version with its newest release (npm, PyPI, GitHub), like `cargo outdated` |
@@ -399,6 +399,7 @@ World:
       --setup <CMD>         Run once while building, as root (repeatable)
       --file <LOCAL:PATH>   Copy a local file into the machine (repeatable)
       --workdir <WORKDIR>   Where the harness and the judge run [default: /work]
+      --no-internet         Sessions and judges from this node get machines without internet: they reach only the ooz daemon and the model proxy. This create keeps the internet (the image, --setup, the harness's install). Same as `internet = false` in the recipe; needs a backend that can (docker)
       --backend <BACKEND>   Where machines run: a built-in backend or a [backends.NAME] (`ooz backend ls`) [default: defaults.backend]
 
 Harness:
@@ -1287,7 +1288,7 @@ Usage: ooz backend [OPTIONS] <COMMAND>
 
 Commands:
   ls    List the built-in backends and those in ooz.toml, with the world plugin each one runs
-  test  Run the conformance check on a backend's plugin: create a machine, exec, files, a background process, freeze, two copies that diverge, destroy everything (seconds; on a paid backend, cents)
+  test  Run the conformance check on a backend's plugin: create a machine, exec, files, a background process, freeze, two copies that diverge, where the plugin can two copies without internet and what they reach, destroy everything (seconds; on a paid backend, cents)
 
 Options:
   -h, --help  Print help
@@ -1319,7 +1320,7 @@ Global options:
 ## ooz backend test
 
 ```text
-Run the conformance check on a backend's plugin: create a machine, exec, files, a background process, freeze, two copies that diverge, destroy everything (seconds; on a paid backend, cents)
+Run the conformance check on a backend's plugin: create a machine, exec, files, a background process, freeze, two copies that diverge, where the plugin can two copies without internet and what they reach, destroy everything (seconds; on a paid backend, cents)
 
 Usage: ooz backend test [OPTIONS] <NAME>
 

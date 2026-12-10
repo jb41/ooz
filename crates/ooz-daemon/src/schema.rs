@@ -209,7 +209,7 @@ pub fn ops() -> Vec<Op> {
             .returns("{ok, store, build}"),
         op("POST", "/v1/nodes", "create", Project, "Build a machine, install the harness, freeze it into a node (`ooz create`)")
             .body(object(&[
-                ("world", object(&[("backend", s("backend name"), true), ("recipe", free("image, workdir, setup, files"), true)]), true),
+                ("world", object(&[("backend", s("backend name"), true), ("recipe", free("image, workdir, setup, env, files, config; internet: false for machines without internet in its sessions and judges"), true)]), true),
                 ("harness", harness.clone(), true),
                 ("model", model.clone(), true),
                 ("files", files("path in the machine → stored file, copied before the freeze"), false),

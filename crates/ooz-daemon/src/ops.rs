@@ -66,6 +66,11 @@ pub async fn create(app: &Arc<App>, req: CreateReq) -> ApiResult<Node> {
     check_reserved(&req.harness.env, "the harness env")?;
     app.check_reachable(&req.world.backend).await?;
     let pool = app.pool(&req.world.backend)?;
+    // This machine keeps the internet (the image, setup, the harness's install); the ones restored from its node
+    // will not. A backend that cannot start those is refused before anything is made.
+    if without_internet(&req.world.recipe) {
+        app.no_internet(&req.world.backend).await?;
+    }
     let t0 = Instant::now();
     tracing::info!(
         "create: new {} machine from image {}, harness {}, model {}/{}",
@@ -1049,9 +1054,16 @@ pub(crate) fn need_disk(app: &App, node: &Node) -> ApiResult<WorldRef> {
     disk_of(&st, node).map_err(|(_, why)| no_disk(&node.id, &why))
 }
 
-/// Restore copies of a node's disk. A snapshot the backend no longer has (-32001: deleted in its console, a plan's
-/// limit, its retention) is noted on every node that uses it, so `ooz ls` and `ooz show` say so from then on and the
-/// error says what happened.
+/// Whether a world's recipe says `internet = false`: every machine restored from it (a session's, a judge's, a
+/// `cat`'s, a `diff`'s, a woken agent's) reaches only the daemon and the proxy.
+pub(crate) fn without_internet(recipe: &Value) -> bool {
+    recipe.get("internet").and_then(Value::as_bool) == Some(false)
+}
+
+/// Restore copies of a node's disk; every machine of a session, a judge, a `cat` and a `diff` starts here. A world
+/// without internet (`without_internet`) gets its copies without it, or none where the backend cannot. A snapshot
+/// the backend no longer has (-32001: deleted in its console, a plan's limit, its retention) is noted on every node
+/// that uses it, so `ooz ls` and `ooz show` say so from then on and the error says what happened.
 pub(crate) async fn restore_node(
     app: &App,
     pool: &Pool,
@@ -1061,7 +1073,15 @@ pub(crate) async fn restore_node(
     meta: &Value,
     how: &str,
 ) -> ApiResult<Vec<String>> {
-    match pool.restore(&world.snapshot, n, meta).await {
+    let allow = if without_internet(&world.recipe) {
+        Some(app.no_internet(&world.backend).await?)
+    } else {
+        None
+    };
+    match pool
+        .restore(&world.snapshot, n, meta, allow.as_deref())
+        .await
+    {
         Ok(lives) => Ok(lives),
         Err(crate::plugin::PluginError::Rpc { code, message })
             if code == crate::plugin::NOT_FOUND =>

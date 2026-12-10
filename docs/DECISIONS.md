@@ -655,6 +655,44 @@ server a machine lands on. Michał chose a separate plugin over more switches in
   a real session with a fork through the daemon and tunnels, memory copies, a full node, three plugin processes
   building one template at once, six machines made at once (three and three). docs/SUPPORT.md has the times.
 
+## Sessions without internet: `internet = false` (Michał, 2026-12-10)
+
+For benchmark runs (many agents on SWE tasks) the agents must not reach the internet, while `ooz create` still
+installs the harness from it and the agents still talk to each other through the daemon and to the model through
+the proxy.
+
+- **A property of the world, not of a run.** The key lives in the recipe, is kept in the node and goes to every
+  node made from it. Every machine starts in one place in the daemon (`ops::restore_node`: sessions, wakes, an
+  agent's own fork, judges, `diff`, `cat`), so one check there covers all of them, nothing has to be passed along
+  five start paths, and no command can run such a lineage with internet by leaving a flag out. A per-run flag
+  would allow mixing both from one node; a second `ooz create` does that when it is wanted.
+- **The name is `internet = false`, and `ooz create --no-internet`** (Michał: "more understandable"; E2B says
+  `allow_internet_access`). `offline` (cargo's flag) was the other candidate: on `ooz create` it reads as "this
+  create is offline", which is the opposite. Docker's own `--network none` would cut the proxy too.
+- **`ooz create` keeps the internet.** What the agent needs must be on the disk when create ends.
+- **Never with internet by accident.** A plugin says `no_internet` in its `caps`; without it the daemon refuses the
+  create and every restore of such a world (exit 9). A plugin that ignores an unknown parameter is thus never
+  asked.
+- **In the protocol:** `restore` gets `internet: false` and `allow`, the `host:port` addresses the copies may
+  reach, which the daemon takes from the addresses it gives machines of that backend. So the same contract fits a
+  provider with its own allow list (E2B, Daytona, Modal and Vercel have one) when their plugins learn it.
+- **On Docker,** measured on Docker Desktop 29.9.3 (macOS) and Docker Engine 29.1.3 (Ubuntu 26.04):
+  - A network made with `--internal` and `enable_icc=false` has no route out, resolves no outside name and lets no
+    container reach another. It does not reach `host.docker.internal` either ("Network unreachable").
+  - So a container per allowed port (`ooz-gate-PORT`, socat with the host's network) listens on the network's
+    gateway address and passes the port on: to `host.docker.internal` where Docker runs in a VM, to `127.0.0.1`
+    where the bridge is on this computer (told by whether the plugin can bind the gateway address).
+  - On Linux the machines still reached every port of the host that listens on all addresses (ssh answered, and a
+    test server on `0.0.0.0`). A firewall chain on what comes in from the network's bridge closes them; the gate
+    sets it from its container (iptables with `NET_ADMIN`), so nothing is installed on the host. In Docker
+    Desktop's VM the same chain closes the VM's own ports.
+  - The gates and the chain are removed with the last machine without internet, under a file lock shared with the
+    restores, so nothing of ooz runs when no such machine does.
+  - Not chosen: a gate attached to both networks (it needs traffic between containers, so the machines would
+    reach each other); a firewall rule inside each machine (one more container per machine start).
+- **What it does not close:** the model itself. An agent can still ask the model for what it knows, and a provider
+  with web search behind the model's API would bring the internet back through the proxy.
+
 ## `ooz up` raises its limit of open files (Michał, 2026-12-10)
 
 400 sessions on ooz 0.10.0 stalled the daemon and the proxy: both run in the `ooz up` process, which had the shell's

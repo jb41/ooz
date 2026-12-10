@@ -13,6 +13,7 @@ World:
       --setup <CMD>         Run once while building, as root (repeatable)
       --file <LOCAL:PATH>   Copy a local file into the machine (repeatable)
       --workdir <WORKDIR>   Where the harness and the judge run [default: /work]
+      --no-internet         Sessions and judges from this node get machines without internet: they reach only the ooz daemon and the model proxy. This create keeps the internet (the image, --setup, the harness's install). Same as `internet = false` in the recipe; needs a backend that can (docker)
       --backend <BACKEND>   Where machines run: a built-in backend or a [backends.NAME] (`ooz backend ls`) [default: defaults.backend]
 
 Harness:

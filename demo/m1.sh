@@ -3,6 +3,8 @@
 # label → read → viz. The same steps, explained one by one: docs/WALKTHROUGH.md.
 #
 #   demo/m1.sh [docker|e2b]          (default docker)
+#   DEMO_NO_INTERNET=1 demo/m1.sh    (the same with `internet = false` in the recipe: sessions and judges reach only
+#                                     the daemon and the proxy; docker only)
 #
 # Needs OPENROUTER_API_KEY (and E2B_API_KEY for e2b) in the .env at the top of this repository. Each run copies examples/csvsum to a fresh
 # directory demo/run-<backend>-<time>/; the daemon and the proxy run only while the script runs.
@@ -21,6 +23,9 @@ cp -R "$REPO/examples/csvsum" "$WORK"
 ln -s "$REPO/.env" "$WORK/.env"
 cd "$WORK"
 [ "$BACKEND" = docker ] || sed -i.bak "s/^backend = \"docker\"/backend = \"$BACKEND\"/" ooz.toml
+[ -z "${DEMO_NO_INTERNET:-}" ] || sed -i.bak '/^\[recipes\.csvsum\]$/a\
+internet = false
+' ooz.toml
 
 trap 'ooz down --stop >/dev/null 2>&1 || true' EXIT INT TERM
 say "0. up"

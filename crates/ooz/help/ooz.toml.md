@@ -58,6 +58,7 @@ workdir = "/work"                     # created before anything else; the harnes
 setup = []                            # commands run once while building, as root, from /
 env = {}                              # environment of the setup commands
 files = {}                            # "/path/in/machine" = "local file", or { path = "…", mode = "755" }
+internet = true                       # false: sessions and judges from this world reach only the ooz daemon and the model proxy; create keeps the internet (ooz help recipes)
 
 [harnesses.ping]                      # the agent program
 install = ""                          # once, the last step of create
