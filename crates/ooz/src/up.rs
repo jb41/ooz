@@ -385,7 +385,7 @@ stop it, or give this project another port: [{svc}] listen in ooz.toml\n→ ooz 
     init_logging(p, std::env::var("OOZ_UP_CHILD").is_err())?;
     if let Some((before, now)) = open_files {
         // macOS answers "no limit" with a number of nineteen digits.
-        let most = if now >= libc::RLIM_INFINITY {
+        let most = if now == libc::RLIM_INFINITY {
             "as many as the system allows".to_string()
         } else {
             now.to_string()
