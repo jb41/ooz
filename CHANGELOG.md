@@ -4,7 +4,11 @@ What changed in each release of `ooz` and `ooz-bridge`, newest first, in the for
 [Keep a Changelog](https://keepachangelog.com). `ooz --version` and `ooz version` show which build you run: the
 release, the commit and when it was built. How releases are made: docs/DECISIONS.md, "Versions".
 
-## Unreleased
+## 0.10.0 (2026-12-10)
+
+ooz for swarms on servers of your own: the `cube` backend runs machines on a CubeSandbox cluster, and the daemon
+holds hundreds of sessions at once with far less work: a machine tells it when its harness ends, and the pool of
+plugin processes has limits.
 
 ### Added
 
