@@ -394,6 +394,7 @@ stop it, or give this project another port: [{svc}] listen in ooz.toml\n→ ooz 
             plugins: plugins(p)?,
             plugin_env: p.env.clone(),
             backend_config: p.backend_configs()?,
+            plugin_limits: p.plugin_limits()?,
             bridge_dir: bridge_dir.clone(),
             user: format!(
                 "user:{}",
@@ -413,10 +414,15 @@ stop it, or give this project another port: [{svc}] listen in ooz.toml\n→ ooz 
                         .backend_configs()
                         .map_err(|e| tracing::warn!("cannot read the backends: {e:#}"))
                         .ok()?;
+                    let limits = p
+                        .plugin_limits()
+                        .map_err(|e| tracing::warn!("cannot read the backends: {e:#}"))
+                        .ok()?;
                     Some(ooz_daemon::PluginsCfg {
                         plugins,
                         env: p.env.clone(),
                         configs,
+                        limits,
                     })
                 })
             }),

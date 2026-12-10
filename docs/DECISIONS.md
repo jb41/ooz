@@ -531,7 +531,8 @@ provider's quota of running machines, the computer that runs ooz (each plugin ca
   did not start, next to the ones that run.
 - **Machine starts in waves:** at most 8 `create` / `restore` calls in flight per backend (`plugin::PARALLEL_STARTS`,
   like Compose's `COMPOSE_PARALLEL_LIMIT`), so a big fork does not start a plugin process and a provider call per copy
-  at the same moment. The plugins' `fork_max` in `caps` is still not read.
+  at the same moment. The plugins' `fork_max` in `caps` is still not read. (Since 2026-12-10 the 8 is only the
+  default of `parallel_starts`: "Limits of the plugin pool" below.)
 
 ## Telling about a newer ooz, and `ooz self update` (Michał, 2026-12-03)
 
@@ -547,3 +548,41 @@ provider's quota of running machines, the computer that runs ooz (each plugin ca
   (Linux will not overwrite a running file) and back if the installer fails. dist's updater library (axoupdater) does
   the same, but it brings reqwest 0.13 with OpenSSL, which would end the static Linux builds.
 
+## Limits of the plugin pool: `plugin_processes`, `plugin_idle`, `parallel_starts` (Michał, 2026-12-10)
+
+A run of 400 sessions on 2026-12-03 showed two faults in how the daemon runs world plugins (one process per call in
+flight). It started 272 pairs of `uv run` and Python within a minute, 45-50 MB each, and still held them after the
+last session ended: 14 GB on the host. And the 400 machines took 72 s to start on a backend that starts 100 in 1.5 s,
+because starts went 8 at a time, a constant.
+
+Three keys in `[backends.NAME]`, read by the daemon, for any backend. The names and the defaults are Michał's.
+
+- **`plugin_processes = 32`:** at most that many plugin processes of the backend alive at once. A call past that
+  waits for a free process and is not an error, so a burst costs time instead of memory: 32 pairs are about 1.6 GB.
+  The shape is PHP-FPM's `pm = ondemand` (workers start on demand, up to `pm.max_children`); the name is formed like
+  nginx's `worker_processes`.
+- **`plugin_idle = "60s"`:** a process not used for that long is ended, like PHP-FPM's `pm.process_idle_timeout` and
+  PgBouncer's `server_idle_timeout`. The idle list is last in, first out, as PgBouncer reuses server connections by
+  default ("so that few connections get the most load"): the same few processes take the steady work, and the rest
+  reach their idle time even while sessions run. First in, first out would pass the calls around and keep every
+  process just young enough. The daemon ends a process by closing its stdin (every plugin reads requests until the
+  end of its input) and kills one that is still there 2 s later.
+- **`parallel_starts`:** replaces the constant and keeps its default of 8; copies Compose's
+  `COMPOSE_PARALLEL_LIMIT`. First the key in ooz.toml, else a whole number `parallel_starts` in the plugin's `caps`,
+  else 8. The plugin's own number is there because the right value belongs to the provider (a cluster of one's own
+  takes a hundred starts at once, a hosted API with a rate limit a few), and the person who writes the plugin knows
+  it; ooz.toml goes first because the account's quota is the user's.
+
+Where they live: in `[backends.NAME]`, next to `command` and `max_awake`, because they differ per backend. The whole
+table still reaches the plugin, which ignores the keys it does not know. A bad value (zero, negative, not a
+duration) is refused when ooz.toml is read, with `→ ooz help backends`; `plugin_idle` is written and parsed like
+`[limits] timeout`. The daemon reads the three at `ooz up`, like `[limits] sessions`.
+
+What follows from it, and was left that way:
+
+- A machine start needs a plugin process like any call, so `parallel_starts` above `plugin_processes` starts no more
+  machines at once than there are processes: a plugin that gives 100 gets 32 starts at once until ooz.toml raises
+  `plugin_processes`. The daemon does not raise one for the other; the two defaults stay what Michał set.
+- A long `exec` (a setup step, a judge) holds a process for as long as it runs, and with all of them busy the short
+  calls of running sessions wait too. The daemon's log says when calls wait more than a second, at most twice a
+  minute, with the key to raise.

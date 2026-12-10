@@ -1,7 +1,7 @@
 //! Shared state of the daemon: the store, plugin pools, live sessions and their tokens.
 
 use crate::conv::ConvIndex;
-use crate::plugin::{PluginError, Pool};
+use crate::plugin::{PluginError, Pool, PoolLimits};
 use axum::Json;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
@@ -70,6 +70,9 @@ pub struct DaemonConfig {
     /// `[backends.NAME]` tables from ooz.toml, sent as `config` with every `restore` (`create` gets the same table in
     /// its recipe), so copies and wakes get the backend's settings too (`timeout_s`, sizes).
     pub backend_config: HashMap<String, Value>,
+    /// The limits of each backend's plugin pool, from the daemon's own keys in `[backends.NAME]` (`plugin_processes`,
+    /// `plugin_idle`, `parallel_starts`); a backend without an entry gets the defaults.
+    pub plugin_limits: HashMap<String, PoolLimits>,
     /// Where `<arch>/ooz-bridge` (static binaries) for machines is; None: machines get none (`OOZ_BRIDGE_DIR=none`,
     /// for tests and plugins under development).
     pub bridge_dir: Option<PathBuf>,
@@ -83,11 +86,13 @@ pub struct DaemonConfig {
     pub reload_plugins: Option<PluginsReload>,
 }
 
-/// What the world plugins need from the project, read again: `Config::plugins`, `plugin_env`, `backend_config`.
+/// What the world plugins need from the project, read again: `Config::plugins`, `plugin_env`, `backend_config`,
+/// `plugin_limits`.
 pub struct PluginsCfg {
     pub plugins: HashMap<String, Vec<String>>,
     pub env: HashMap<String, String>,
     pub configs: HashMap<String, Value>,
+    pub limits: HashMap<String, PoolLimits>,
 }
 
 pub type PluginsReload = Arc<dyn Fn() -> Option<PluginsCfg> + Send + Sync>;
@@ -201,6 +206,7 @@ impl App {
         }
         let mut env = self.cfg.plugin_env.clone();
         let mut config = self.cfg.backend_config.get(backend).cloned();
+        let mut limits = self.cfg.plugin_limits.get(backend).cloned();
         let mut known: Vec<String> = self.cfg.plugins.keys().cloned().collect();
         let cmd = match self.cfg.plugins.get(backend).cloned() {
             Some(c) => Some(c),
@@ -214,6 +220,7 @@ impl App {
                     known = again.plugins.keys().cloned().collect();
                     env = again.env;
                     config = again.configs.get(backend).cloned();
+                    limits = again.limits.get(backend).cloned();
                     again.plugins.get(backend).cloned()
                 }),
         };
@@ -232,6 +239,7 @@ impl App {
             env,
             config.unwrap_or_else(|| json!({})),
             self.cfg.store.parent().map(PathBuf::from),
+            limits.unwrap_or_default(),
         ));
         pools.insert(backend.to_string(), p.clone());
         Ok(p)

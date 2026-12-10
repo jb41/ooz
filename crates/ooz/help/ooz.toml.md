@@ -47,6 +47,9 @@ params = {}                           # extra request fields, e.g. OpenRouter ro
 [backends.e2b]                        # free table, passed to that backend's world plugin as it is
 cpu = 2                               # e2b: template, cpu, memory_mb, timeout_s
 # command = "python3 plugins/my-world.py"    # any backend: run this plugin (relative to ooz.toml)
+plugin_processes = 32                 # any backend, the daemon's own: its plugin processes alive at once; a call past that waits
+plugin_idle = "60s"                   # any backend: a plugin process not used this long is ended
+# parallel_starts = 8                 # any backend: machine starts in flight at once; default: the plugin's own number, else 8
 
 [recipes.csvsum]                      # the machine, like a Dockerfile
 image = "python:3.12-slim-bookworm"   # container image; E2B builds a template from it on first use
@@ -116,5 +119,6 @@ node, so a node never changes when you edit a file later. To use an edited harne
 - `ooz.toml` and `.env` are read by every command; `ooz up` reads them for the daemon and the proxy. Nothing needs a
   restart: the proxy reads `.env` and `[prices]` again when a key or a price is missing, the daemon reads
   `[backends]` again when it meets a backend it does not know, and the CLI sends providers, recipes, harnesses and
-  judges with each command.
+  judges with each command. The daemon's own limits are the exception, read at `ooz up`: `[limits] sessions`, and a
+  backend's `plugin_processes`, `plugin_idle` and `parallel_starts`.
 - Two projects on one computer need different `[daemon] listen` and `[proxy] listen` ports.

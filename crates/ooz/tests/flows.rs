@@ -1128,6 +1128,17 @@ fn restore_config(p: &Project, n0: &str) {
     println!(
         "ok   restore gets the backend's [backends.NAME] table as config (timeout_s for the copies)"
     );
+    // The daemon's own keys in that table reach the plugin pool from `ooz up`.
+    let log = std::fs::read_to_string(p.root.join(".ooz/logs/daemon.log")).unwrap_or_default();
+    assert!(
+        log.contains("world fake: at most 8 machine starts at once (ooz.toml)")
+            && log.contains("world fake: started plugin process 1 of at most 32:"),
+        "the pool's limits in the daemon log:\n{}",
+        p.log_tail()
+    );
+    println!(
+        "ok   [backends.NAME] parallel_starts reaches the plugin pool; plugin_processes is 32 by default"
+    );
 }
 
 /// What is kept at the backend. `--rm` destroys the machine at the end without a freeze: the session ends as a node
@@ -2709,7 +2720,7 @@ fn prices_and_reload(p: &Project, n0: &str) {
     std::fs::write(
         p.root.join("ooz.toml"),
         format!(
-            "{}\n[backends.fake2]\ncommand = \"{exe} --fake-world\"\n\n[backends.fakehost]\ncommand = \"{exe} --fake-world --host localhost\"\n",
+            "{}\n[backends.fake2]\ncommand = \"{exe} --fake-world\"\nplugin_processes = 5\nplugin_idle = \"1s\"\nparallel_starts = 3\n\n[backends.fakehost]\ncommand = \"{exe} --fake-world --host localhost\"\n",
             std::fs::read_to_string(p.root.join("ooz.toml")).unwrap(),
             exe = exe.display()
         ),
@@ -2725,6 +2736,40 @@ fn prices_and_reload(p: &Project, n0: &str) {
         "true",
     ]);
     assert_eq!(node["world"]["backend"], "fake2", "{node}");
+    // Its plugin pool has the limits its table gives; the processes nobody uses for `plugin_idle` are ended.
+    let log = || std::fs::read_to_string(p.root.join(".ooz/logs/daemon.log")).unwrap_or_default();
+    assert!(
+        log().contains("world fake2: started plugin process 1 of at most 5:")
+            && log().contains("world fake2: at most 3 machine starts at once (ooz.toml)"),
+        "the limits of fake2's pool:\n{}",
+        p.log_tail()
+    );
+    let t0 = Instant::now();
+    while !log()
+        .lines()
+        .any(|l| l.contains("world fake2: ended ") && l.contains(" not used for 1s (0 alive)"))
+    {
+        assert!(
+            t0.elapsed() < Duration::from_secs(20),
+            "fake2's idle plugin processes are not ended:\n{}",
+            p.log_tail()
+        );
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    let again = p.json(&[
+        "create",
+        "--backend",
+        "fake2",
+        "--image",
+        "x",
+        "--command",
+        "true",
+    ]);
+    assert_eq!(again["world"]["backend"], "fake2", "{again}");
+    println!(
+        "ok   a backend added while the daemon runs gets its pool limits; idle plugin processes are ended, \
+         later calls start new ones"
+    );
     // A plugin whose machines run on this computer (caps.host) gives them that name, not the public addresses.
     let local = p.json(&[
         "create",
@@ -3251,6 +3296,7 @@ key_env = "MISSING_KEY"
 [backends.fake]
 command = "{exe} --fake-world"
 timeout_s = 7200
+parallel_starts = 8
 
 [harnesses.broken]
 command = "FAKE_SPAWN_FAILS"

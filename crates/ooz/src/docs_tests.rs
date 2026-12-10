@@ -356,6 +356,11 @@ fn every_ooz_toml_key_is_documented() {
         ("judges.NAME", fields::<JudgeCfg>()),
         ("prices", fields::<ooz_proxy::Price>()),
         ("diff", fields::<crate::project::DiffCfg>()),
+        // A free table; these keys in it are the daemon's own (`project::pool_limits`).
+        (
+            "backends.NAME",
+            vec!["plugin_processes", "plugin_idle", "parallel_starts"],
+        ),
     ];
     let docs = [
         ("ooz help ooz.toml", help::topic("ooz.toml").unwrap().text()),
@@ -376,6 +381,44 @@ fn every_ooz_toml_key_is_documented() {
         "undocumented ooz.toml keys:\n{}",
         missing.join("\n")
     );
+}
+
+/// The defaults of the plugin pool's limits in the docs and in the `ooz init` template are the ones in the code.
+#[test]
+fn pool_limit_defaults_are_documented() {
+    let processes = ooz_daemon::PLUGIN_PROCESSES;
+    let idle = ooz_daemon::PLUGIN_IDLE.as_secs();
+    let starts = ooz_daemon::PARALLEL_STARTS;
+    let backends = help::topic("backends").unwrap().text();
+    for row in [
+        format!("| `plugin_processes` | `{processes}` |"),
+        format!("| `plugin_idle` | `\"{idle}s\"` |"),
+        format!(
+            "| `parallel_starts` | the plugin's own number (`caps.parallel_starts`), else `{starts}` |"
+        ),
+    ] {
+        assert!(
+            backends.contains(&row),
+            "ooz help backends has no row {row}"
+        );
+    }
+    let docs = [
+        ("ooz help ooz.toml", help::topic("ooz.toml").unwrap().text()),
+        ("docs/SPECS.md", read("docs/SPECS.md")),
+        (
+            "the ooz init template",
+            crate::project::INIT_TOML.to_string(),
+        ),
+    ];
+    for (src, text) in &docs {
+        for line in [
+            format!("plugin_processes = {processes} "),
+            format!("plugin_idle = \"{idle}s\" "),
+            format!("# parallel_starts = {starts} "),
+        ] {
+            assert!(text.contains(&line), "{src} has no `{}`", line.trim_end());
+        }
+    }
 }
 
 #[test]

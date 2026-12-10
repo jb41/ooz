@@ -4,6 +4,26 @@ What changed in each release of `ooz` and `ooz-bridge`, newest first, in the for
 [Keep a Changelog](https://keepachangelog.com). `ooz --version` and `ooz version` show which build you run: the
 release, the commit and when it was built. How releases are made: docs/DECISIONS.md, "Versions".
 
+## Unreleased
+
+### Added
+
+- `[backends.NAME] plugin_processes` (default 32) and `plugin_idle` (default `"60s"`) in ooz.toml limit the daemon's
+  pool of world plugin processes: at most that many of a backend are alive at once (a call past that waits for a free
+  one, it is not an error), and one not used for `plugin_idle` is ended. The process used last takes the next call,
+  so steady work reuses the same few. Before, the daemon started a process for every call in flight and kept them all
+  until it stopped: 272 of them, 14 GB, after a run of 400 sessions.
+- `[backends.NAME] parallel_starts` in ooz.toml: how many machine starts (`create`, `restore`) are in flight at once
+  per backend, until now always 8. A plugin can give its own number as `parallel_starts` in `caps`; ooz.toml goes
+  before it, and without either it stays 8. Read at `ooz up`, like the two above; a bad value is refused when
+  ooz.toml is read (`ooz help backends`).
+
+### Changed
+
+- For plugin authors: the daemon ends a plugin process it has not used for `plugin_idle` by closing its stdin, and
+  kills one that is still there 2 s later. A plugin that reads requests until the end of its input, as the built-in
+  ones and the minimal plugin do, needs no change.
+
 ## 0.9.0 (2026-12-03)
 
 ooz tells you when a newer release is out, once a day at a terminal, and `ooz self update` installs it over an ooz

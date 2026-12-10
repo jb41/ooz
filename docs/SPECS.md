@@ -82,6 +82,9 @@ params = {}                           # fields added to every request body, e.g.
 
 [backends.NAME]                       # free table, passed to that backend's world plugin as it is (create and restore: copies and wakes get it too)
 # command = "uv run --script my-plugin.py"   # run another plugin for this backend
+plugin_processes = 32                 # any backend, the daemon's own (read at ooz up): plugin processes of the backend alive at once; a call past that waits for a free one
+plugin_idle = "60s"                   # any backend: a plugin process not used this long is ended; the one used last takes the next call (90s, 30m, 1h)
+# parallel_starts = 8                 # any backend: machine starts (create, restore) in flight at once; default: parallel_starts in the plugin's caps, else 8
 # e2b: template = "…" (a ready template instead of building one from image), cpu = 2, memory_mb = 4096, timeout_s = 3600,
 #      max_awake = "55m" (the longest a harness that keeps running stays awake in one go; Hobby kills a machine at 1 h)
 # daytona: image = "…" (a Daytona image instead of pulling recipe.image), cpu = 1, memory_mb = 2048, disk_gb = 10, region = "us", timeout_s = 3600

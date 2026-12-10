@@ -47,6 +47,34 @@ without them, through Cloudflare quick tunnels that `ooz up` opens when `default
 machine and says so. A quick tunnel's names take 1-3 minutes to reach DNS: until then the daemon starts no remote
 machine either, and `ooz up -d` waits for them. A plugin says which kind it is with `caps.host` (below).
 
+## Plugin processes and machine starts
+
+A plugin process handles one call at a time, so the daemon keeps a pool of them for each backend: a call takes a
+process that waits, or starts one. Three keys in `[backends.NAME]` limit the pool. They are the daemon's own and
+work for every backend, built in or added:
+
+| key | default | what it does |
+|---|---|---|
+| `plugin_processes` | `32` | at most this many plugin processes of the backend alive at once, so at most this many calls in flight. A call past that waits for a free process; it is not an error |
+| `plugin_idle` | `"60s"` | a plugin process not used for this long is ended. The process used last takes the next call, so steady work reuses the same few and the others are ended, also while sessions run |
+| `parallel_starts` | the plugin's own number (`caps.parallel_starts`), else `8` | at most this many machine starts (`create`, `restore`) in flight at once; the rest wait their turn, like Compose's `COMPOSE_PARALLEL_LIMIT` |
+
+```toml
+[backends.e2b]
+plugin_processes = 64                 # more calls in flight; each process of a built-in plugin takes 50-90 MB
+plugin_idle = "5m"                    # keep the processes longer between bursts
+parallel_starts = 32                  # start more machines side by side, up to what the provider takes
+```
+
+- The two counts are whole numbers, 1 or more. `plugin_idle` is a duration above zero, written like
+  `[limits] timeout`: `"90s"`, `"30m"`, `"1h"`. Anything else is refused when `ooz.toml` is read.
+- A machine start is a call like any other and needs a process: with `parallel_starts` above `plugin_processes`,
+  no more machines start at once than there are processes.
+- A long `exec` (a setup step, a judge) holds its process until it ends. When calls wait more than a second for a
+  free process, the daemon's log says so (`ooz logs daemon`): the sign to raise `plugin_processes`.
+- The daemon reads the three keys at `ooz up` (for a backend added while it runs: when it first uses it).
+- The plugin gets them with the rest of the table and ignores them.
+
 ## Add a backend
 
 1. Write a plugin (the protocol and a complete minimal plugin are below).
@@ -115,7 +143,7 @@ environment, so it reads its provider key there.
 
 | method | params | result |
 |---|---|---|
-| `caps` | – | `{backend, disk_snapshot, ram_snapshot, fork_max, screen, gpu, os, arch, host?}` |
+| `caps` | – | `{backend, disk_snapshot, ram_snapshot, fork_max, screen, gpu, os, arch, host?, parallel_starts?}` |
 | `create` | `recipe` (`image`, `workdir`, `setup`, `env`, `files`, `config`), `meta?` | `{live}` |
 | `exec` | `live`, `cmd` (a string for `sh -c`), `env?`, `workdir?`, `timeout?` (s) | `{exit, stdout, stderr}` |
 | `spawn` | `live`, `cmd`, `env?`, `workdir?`, `stdin?` (text) | `{proc}` |
@@ -142,6 +170,9 @@ Rules:
 - `caps.host` only when the machines run on the computer that runs ooz: the name they reach it by (Docker's
   `host.docker.internal`, which a container resolves with `--add-host host.docker.internal:host-gateway`). They then
   reach the daemon and the proxy there. Leave it out for machines at a provider: they get the public addresses.
+- `caps.parallel_starts` only when the plugin knows how many machine starts (`create`, `restore`) its provider takes
+  at once: a whole number, 1 or more. The daemon then sends at most that many at a time instead of 8;
+  `parallel_starts` in `[backends.NAME]` goes before it.
 - `create` needs only `image` and `config` (the `[backends.NAME]` table). The daemon itself creates `workdir`,
   writes `files` and runs `setup` with the recipe's `env` through `exec` and `files_write`. `recipe` has no
   provider-specific keys.
@@ -165,8 +196,10 @@ Rules:
 - `meta` (`purpose`: create, session or judge; `session`; `node`; `name`) only helps people find machines at the
   provider (names, labels). Never depend on it.
 - The daemon may run several copies of the plugin at once, one per call in flight, and sends each copy one call at a
-  time (at most 8 machine starts, `create` and `restore`, at once per backend; the rest wait their turn). Keep no
+  time: at most `plugin_processes` copies (32), and at most `parallel_starts` machine starts at once (above). Keep no
   state in the plugin's memory: the provider is the state.
+- The daemon ends a copy it has not used for `plugin_idle` (60 s) by closing its stdin: exit at the end of the input,
+  as the loop over `sys.stdin` in the minimal plugin does. A copy still there 2 s later is killed.
 - stdout and stderr are UTF-8 text (invalid bytes replaced); file contents travel as base64.
 
 ## A complete minimal plugin

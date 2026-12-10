@@ -15,6 +15,7 @@ mod telemetry;
 mod webhooks;
 
 pub use app::{DaemonConfig, Limits, PluginsCfg, PluginsReload};
+pub use plugin::{PARALLEL_STARTS, PLUGIN_IDLE, PLUGIN_PROCESSES, PoolLimits};
 
 use app::{App, new_secret};
 use ooz_store::Store;

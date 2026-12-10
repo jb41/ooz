@@ -139,7 +139,8 @@ pub struct Config {
     pub proxy: ProxyCfg,
     #[serde(default)]
     pub providers: BTreeMap<String, ProviderCfg>,
-    /// Per-backend settings, passed to the world plugin as they are (`[backends.e2b] cpu = 2`).
+    /// Per-backend settings, passed to the world plugin as they are (`[backends.e2b] cpu = 2`). A few keys are the
+    /// daemon's own: `command`, `max_awake` and the plugin pool's limits (`pool_limits`).
     #[serde(default)]
     pub backends: BTreeMap<String, toml::Table>,
     #[serde(default)]
@@ -459,6 +460,54 @@ pub fn parse_duration(s: &str) -> Result<u64> {
     Ok(total)
 }
 
+/// The limits of a backend's plugin pool, from the daemon's own keys in its `[backends.NAME]` table
+/// (`plugin_processes`, `plugin_idle`, `parallel_starts`; `ooz help backends`, "Plugin processes and machine
+/// starts"): the defaults where the table does not say. A count that is not a whole number of 1 or more, or a
+/// `plugin_idle` that is not a duration above zero (in the form of `[limits] timeout`), is refused.
+fn pool_limits(file: &Path, name: &str, table: &toml::Table) -> Result<ooz_daemon::PoolLimits> {
+    let count = |key: &str, what: &str| -> Result<Option<usize>> {
+        match table.get(key) {
+            None => Ok(None),
+            Some(toml::Value::Integer(n)) if *n >= 1 => {
+                Ok(Some(usize::try_from(*n).unwrap_or(usize::MAX)))
+            }
+            Some(v) => fail!(
+                Invalid,
+                "{}: [backends.{name}] {key} must be a whole number, at least 1 ({what}), not {v}\n\
+                 → ooz help backends",
+                file.display()
+            ),
+        }
+    };
+    let mut limits = ooz_daemon::PoolLimits::default();
+    if let Some(n) = count(
+        "plugin_processes",
+        "how many plugin processes of the backend may be alive at once",
+    )? {
+        limits.processes = n;
+    }
+    limits.parallel_starts = count(
+        "parallel_starts",
+        "how many machine starts may be in flight at once",
+    )?;
+    if let Some(v) = table.get("plugin_idle") {
+        let secs = v
+            .as_str()
+            .and_then(|s| parse_duration(s).ok())
+            .filter(|secs| *secs > 0);
+        let Some(secs) = secs else {
+            fail!(
+                Invalid,
+                "{}: [backends.{name}] plugin_idle must be a duration above zero, in quotes: \"90s\", \"30m\", \
+                 \"1h\" (how long a plugin process nobody uses is kept), not {v}\n→ ooz help backends",
+                file.display()
+            );
+        };
+        limits.idle = std::time::Duration::from_secs(secs);
+    }
+    Ok(limits)
+}
+
 /// Built-in providers: name, OpenAI-compatible base URL, key variable in `.env` ("" = none, local servers).
 /// `[providers.NAME]` in ooz.toml adds others or replaces one. URLs from the providers' docs (checked 2026-11-23).
 pub const BUILTIN_PROVIDERS: &[(&str, &str, &str)] = &[
@@ -698,6 +747,9 @@ impl Project {
                 root.join(FILE).display()
             );
         }
+        for (name, table) in &cfg.backends {
+            pool_limits(&root.join(FILE), name, table)?;
+        }
         let env_path = root.join(cfg.env_file.as_deref().unwrap_or(".env"));
         let env = ooz_types::local::read_dotenv(&env_path);
         Ok(Project {
@@ -896,6 +948,16 @@ impl Project {
             .backends
             .keys()
             .map(|b| Ok((b.clone(), self.backend_config(b)?)))
+            .collect()
+    }
+
+    /// The limits of each backend's plugin pool (`pool_limits` of its `[backends.NAME]` table), for the daemon; a
+    /// backend without a table gets the defaults there.
+    pub fn plugin_limits(&self) -> Result<HashMap<String, ooz_daemon::PoolLimits>> {
+        self.cfg
+            .backends
+            .iter()
+            .map(|(b, table)| Ok((b.clone(), pool_limits(&self.root.join(FILE), b, table)?)))
             .collect()
     }
 
@@ -1177,6 +1239,9 @@ listen = "127.0.0.1:7778"
 # [backends.e2b]                                      # passed to the e2b world plugin as it is
 # cpu = 2
 # memory_mb = 4096
+# plugin_processes = 32                               # any backend, read by the daemon: plugin processes alive at once
+# plugin_idle = "60s"                                 # a plugin process not used this long is ended
+# parallel_starts = 8                                 # machine starts in flight at once (default: the plugin's own, else 8)
 
 # [recipes.NAME]                                      # the machine: like a Dockerfile
 # image = "python:3.12-slim-bookworm"
@@ -1263,6 +1328,100 @@ sleep_after = "10m"
                 "/opt/ooz/hermes-wake.py"
             ]
         );
+    }
+
+    /// The plugin pool's limits come from the daemon's own keys in `[backends.NAME]`; what a table does not say is
+    /// the default, and `plugin_idle` is read like `[limits] timeout`.
+    #[test]
+    fn pool_limits_come_from_the_backend_table() {
+        let dir = std::env::temp_dir().join(format!("ooz-pool-limits-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join(FILE),
+            r#"
+[backends.e2b]
+cpu = 2
+plugin_processes = 100
+plugin_idle = "1m30s"
+parallel_starts = 50
+
+[backends.docker]
+plugin_idle = "45"
+
+[backends.mine]
+command = "python3 mine.py"
+"#,
+        )
+        .unwrap();
+        let limits = Project::load(&dir).unwrap().plugin_limits().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(
+            limits["e2b"],
+            ooz_daemon::PoolLimits {
+                processes: 100,
+                idle: std::time::Duration::from_secs(90),
+                parallel_starts: Some(50),
+            }
+        );
+        assert_eq!(
+            limits["docker"],
+            ooz_daemon::PoolLimits {
+                processes: 32,
+                idle: std::time::Duration::from_secs(45),
+                parallel_starts: None,
+            },
+            "a plain number is seconds, as in [limits] timeout; the rest are the defaults"
+        );
+        assert_eq!(limits["mine"], ooz_daemon::PoolLimits::default());
+        assert_eq!(
+            ooz_daemon::PoolLimits::default(),
+            ooz_daemon::PoolLimits {
+                processes: 32,
+                idle: std::time::Duration::from_secs(60),
+                parallel_starts: None,
+            }
+        );
+    }
+
+    /// A bad limit of the plugin pool is refused when ooz.toml is loaded, with the key and the help topic to read.
+    #[test]
+    fn bad_pool_limits_are_refused_at_load() {
+        let dir = std::env::temp_dir().join(format!("ooz-pool-limits-bad-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for (key, value) in [
+            ("plugin_processes", "0"),
+            ("plugin_processes", "-1"),
+            ("plugin_processes", "1.5"),
+            ("plugin_processes", "\"8\""),
+            ("parallel_starts", "0"),
+            ("parallel_starts", "-3"),
+            ("parallel_starts", "true"),
+            ("plugin_idle", "\"0s\""),
+            ("plugin_idle", "\"0\""),
+            ("plugin_idle", "\"-5s\""),
+            ("plugin_idle", "\"soon\""),
+            ("plugin_idle", "\"\""),
+            ("plugin_idle", "60"),
+        ] {
+            std::fs::write(dir.join(FILE), format!("[backends.e2b]\n{key} = {value}\n")).unwrap();
+            let e = match Project::load(&dir) {
+                Ok(_) => panic!("{key} = {value} should be refused"),
+                Err(e) => e,
+            };
+            assert_eq!(
+                crate::error::kind_of(&e),
+                crate::error::Kind::Invalid,
+                "{key} = {value}"
+            );
+            let e = format!("{e:#}");
+            assert!(
+                e.contains(&format!("[backends.e2b] {key} must be"))
+                    && e.contains(&format!("not {value}"))
+                    && e.ends_with("→ ooz help backends"),
+                "{key} = {value}: {e:?}"
+            );
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Errors about something missing end with the help topic to read.
