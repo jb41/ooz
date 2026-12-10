@@ -283,6 +283,53 @@ fn port_taken(listen: &str) -> bool {
     std::net::TcpListener::bind(listen).is_err_and(|e| e.kind() == std::io::ErrorKind::AddrInUse)
 }
 
+/// Open files a running session holds in the `ooz up` process, about: its machine's connection to the proxy, the
+/// proxy's to the model provider, the bridge's to the daemon (2.6 measured with 400 sessions).
+const OPEN_FILES_PER_SESSION: u64 = 3;
+/// Open files `ooz up` holds whatever runs: logs, the store, listeners, the plugin processes' pipes.
+const OPEN_FILES_BASE: u64 = 200;
+
+/// Raise this process's limit of open files (the soft `RLIMIT_NOFILE`, a shell's `ulimit -n`, often 1024) to the
+/// most the system lets a process give itself (the hard limit), as Go programs do when they start. Returns the limit
+/// before and now; None when the system does not say.
+fn raise_open_files() -> Option<(u64, u64)> {
+    let mut lim = libc::rlimit {
+        rlim_cur: 0,
+        rlim_max: 0,
+    };
+    if unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut lim) } != 0 {
+        return None;
+    }
+    let before = lim.rlim_cur;
+    // The hard limit first. macOS names a hard limit ("unlimited") it then refuses, so smaller ones follow.
+    for want in [lim.rlim_max, 1 << 20, 1 << 16, 32768, 10240] {
+        if want <= before || want > lim.rlim_max {
+            continue;
+        }
+        let new = libc::rlimit {
+            rlim_cur: want,
+            rlim_max: lim.rlim_max,
+        };
+        if unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &new) } == 0 {
+            return Some((before, want));
+        }
+    }
+    Some((before, before))
+}
+
+/// What to say when the limit of open files is too low for `[limits] sessions`; None when it is enough.
+fn open_files_warning(limit: u64, sessions: usize) -> Option<String> {
+    let need = OPEN_FILES_BASE + OPEN_FILES_PER_SESSION * sessions as u64;
+    (limit < need).then(|| {
+        format!(
+            "warning: ooz may hold {limit} files open at once here, and [limits] sessions = {sessions} needs about \
+{need} (three for each running session). Past about {} sessions the daemon and the proxy stop answering. Raise the \
+limit before `ooz up`: `ulimit -n {need}` in this shell, LimitNOFILE in a systemd unit\n→ ooz help up",
+            limit.saturating_sub(OPEN_FILES_BASE) / OPEN_FILES_PER_SESSION
+        )
+    })
+}
+
 pub async fn up(p: &Project, services: &[String], detach: bool, tunnel: bool) -> Result<()> {
     for s in services {
         if !SERVICES.contains(&s.as_str()) {
@@ -318,6 +365,15 @@ stop it, or give this project another port: [{svc}] listen in ooz.toml\n→ ooz 
     } else {
         None
     };
+    // Every running session holds a few connections in this process: raise the limit of open files before anything
+    // starts (a background ooz inherits it), and say so here when even the most allowed is too little.
+    let open_files = raise_open_files();
+    if std::env::var("OOZ_UP_CHILD").is_err()
+        && let Some(w) =
+            open_files.and_then(|(_, now)| open_files_warning(now, p.cfg.limits.sessions))
+    {
+        eprintln!("{w}");
+    }
     if detach {
         return spawn_detached(p, services, tunnel).await;
     }
@@ -327,6 +383,21 @@ stop it, or give this project another port: [{svc}] listen in ooz.toml\n→ ooz 
     // them to dead addresses; this run writes its own if it opens a tunnel.
     let _ = std::fs::remove_file(p.store.join("tunnel.json"));
     init_logging(p, std::env::var("OOZ_UP_CHILD").is_err())?;
+    if let Some((before, now)) = open_files {
+        // macOS answers "no limit" with a number of nineteen digits.
+        let most = if now >= libc::RLIM_INFINITY {
+            "as many as the system allows".to_string()
+        } else {
+            now.to_string()
+        };
+        if before == now {
+            tracing::info!("open files: this process may hold {most} at once");
+        } else {
+            tracing::info!(
+                "open files: this process may hold {most} at once (raised from {before})"
+            );
+        }
+    }
     let (tx, rx) = tokio::sync::watch::channel(false);
     let stop = |mut rx: tokio::sync::watch::Receiver<bool>| async move {
         let _ = rx.changed().await;
@@ -639,7 +710,7 @@ async fn wait_for_tunnel(
 }
 
 /// The pid of the ooz that is up in this project: the process holding `.ooz/up.pid`'s lock.
-fn running_pid(p: &Project) -> Option<i32> {
+pub(crate) fn running_pid(p: &Project) -> Option<i32> {
     use std::os::fd::AsRawFd;
     let f = std::fs::File::open(pid_file(p)).ok()?;
     if unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_SH | libc::LOCK_NB) } == 0 {
@@ -847,4 +918,99 @@ pub async fn status(p: &Project, json: bool) -> Result<()> {
         println!("\nstart it with `ooz up` (or `ooz up -d` in the background)");
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The warning names the limit, what `[limits] sessions` needs and how many sessions fit; none when there is room.
+    #[test]
+    fn open_files_warning_says_how_many_sessions_fit() {
+        let w = open_files_warning(1024, 450).expect("1024 files are too few for 450 sessions");
+        assert!(
+            w.contains("1024 files")
+                && w.contains("sessions = 450")
+                && w.contains("about 1550")
+                && w.contains("about 274 sessions")
+                && w.contains("ulimit -n 1550")
+                && w.ends_with("→ ooz help up"),
+            "{w}"
+        );
+        assert_eq!(
+            open_files_warning(1024, 64),
+            None,
+            "the defaults fit a shell's 1024"
+        );
+        assert_eq!(open_files_warning(1 << 20, 10_000), None);
+    }
+
+    /// After the call the process's own limit is the one returned, never lower than before, and the hard limit when
+    /// the system gives it.
+    #[test]
+    fn raise_open_files_goes_as_far_as_allowed() {
+        let (before, now) = raise_open_files().expect("the system tells the limit");
+        let mut lim = libc::rlimit {
+            rlim_cur: 0,
+            rlim_max: 0,
+        };
+        assert_eq!(unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut lim) }, 0);
+        assert_eq!(lim.rlim_cur, now);
+        assert!(now >= before, "{before} -> {now}");
+        assert!(
+            now == lim.rlim_max || now >= 10240,
+            "soft {now}, hard {}: the limit stayed low",
+            lim.rlim_max
+        );
+        // A second call changes nothing.
+        assert_eq!(raise_open_files(), Some((now, now)));
+    }
+
+    /// A call the daemon does not answer says "not running, start it" only when no `ooz up` holds the project; with one
+    /// up it says so, and where to look.
+    #[tokio::test]
+    async fn a_silent_daemon_is_not_called_stopped_while_ooz_is_up() {
+        let dir = std::env::temp_dir().join(format!("ooz-silent-daemon-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        crate::init(&dir, "docker", false).unwrap();
+        let p = Project::load(&dir).unwrap();
+        std::fs::create_dir_all(&p.store).unwrap();
+        // A port nothing listens on.
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let ask = |up_pid: Option<i32>| {
+            let c = crate::Client {
+                http: reqwest::Client::new(),
+                url: format!("http://127.0.0.1:{port}"),
+                key: "k".into(),
+                up_pid,
+            };
+            async move {
+                let req = c.http.get(format!("{}/v1/health", c.url));
+                format!("{:#}", c.send(req).await.expect_err("nothing listens"))
+            }
+        };
+        assert_eq!(running_pid(&p), None);
+        let down = ask(running_pid(&p)).await;
+        assert!(
+            down.contains("the daemon is not running at") && down.contains("`ooz up`"),
+            "{down}"
+        );
+        let _lock = lock_pid_file(&p).unwrap();
+        let pid = running_pid(&p).expect("the pid file is held");
+        assert_eq!(pid, std::process::id() as i32);
+        let silent = ask(Some(pid)).await;
+        assert!(
+            silent.contains(&format!("ooz is up in this project (pid {pid})"))
+                && silent.contains("did not answer")
+                && silent.contains("ooz logs daemon")
+                && !silent.contains("not running"),
+            "{silent}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

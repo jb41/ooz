@@ -82,6 +82,14 @@ enum Cmd {
         force: bool,
     },
     /// Start the daemon and the model proxy
+    #[command(long_about = "Start the daemon and the model proxy.\n\n\
+Both run in this one process: in the foreground until Ctrl-C, or with `-d` in the background (`ooz logs` shows what \
+they say, `ooz status` where they listen, `ooz down` stops them).\n\n\
+Open files: every running session holds about three connections in this process (its machine's to the proxy, the \
+proxy's to the model provider, the bridge's to the daemon). A shell usually allows a program 1024 open files \
+(`ulimit -n`), which is about 270 sessions, so `ooz up` raises its own limit to the most the system lets a program \
+give itself (the hard limit, `ulimit -Hn`), as Go programs do. When even that is less than `[limits] sessions` needs, \
+`ooz up` says so and names the number to raise it to. `ooz logs daemon` shows the limit in its first lines.")]
     Up {
         /// Only these services (daemon, proxy); none = both
         services: Vec<String>,
@@ -662,6 +670,8 @@ pub struct Client {
     pub http: reqwest::Client,
     pub url: String,
     pub key: String,
+    /// The pid of the `ooz up` of this project, when one runs: an unanswered call then says so.
+    up_pid: Option<i32>,
 }
 
 impl Client {
@@ -673,17 +683,30 @@ impl Client {
             http,
             url: p.daemon_url(),
             key: p.project_key()?,
+            up_pid: up::running_pid(p),
         })
     }
 
     pub async fn send(&self, req: reqwest::RequestBuilder) -> Result<Value> {
-        let resp = req.bearer_auth(&self.key).send().await.map_err(|_| {
-            failure!(
-                DaemonDown,
-                "the daemon is not running at {}; start it with `ooz up`\n→ ooz help up",
-                self.url
-            )
-        })?;
+        let resp = req
+            .bearer_auth(&self.key)
+            .send()
+            .await
+            .map_err(|e| match self.up_pid {
+                // Up, but no answer: busy, or out of something (open files). Not the moment to say "start it".
+                Some(pid) => failure!(
+                    DaemonDown,
+                    "ooz is up in this project (pid {pid}), but its daemon did not answer at {}{}; `ooz status` and \
+`ooz logs daemon` show what it is doing\n→ ooz help up",
+                    self.url,
+                    if e.is_timeout() { " in time" } else { "" }
+                ),
+                None => failure!(
+                    DaemonDown,
+                    "the daemon is not running at {}; start it with `ooz up`\n→ ooz help up",
+                    self.url
+                ),
+            })?;
         let status = resp.status();
         let text = resp.text().await?;
         let v: Value = serde_json::from_str(&text).unwrap_or(Value::String(text));

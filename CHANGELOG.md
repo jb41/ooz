@@ -4,6 +4,20 @@ What changed in each release of `ooz` and `ooz-bridge`, newest first, in the for
 [Keep a Changelog](https://keepachangelog.com). `ooz --version` and `ooz version` show which build you run: the
 release, the commit and when it was built. How releases are made: docs/DECISIONS.md, "Versions".
 
+## Unreleased
+
+### Fixed
+
+- `ooz up` raises its own limit of open files to the most the system lets a program give itself (the hard limit),
+  and warns when even that is too little for `[limits] sessions`. It kept the shell's limit, usually 1024, and every
+  running session holds about three connections in that process: with 400 sessions the daemon and the proxy stopped
+  answering (`ooz ps` took 10 to 30 s or failed, agents worked at half speed) until the limit was raised by hand.
+- A command the daemon does not answer no longer says "the daemon is not running … start it with `ooz up`" when ooz
+  is up in the project: it says that ooz is up (with its pid) and did not answer, and points to `ooz status` and
+  `ooz logs daemon`.
+- A harness ended by a signal got the line "Killed" added to its stderr on machines whose `sh` is dash (Debian and
+  Ubuntu images, the default recipe's among them), since 0.10.0. Its stderr is its own again.
+
 ## 0.10.0 (2026-12-10)
 
 ooz for swarms on servers of your own: the `cube` backend runs machines on a CubeSandbox cluster, and the daemon

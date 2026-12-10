@@ -29,9 +29,14 @@ pub(crate) fn bridge_from(workdir: &str) -> String {
 /// stderr are the command's own; the shell around it writes to no stream (what it would say about a harness killed
 /// by a signal goes nowhere, as before). The report says nothing, reads nothing and gives up after a few seconds
 /// (`ooz-bridge` limits the call).
+///
+/// The harness gets its stderr back from a shell in between (`exec 2>&3`), not from a redirection on its command:
+/// dash, the `sh` of Debian and Ubuntu, applies a command's redirections to itself while it waits for the command,
+/// so with `sh -c … 2>&3` its "Killed" line for a harness ended by a signal went into the harness's stderr.
 fn with_exit_report(command: &str, workdir: Option<&str>) -> String {
     format!(
-        "exec 3>&2 2> /dev/null; sh -c {} 2>&3 3>&-; c=$?; {} exited $c > /dev/null 2>&1 < /dev/null; exit $c",
+        "exec 3>&2 2> /dev/null; sh -c 'exec 2>&3 3>&-; exec sh -c \"$1\"' sh {}; c=$?; \
+         {} exited $c > /dev/null 2>&1 < /dev/null 3>&-; exit $c",
         sh_quote(command),
         bridge_from(workdir.unwrap_or("/"))
     )

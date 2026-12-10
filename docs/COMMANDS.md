@@ -157,23 +157,43 @@ Global options:
 ## ooz up
 
 ```text
-Start the daemon and the model proxy
+Start the daemon and the model proxy.
+
+Both run in this one process: in the foreground until Ctrl-C, or with `-d` in the background (`ooz logs` shows what they say, `ooz status` where they listen, `ooz down` stops them).
+
+Open files: every running session holds about three connections in this process (its machine's to the proxy, the proxy's to the model provider, the bridge's to the daemon). A shell usually allows a program 1024 open files (`ulimit -n`), which is about 270 sessions, so `ooz up` raises its own limit to the most the system lets a program give itself (the hard limit, `ulimit -Hn`), as Go programs do. When even that is less than `[limits] sessions` needs, `ooz up` says so and names the number to raise it to. `ooz logs daemon` shows the limit in its first lines.
 
 Usage: ooz up [OPTIONS] [SERVICES]...
 
 Arguments:
-  [SERVICES]...  Only these services (daemon, proxy); none = both
+  [SERVICES]...
+          Only these services (daemon, proxy); none = both
 
 Options:
-  -d, --detach  Run in the background (logs in .ooz/logs/)
-      --tunnel  Open public addresses for remote machines (on when the default backend is not docker); with -d, return once their names are in DNS (1-3 minutes), since no remote machine starts before that
-  -h, --help    Print help
+  -d, --detach
+          Run in the background (logs in .ooz/logs/)
+
+      --tunnel
+          Open public addresses for remote machines (on when the default backend is not docker); with -d, return once their names are in DNS (1-3 minutes), since no remote machine starts before that
+
+  -h, --help
+          Print help (see a summary with '-h')
 
 Global options:
-  -C <DIR>            Run as if started in DIR
-      --json          Print JSON instead of text
-  -q, --quiet         Print only IDs
-      --color <WHEN>  Color on a terminal: auto (not with NO_COLOR or TERM=dumb), always or never; --json and -q never are [default: auto] [possible values: auto, always, never]
+  -C <DIR>
+          Run as if started in DIR
+
+      --json
+          Print JSON instead of text
+
+  -q, --quiet
+          Print only IDs
+
+      --color <WHEN>
+          Color on a terminal: auto (not with NO_COLOR or TERM=dumb), always or never; --json and -q never are
+          
+          [default: auto]
+          [possible values: auto, always, never]
 ```
 
 ## ooz down

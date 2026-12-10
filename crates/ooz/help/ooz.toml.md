@@ -121,4 +121,6 @@ node, so a node never changes when you edit a file later. To use an edited harne
   `[backends]` again when it meets a backend it does not know, and the CLI sends providers, recipes, harnesses and
   judges with each command. The daemon's own limits are the exception, read at `ooz up`: `[limits] sessions`, and a
   backend's `plugin_processes`, `plugin_idle` and `parallel_starts`.
+- A running session holds about three open files in `ooz up`. It raises its own limit for them when it starts and
+  warns when the system allows too few for `[limits] sessions` (`ooz up --help`).
 - Two projects on one computer need different `[daemon] listen` and `[proxy] listen` ports.

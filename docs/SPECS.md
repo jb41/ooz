@@ -236,6 +236,11 @@ Read where `ooz` runs, never passed into a machine (`OOZ_*` is reserved inside m
 | `OOZ_BRIDGE_DIR` | `ooz up` | a folder with `<arch>/ooz-bridge` for machines; `none` gives machines none (`ooz help backends`) |
 | `OOZ_INSTALL_DIR`, `OOZ_NO_MODIFY_PATH` | the installer | where `curl -fsSL https://ooz.sh/install \| sh` puts `ooz`, and `1` to leave PATH alone |
 
+One limit comes from the system, not from a variable: open files. Each running session holds about three connections
+in the `ooz up` process, so `ooz up` raises its own limit (the soft one, `ulimit -n`, often 1024) to the hard one
+(`ulimit -Hn`) when it starts, and warns when that is less than `[limits] sessions` needs (200 and three for each
+session). `ooz up --help` says more.
+
 ## Who talks to whom
 
 | # | from → to | address | credential |

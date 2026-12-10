@@ -654,3 +654,23 @@ server a machine lands on. Michał chose a separate plugin over more switches in
 - **Checked on 2026-12-10** on two DigitalOcean servers (CubeSandbox 0.8.0, PVM mode): `ooz backend test cube`,
   a real session with a fork through the daemon and tunnels, memory copies, a full node, three plugin processes
   building one template at once, six machines made at once (three and three). docs/SUPPORT.md has the times.
+
+## `ooz up` raises its limit of open files (Michał, 2026-12-10)
+
+400 sessions on ooz 0.10.0 stalled the daemon and the proxy: both run in the `ooz up` process, which had the shell's
+limit of 1024 open files, and held 953 sockets (400 machines' connections to the proxy, 95 to the daemon, about 450
+going out). `ooz ps` took 10 to 30 s or said the daemon was not running, and the agents worked at half speed until
+the limit was raised on the running process (`prlimit`). A week earlier the same run had passed only because the
+daemon was started after `ulimit -n 1048576`, by hand.
+
+- **`ooz up` raises the soft limit to the hard one when it starts,** as Go's runtime does for every Go program.
+  Nobody has to know about `ulimit` to run a few hundred sessions. macOS names a hard limit it then refuses, so
+  smaller ones are tried after it. The plugin processes and cloudflared inherit the limit; nothing in them counts on
+  a low one.
+- **A warning, not a refusal, when the hard limit is too low for `[limits] sessions`** (200 and three for each
+  session; 2.6 were measured): `sessions` is a ceiling that many projects never reach, and the warning names the
+  number to raise the limit to.
+- **"Not running" only when nothing holds the project.** The CLI said "the daemon is not running, start it" for
+  every call that got no answer, which sent the reader the wrong way while the daemon was up and out of files. With
+  `ooz up` holding the project's pid file it now says that ooz is up and did not answer. The error kind stays
+  `daemon_down` (exit 5), so scripts see no change.
