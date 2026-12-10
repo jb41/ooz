@@ -27,9 +27,10 @@ use std::time::{Duration, Instant};
 
 const OOZ: &str = env!("CARGO_BIN_EXE_ooz");
 const COST: f64 = 0.2;
-/// `flows` takes about 250 s on GitHub's 2-core runner (and on Ubuntu 26.04 pinned to 2 cores), so 420 s leaves room
-/// for a slow runner while a deadlock still fails the run in minutes.
-const WATCHDOG: Duration = Duration::from_secs(420);
+/// `flows` took about 250 s on GitHub's 2-core runner (and on Ubuntu 26.04 pinned to 2 cores) before `exit_reports`,
+/// which adds about 35 s (its lost report waits for the daemon's 30 s question), so 450 s leaves room for a slow
+/// runner while a deadlock still fails the run in minutes.
+const WATCHDOG: Duration = Duration::from_secs(450);
 
 fn main() {
     if std::env::args().nth(1).as_deref() == Some("--fake-world") {
@@ -236,6 +237,7 @@ fn flows() {
     quiet_sleep(&p, &n0);
     alarm(&p, &n0);
     doorbell(&p);
+    exit_reports(&p, &n0);
     webhooks(&p);
     forks(&p);
     graph_reads(&p);
@@ -2086,6 +2088,158 @@ fn doorbell(p: &Project) {
     );
 }
 
+/// The machine tells the daemon when the harness ends: the harness's command ends with `ooz-bridge exited CODE` where
+/// the machine has a bridge that knows it, and the daemon then asks the plugin about the process every 30 s instead of
+/// every 1.5 s. A report ends the session at once, with the exit code the plugin answers; a report that never comes is
+/// made up for by the next question; a report while the harness still runs ends nothing; a machine without a bridge
+/// runs the command as it is and is asked every 1.5 s.
+fn exit_reports(p: &Project, n0: &str) {
+    // A machine with the bridge: the native one, the fake world runs on this computer.
+    let file = format!("{}:/opt/ooz/bin/ooz-bridge", native_bridge().display());
+    p.json(&[
+        "create",
+        "--image",
+        "fake-image",
+        "--command",
+        "sh -c \"$OOZ_TASK\"",
+        "--file",
+        &file,
+        "--label",
+        "reporter",
+    ]);
+    let start = |from: &str, task: &str| -> String {
+        p.ok(&["fork", from, "--task", task, "-d", "-q"])
+            .trim()
+            .to_string()
+    };
+    let reported = start("reporter", "echo out; echo err >&2; sleep 9; exit 7");
+    // Its bridge is gone when the harness ends, so nothing is reported.
+    let lost = start("reporter", "rm ../opt/ooz/bin/ooz-bridge; sleep 3; exit 5");
+    // The agent sends a report of its own while its harness runs.
+    let early = start(
+        "reporter",
+        "../opt/ooz/bin/ooz-bridge exited 0; sleep 9; exit 4",
+    );
+    let plain = start(n0, "sleep 9; exit 7");
+    let res = p.json(&["wait", &reported, &lost, &early, &plain]);
+    let row = |s: &str| -> Value {
+        res.as_array()
+            .into_iter()
+            .flatten()
+            .find(|r| r["session"] == s)
+            .cloned()
+            .unwrap_or_else(|| panic!("no result for {s}: {res}"))
+    };
+    let asked = |s: &str| -> usize {
+        let m = p.json(&["show", s])["start"]["sandbox"]
+            .as_str()
+            .unwrap_or("?")
+            .to_string();
+        std::fs::read_to_string(p.root.join(".fake-world/proc-status.log"))
+            .unwrap_or_default()
+            .lines()
+            .filter(|l| *l == m)
+            .count()
+    };
+    let log = std::fs::read_to_string(p.root.join(".ooz/logs/daemon.log")).unwrap_or_default();
+    let said =
+        |s: &str, what: &str| log.contains(&format!("session {}: {what}", &s[s.len() - 6..]));
+    let facts = |s: &str| {
+        let r = row(s);
+        (
+            r["reason"].as_str().unwrap_or("").to_string(),
+            r["exit_code"].as_i64().unwrap_or(-1),
+            r["seconds"].as_u64().unwrap_or(0),
+            asked(s),
+        )
+    };
+
+    // Reported: over when the harness is (9 s), long before the next question (30 s); asked at the first tick and
+    // once for the exit code (again only when that question came before the process was gone).
+    let (reason, code, seconds, n) = facts(&reported);
+    assert_eq!((reason.as_str(), code), ("exit", 7), "{}", row(&reported));
+    assert!(
+        (9..20).contains(&seconds),
+        "reported: ended after {seconds} s"
+    );
+    assert!((2..=4).contains(&n), "reported: asked {n} times");
+    assert!(
+        said(&reported, "the machine reports the harness's end")
+            && said(
+                &reported,
+                "its machine reports that the harness ended (exit 7)"
+            ),
+        "{}",
+        p.log_tail()
+    );
+    // The report leaves the harness's output as it is: nothing added to its stdout or stderr.
+    let stop = p.json(&["show", row(&reported)["node"].as_str().unwrap_or("")])["made_by"]["stop"]
+        ["data"]
+        .clone();
+    let blob = |k: &str| p.ok(&["cat", stop[k].as_str().unwrap_or("")]);
+    assert_eq!(
+        (blob("stdout"), blob("stderr")),
+        ("out\n".to_string(), "err\n".to_string())
+    );
+
+    // No report: the next question finds the end, 30 s after the first one.
+    let (reason, code, seconds, n) = facts(&lost);
+    assert_eq!((reason.as_str(), code), ("exit", 5), "{}", row(&lost));
+    assert!((20..60).contains(&seconds), "lost: ended after {seconds} s");
+    assert!((2..=3).contains(&n), "lost: asked {n} times");
+    assert!(
+        said(
+            &lost,
+            "the harness's end was found by asking the machine; no report of it came"
+        ),
+        "{}",
+        p.log_tail()
+    );
+
+    // A report while the harness runs: the plugin says it still runs, so the report is dropped after a few questions
+    // and the session ends when the harness does, with the harness's exit code.
+    let (reason, code, seconds, _) = facts(&early);
+    assert_eq!((reason.as_str(), code), ("exit", 4), "{}", row(&early));
+    assert!(
+        (9..20).contains(&seconds),
+        "early report: ended after {seconds} s"
+    );
+    assert!(
+        said(
+            &early,
+            "a report said the harness ended (exit 0), but its process still runs after 6 checks; the report is \
+             dropped"
+        ),
+        "{}",
+        p.log_tail()
+    );
+
+    // No bridge: the command as it is, asked at every tick.
+    let (reason, code, seconds, n) = facts(&plain);
+    assert_eq!((reason.as_str(), code), ("exit", 7), "{}", row(&plain));
+    assert!(
+        (9..20).contains(&seconds),
+        "no bridge: ended after {seconds} s"
+    );
+    assert!(n >= 5, "no bridge: asked {n} times");
+    assert!(
+        said(
+            &plain,
+            "no ooz-bridge in this machine that reports the harness's end"
+        ),
+        "{}",
+        p.log_tail()
+    );
+    println!(
+        "ok   exit reports: a report ends the session at once (asked {} times in 9 s, without a bridge {} times); \
+         a lost report is made up for by the next question ({seconds_lost} s); a report while the harness runs ends \
+         nothing",
+        asked(&reported),
+        asked(&plain),
+        seconds_lost = row(&lost)["seconds"]
+    );
+}
+
 /// POST a body to a URL with curl: (HTTP status, response body).
 fn curl(url: &str, body: &str, json_type: bool) -> (u16, Value) {
     let mut c = Command::new("curl");
@@ -3195,6 +3349,31 @@ fn docker_smoke() {
     assert_eq!(r[0]["reason"], "exit", "{r}");
     assert_eq!(images(), before, "--rm makes no image");
     println!("ok   docker rm: the snapshot's image is deleted; --rm makes none");
+    if relay {
+        // The machine reports the harness's end: the session is over when the harness is (5 s), not at the daemon's
+        // next question (30 s), with the harness's exit code.
+        let r = p.json(&["fork", "base", "--rm", "--task", "sleep 5; exit 7"]);
+        let seconds = r[0]["seconds"].as_u64().unwrap_or(0);
+        assert_eq!(
+            (r[0]["reason"].as_str(), r[0]["exit_code"].as_i64()),
+            (Some("exit"), Some(7)),
+            "{r}"
+        );
+        assert!((5..20).contains(&seconds), "ended after {seconds} s");
+        let s = r[0]["session"].as_str().unwrap_or("");
+        let log = std::fs::read_to_string(p.root.join(".ooz/logs/daemon.log")).unwrap_or_default();
+        assert!(
+            log.contains(&format!(
+                "session {}: its machine reports that the harness ended (exit 7)",
+                &s[s.len().saturating_sub(6)..]
+            )),
+            "{}",
+            p.log_tail()
+        );
+        println!(
+            "ok   docker exit report: ooz-bridge exited ends the session when the harness does ({seconds} s), exit code 7"
+        );
+    }
     let o = p.run(&["sleep", stop.trim(), "--json"]);
     let e: Value = serde_json::from_slice(&o.stderr).unwrap_or_default();
     assert!(
@@ -3985,6 +4164,14 @@ mod fake_world {
             }
             "proc_status" => {
                 let root = machine(base, p)?;
+                // Every question is noted, one line with the machine, for `exit_reports`: how often the daemon asks.
+                if let Ok(mut log) = std::fs::OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open(base.join("proc-status.log"))
+                {
+                    let _ = writeln!(log, "{}", p["live"].as_str().unwrap_or(""));
+                }
                 let b = at(&root, "/var/lib/ooz/proc").join(p["proc"].as_str().unwrap_or(""));
                 let exit = std::fs::read_to_string(b.with_extension("exit")).unwrap_or_default();
                 if let Ok(code) = exit.trim().parse::<i64>() {

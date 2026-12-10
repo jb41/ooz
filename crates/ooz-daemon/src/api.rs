@@ -59,6 +59,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/v1/bridge/inbox", get(bridge_inbox))
         .route("/v1/bridge/post", post(bridge_post))
         .route("/v1/bridge/sleep", post(bridge_sleep))
+        .route("/v1/bridge/exited", post(bridge_exited))
         .route("/v1/bridge/deliver", get(bridge_deliver))
         .route("/v1/bridge/fork", post(bridge_fork))
         .route("/v1/bridge/lineage", get(bridge_lineage))
@@ -1324,6 +1325,24 @@ async fn bridge_sleep(State(app): S, h: HeaderMap, b: Bytes) -> ApiResult<Json<V
         "until": until.map(alarm::rfc3339),
         "until_unix": until.map(|t| t.timestamp()),
     })))
+}
+
+#[derive(Deserialize)]
+struct ExitedReq {
+    exit_code: i64,
+}
+
+/// `ooz-bridge exited CODE`, which the harness's command runs when the harness ends: the session's watch loop asks
+/// the plugin about the process now instead of at its next poll, and ends the session with the exit code the plugin
+/// answers. A report while the process still runs changes nothing.
+async fn bridge_exited(State(app): S, h: HeaderMap, b: Bytes) -> ApiResult<Json<Value>> {
+    let sid = app.session_of(&h)?;
+    let req: ExitedReq = body(&b)?;
+    let mut live = app.live.lock().unwrap_or_else(|e| e.into_inner());
+    let l = live.get_mut(&sid).ok_or_else(ApiError::unauthorized)?;
+    l.exit_reported = Some(req.exit_code);
+    l.nudge.notify_one();
+    Ok(Json(json!({"session": sid, "exit_code": req.exit_code})))
 }
 
 pub(crate) async fn bridge_whoami(State(app): S, h: HeaderMap) -> ApiResult<Json<Value>> {

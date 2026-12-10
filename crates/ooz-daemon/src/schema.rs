@@ -380,6 +380,9 @@ pub fn ops() -> Vec<Op> {
         op("POST", "/v1/bridge/sleep", "bridge_sleep", Session, "Sleep with your memory until a time or your next scheduled job (`ooz-bridge sleep`)")
             .body(object(&[("until", s("RFC 3339 time or a duration (90m, 2h)"), false)]))
             .returns("{sleeping, wakes}"),
+        op("POST", "/v1/bridge/exited", "bridge_exited", Session, "The harness ended: the daemon asks the machine now instead of at its next poll (`ooz-bridge exited`, run by the harness's command, not by agents)")
+            .body(object(&[("exit_code", int("the harness's exit code"), true)]))
+            .returns("{session, exit_code}"),
         op("GET", "/v1/bridge/deliver", "bridge_deliver", Session, "The messages to hand to the harness's channel, and its deliver command (`ooz-bridge deliver`)")
             .params(vec![query_req("ids", "string", "message IDs, comma-separated")])
             .returns("{deliver, messages: [...]}"),

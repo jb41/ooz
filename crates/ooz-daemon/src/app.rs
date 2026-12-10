@@ -168,6 +168,13 @@ pub struct Live {
     pub delivering: u32,
     /// The harness process the daemon watches (set when watching starts).
     pub proc: Option<String>,
+    /// The harness's command ends with `ooz-bridge exited`: the machine reports the harness's end, so the watch loop
+    /// asks the plugin about the process only now and then (`ops::POLL_FALLBACK`) instead of at every tick.
+    pub reports_exit: bool,
+    /// The exit code such a report named, until the watch loop takes it and confirms it with `proc_status`.
+    pub exit_reported: Option<i64>,
+    /// Ends the watch loop's wait between two ticks: a report came.
+    pub nudge: Arc<tokio::sync::Notify>,
     /// `ooz-bridge cat` calls in the last minute, and whether one runs now.
     pub reads: Vec<Instant>,
     pub reading: bool,

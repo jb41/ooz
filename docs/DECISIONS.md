@@ -586,3 +586,33 @@ What follows from it, and was left that way:
 - A long `exec` (a setup step, a judge) holds a process for as long as it runs, and with all of them busy the short
   calls of running sessions wait too. The daemon's log says when calls wait more than a second, at most twice a
   minute, with the key to raise.
+
+## The machine reports the harness's end; the daemon asks rarely (Michał, 2026-12-10)
+
+The daemon found a harness's end by asking: for every running session, every 1.5 s, one `proc_status`, a plugin call
+that runs a command in the machine (on a remote backend, a call to the provider's API). 400 sessions made about 270
+such calls a second; 10,000 would make about 6,700. So the direction turns around:
+
+- **The machine reports.** The daemon runs the harness's command as `sh -c '<command>'` with `ooz-bridge exited CODE`
+  after it, which posts the exit code to the daemon with the session's token (`POST /v1/bridge/exited`). The whole
+  command ends with the harness's exit code, and the report adds nothing to the harness's output. `exited` is Docker's
+  name for that container state; like `relay` and `deliver` it is the daemon's command, absent from
+  `ooz-bridge --help` and the skill.
+- **`proc_status` stays the truth.** A report only makes the watch loop ask at once; the session ends with the exit
+  code the plugin answers. So a report from anything else that holds the session token (the agent, a process left by
+  an earlier harness) ends nothing: the process still runs, and after a few more questions the report is dropped
+  (a real one comes a moment before the process is gone, hence more than one question). After three dropped reports
+  a session's reports are no longer heeded, so calling `ooz-bridge exited` in a loop costs no plugin calls.
+- **A slow fallback instead of none:** `proc_status` at the session's start and every 30 s (`POLL_FALLBACK` in
+  ops.rs), for a machine that died or could not report. 10,000 sessions then make about 330 calls a second, 20 times
+  fewer, and a lost report costs at most half a minute of a machine. A question that fails is asked again 1.5 s
+  later, and five failures in a row still end the session as `lost`: a dead machine is noticed within about 36 s
+  (was 8 s).
+- **Only where the machine can report.** At each session's start the daemon asks the machine's bridge whether it
+  knows `exited` (`ooz-bridge exited 0 --dry-run`, in the call that waits for the relay, so it costs no plugin call).
+  Where it does not (no bridge, `OOZ_BRIDGE_DIR=none`, one from an older ooz), the harness's command runs as it
+  always did and the daemon asks every 1.5 s: nothing gets slower. The check is of the bridge, not of the relay: a
+  report does not go through the relay. A node that holds memory (`data.reports_exit`) and the note in the machine
+  (`/run/ooz/harness`) keep the answer for the session that wakes it and for a daemon that restarts.
+- **The rest of the loop keeps its pace:** stop and sleep requests, the limits and the quiet check are looked at
+  every 1.5 s; they read the daemon's own memory, not the machine.

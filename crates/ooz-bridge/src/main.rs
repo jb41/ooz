@@ -37,6 +37,8 @@ impl From<&str> for Fail {
 }
 
 const CURSORS: &str = "/var/lib/ooz/cursors.json";
+/// How long `ooz-bridge exited` waits for the daemon, name lookup and connection included.
+const EXITED_TIMEOUT: Duration = Duration::from_secs(5);
 
 struct Ctx {
     url: String,
@@ -246,6 +248,45 @@ fn run(mut args: Vec<String>) -> Result<(), Fail> {
             json: json_out,
         };
         return deliver::run(&ctx, &ids);
+    }
+    // The end of the harness, told to the daemon: the daemon runs `ooz-bridge exited CODE` after the harness's command
+    // (not an agent's tool, so not in --help). The name is Docker's container state `exited`; `--dry-run` as in git
+    // and cargo.
+    if args.first().is_some_and(|a| a == "exited") {
+        let dry_run = flag(&mut args, "--dry-run");
+        let code = match &args[1..] {
+            [code] => code.parse::<i64>().ok(),
+            _ => None,
+        };
+        let Some(code) = code else {
+            return Err(fail(
+                ErrorKind::Usage,
+                "usage: ooz-bridge exited CODE [--dry-run]",
+            ));
+        };
+        // The daemon's check that this bridge knows the command: nothing is sent.
+        if dry_run {
+            return Ok(());
+        }
+        let (url, token) = session()?;
+        // The machine waits for this call before the harness's command ends, so it gives up soon: the daemon finds
+        // the end by itself a little later.
+        let ctx = Ctx {
+            url,
+            token,
+            agent: ureq::Agent::config_builder()
+                .http_status_as_error(false)
+                .timeout_global(Some(EXITED_TIMEOUT))
+                .build()
+                .into(),
+            json: json_out,
+        };
+        ctx.call(
+            "POST",
+            "/v1/bridge/exited",
+            Some(json!({"exit_code": code})),
+        )?;
+        return Ok(());
     }
     // The older spelling `msg post` / `msg read` still works.
     if args.first().is_some_and(|a| a == "msg")

@@ -121,6 +121,13 @@ differs. It is the model relay that puts the current session token on every call
 wake), the agent's commands (notes, graph reads, fork, sleep) and the deliveries to a harness that keeps running. A
 machine without it half-works, so `ooz create` refuses (exit 4) when there is none for the machine's CPU.
 
+It also tells the daemon when the harness ends. The daemon runs the harness's command with `ooz-bridge exited CODE`
+after it (the name is Docker's container state `exited`; the daemon's command, not one for agents), so a session ends
+the moment its harness does, and the daemon asks the plugin about the process (`proc_status`, a command in the
+machine) only every 30 s, for a machine that died or could not report. The exit code is still the one `proc_status`
+answers: the report only makes the daemon ask at once. A machine whose bridge does not know `exited` (it has none, or
+one from an older ooz) runs the harness's command as it is and is asked every 1.5 s, as all machines were.
+
 Where the daemon takes it from, first match:
 
 | source | when |
@@ -179,6 +186,9 @@ Rules:
 - `exec` returns a non-zero exit as a result, not an error; errors are for the call itself failing.
 - `spawn` starts the harness in the background. Write its output and exit code to files in the machine,
   `/var/lib/ooz/proc/<proc>.{out,err,exit}`, so they survive a disk freeze and look the same at every provider.
+- `proc_status` says when the harness has ended and with which exit code. Where the machine reports the end itself
+  (`ooz-bridge exited`, above) it is called at the session's start, when a report comes and every 30 s; elsewhere
+  every 1.5 s. Five failed calls in a row end the session as `lost`.
 - `freeze` with `holds: ["disk"]` saves the disk; the machine may keep running (the daemon destroys it next). Answer
   -32002 for `"ram"` unless the provider can snapshot memory. When it can in general but not this machine, save the
   disk and answer `holds: ["disk"]`: the daemon then stops the session instead of putting it to sleep. `keep: true`

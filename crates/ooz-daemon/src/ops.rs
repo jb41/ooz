@@ -15,6 +15,28 @@ use std::time::{Duration, Instant};
 
 const BRIDGE_PATH: &str = "/opt/ooz/bin/ooz-bridge";
 
+/// `ooz-bridge` as a command that runs in `workdir`: a path relative to it, so the same command works in worlds that
+/// map the machine's root (there `/opt` is this computer's).
+pub(crate) fn bridge_from(workdir: &str) -> String {
+    let up = "../".repeat(workdir.split('/').filter(|c| !c.is_empty()).count());
+    format!("{up}{}", BRIDGE_PATH.trim_start_matches('/'))
+}
+
+/// The harness's command with the report of its end after it: when the harness ends, `ooz-bridge exited CODE` tells
+/// the daemon, which then looks at once instead of at its next poll. The harness runs in its own `sh -c`, as the
+/// plugins run a command, so nothing in it (an `exit`, an `exec`, a comment at the end) reaches the report; the whole
+/// command ends with the harness's exit code, which is what `proc_status` answers. The harness's stdin, stdout and
+/// stderr are the command's own; the shell around it writes to no stream (what it would say about a harness killed
+/// by a signal goes nowhere, as before). The report says nothing, reads nothing and gives up after a few seconds
+/// (`ooz-bridge` limits the call).
+fn with_exit_report(command: &str, workdir: Option<&str>) -> String {
+    format!(
+        "exec 3>&2 2> /dev/null; sh -c {} 2>&3 3>&-; c=$?; {} exited $c > /dev/null 2>&1 < /dev/null; exit $c",
+        sh_quote(command),
+        bridge_from(workdir.unwrap_or("/"))
+    )
+}
+
 #[derive(Deserialize)]
 pub struct WorldSpec {
     pub backend: String,
@@ -622,7 +644,7 @@ async fn copy_live(
     labels: Vec<Option<String>>,
     mut slots: Vec<Slot>,
 ) -> ApiResult<(String, Vec<Value>, Vec<String>)> {
-    let (sandbox, from_id, heads, relay, limits, proc) = {
+    let (sandbox, from_id, heads, relay, reports_exit, limits, proc) = {
         let live = app.live.lock().unwrap_or_else(|e| e.into_inner());
         let l = live
             .get(sid)
@@ -632,6 +654,7 @@ async fn copy_live(
             l.node.clone(),
             l.conv.heads.clone(),
             l.relay,
+            l.reports_exit,
             l.limits.clone(),
             l.proc.clone(),
         )
@@ -668,7 +691,9 @@ async fn copy_live(
             recipe: world.recipe.clone(),
         }),
         // `token_id`: the original's token from here on, for a daemon that restarts while it runs.
-        data: obj(json!({"proc": proc, "relay": relay, "live_fork": true, "token_id": token_id})),
+        data: obj(json!({
+            "proc": proc, "relay": relay, "reports_exit": reports_exit, "live_fork": true, "token_id": token_id,
+        })),
     };
     // The copies' labels are claimed before they point at the node, so no message wakes a copy that is starting.
     let mut claims = labels
@@ -724,12 +749,19 @@ async fn copy_live(
 
 const SESSION_FILE: &str = "/run/ooz/session.json";
 /// The harness's process ID in the machine, for a daemon that restarts while it runs: every `spawn` (the relay, each
-/// `ooz-bridge deliver`) leaves an output file, so the newest one is not always the harness.
+/// `ooz-bridge deliver`) leaves an output file, so the newest one is not always the harness. A second line,
+/// [`REPORTS_EXIT`], when the harness's command reports its end: that daemon then asks as seldom as this one.
 const HARNESS_FILE: &str = "/run/ooz/harness";
+const REPORTS_EXIT: &str = "reports-exit";
 
-async fn note_harness(pool: &Pool, sandbox: &str, sid: &str, proc: &str) {
+async fn note_harness(pool: &Pool, sandbox: &str, sid: &str, proc: &str, reports_exit: bool) {
+    let note = if reports_exit {
+        format!("{proc}\n{REPORTS_EXIT}\n")
+    } else {
+        proc.to_string()
+    };
     if let Err(e) = pool
-        .write(sandbox, HARNESS_FILE, proc.as_bytes(), Some("644"))
+        .write(sandbox, HARNESS_FILE, note.as_bytes(), Some("644"))
         .await
     {
         tracing::warn!(
@@ -1462,6 +1494,9 @@ pub(crate) async fn start_session(
             wake_at: None,
             delivering: 0,
             proc: None,
+            reports_exit: false,
+            exit_reported: None,
+            nudge: Arc::new(tokio::sync::Notify::new()),
             reads: Vec::new(),
             reading: false,
             agent: opts.advance.clone(),
@@ -1544,6 +1579,12 @@ async fn resume(
         .get("relay")
         .and_then(Value::as_bool)
         .unwrap_or(false);
+    // The command that runs is the one the harness was started with: it reports its end when that one did.
+    let reports_exit = node
+        .data
+        .get("reports_exit")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
     let (daemon_url, proxy_url) = app.machine_urls(&world.backend).await?;
     // `trigger` tells a waiting `ooz-bridge sleep` why it woke.
     let session_json = json!({
@@ -1561,7 +1602,7 @@ async fn resume(
         let (bytes, mode) = file_bytes(app, v)?;
         pool.write(sandbox, path, &bytes, mode.as_deref()).await?;
     }
-    note_harness(pool, sandbox, sid, &proc).await;
+    note_harness(pool, sandbox, sid, &proc, reports_exit).await;
     if let Some(l) = app
         .live
         .lock()
@@ -1569,6 +1610,7 @@ async fn resume(
         .get_mut(sid)
     {
         l.relay = relay;
+        l.reports_exit = reports_exit;
     }
     tracing::info!(
         "session {}: woke node {}: the harness (proc {proc}) continues where it slept{}",
@@ -1641,9 +1683,28 @@ async fn refresh_bridge(app: &App, pool: &Pool, sandbox: &str, sid: &str) {
     }
 }
 
-async fn start_relay(pool: &Pool, sandbox: &str, sid: &str) -> bool {
+/// What the machine's `ooz-bridge` does for a session.
+struct Bridge {
+    /// The model relay runs.
+    relay: bool,
+    /// It knows `exited`, so the harness's command can report its end (`with_exit_report`).
+    reports_exit: bool,
+}
+
+/// What the check below prints when the machine's `ooz-bridge` knows `exited`.
+const KNOWS_EXITED: &str = "ooz-bridge-knows-exited";
+
+/// Start the relay and wait until it listens; the same call asks the machine's `ooz-bridge` whether it knows `exited`
+/// (one from an older ooz does not, and a machine may have none). That check runs the bridge by a path relative to
+/// `/`, like the other probes, so it also works in worlds that map the machine's root; the relay does not run there
+/// (its port would be this computer's), hence its absolute path.
+async fn start_bridge(pool: &Pool, sandbox: &str, sid: &str) -> Bridge {
     let sl = short_id(sid);
     let no_env = json!({});
+    let none = Bridge {
+        relay: false,
+        reports_exit: false,
+    };
     if let Err(e) = pool
         .spawn(
             sandbox,
@@ -1657,39 +1718,46 @@ async fn start_relay(pool: &Pool, sandbox: &str, sid: &str) -> bool {
         tracing::info!(
             "session {sl}: no model relay ({e}); the harness talks to the proxy directly"
         );
-        return false;
+        return none;
     }
     match pool
         .exec(
             sandbox,
-            &format!("{BRIDGE_PATH} relay --wait"),
+            &format!(
+                "{} exited 0 --dry-run > /dev/null 2>&1 && echo {KNOWS_EXITED}; {BRIDGE_PATH} relay --wait",
+                bridge_from("/")
+            ),
             &no_env,
             Some("/"),
             30,
         )
         .await
     {
-        Ok(r) if r.exit == 0 => {
-            tracing::info!("session {sl}: model relay up on {RELAY_URL}");
-            true
-        }
         Ok(r) => {
-            tracing::info!(
-                "session {sl}: no model relay in this machine ({}); the harness talks to the proxy directly",
-                r.stderr
-                    .trim()
-                    .lines()
-                    .last()
-                    .unwrap_or("exit code ")
-                    .trim()
-            );
-            false
+            let relay = r.exit == 0;
+            if relay {
+                tracing::info!("session {sl}: model relay up on {RELAY_URL}");
+            } else {
+                tracing::info!(
+                    "session {sl}: no model relay in this machine ({}); the harness talks to the proxy directly",
+                    r.stderr
+                        .trim()
+                        .lines()
+                        .last()
+                        .unwrap_or("exit code ")
+                        .trim()
+                );
+            }
+            Bridge {
+                relay,
+                reports_exit: r.stdout.lines().any(|l| l.trim() == KNOWS_EXITED),
+            }
         }
         Err(e) => {
             tracing::info!(
                 "session {sl}: no model relay ({e}); the harness talks to the proxy directly"
             );
-            false
+            none
         }
     }
 }
@@ -1741,7 +1809,10 @@ async fn launch(
     )
     .await?;
     refresh_bridge(app, pool, sandbox, sid).await;
-    let relay = start_relay(pool, sandbox, sid).await;
+    let Bridge {
+        relay,
+        reports_exit,
+    } = start_bridge(pool, sandbox, sid).await;
     // The daemon's MCP endpoint, for a harness that asks for it: through the relay (it puts the current token on every
     // call, so it survives a wake), else the daemon itself with the token in the harness's own header.
     if node.harness.mcp {
@@ -1815,16 +1886,45 @@ async fn launch(
         .workdir
         .as_deref()
         .or_else(|| world.recipe.get("workdir").and_then(Value::as_str));
+    // A machine whose bridge cannot report runs the harness's command as it is, and is asked at every tick.
+    let command = if reports_exit {
+        with_exit_report(&node.harness.command, workdir)
+    } else {
+        node.harness.command.clone()
+    };
     let proc = pool
         .spawn(
             sandbox,
-            &node.harness.command,
+            &command,
             &Value::Object(env),
             workdir,
             opts.stdin.as_deref(),
         )
         .await?;
-    note_harness(pool, sandbox, sid, &proc).await;
+    note_harness(pool, sandbox, sid, &proc, reports_exit).await;
+    if let Some(l) = app
+        .live
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get_mut(sid)
+    {
+        l.reports_exit = reports_exit;
+    }
+    tracing::info!(
+        "session {}: {}",
+        short_id(sid),
+        if reports_exit {
+            format!(
+                "the machine reports the harness's end (ooz-bridge exited); the daemon also asks every {}s",
+                POLL_FALLBACK.as_secs()
+            )
+        } else {
+            format!(
+                "no ooz-bridge in this machine that reports the harness's end; the daemon asks every {:.1}s",
+                TICK.as_secs_f64()
+            )
+        }
+    );
     Ok(proc)
 }
 
@@ -1915,6 +2015,26 @@ impl Quiet {
     }
 }
 
+/// How often the watch loop looks at a session: stop and sleep requests, its limits, the quiet check. A machine
+/// that cannot report its harness's end is also asked about the process this often.
+const TICK: Duration = Duration::from_millis(1500);
+
+/// How often the watch loop asks the plugin whether the harness has ended (`proc_status`, a command in the machine)
+/// when the machine reports the end itself (`with_exit_report`): the fallback for a machine that died or could not
+/// report. At 1.5 s, 400 sessions made about 270 plugin calls a second.
+const POLL_FALLBACK: Duration = Duration::from_secs(30);
+
+/// A report comes a moment before the process is gone: `ooz-bridge exited` runs at the end of the harness's command,
+/// and the plugin notes the exit code after that command. So a `proc_status` that still says "running" after a report
+/// is asked again after these pauses (together longer than `ooz-bridge exited` waits for its answer); then the report
+/// is dropped, it was not the harness's end, and the fallback goes on.
+const CONFIRM_PAUSES_MS: [u64; 5] = [100, 300, 1000, 2000, 4000];
+
+/// After this many dropped reports a session's reports are no longer heeded: anything that holds the session token
+/// can send one (an agent that found `ooz-bridge exited` and calls it in a loop), and each costs plugin calls. The
+/// fallback still finds the real end.
+const DROPPED_REPORTS_MAX: usize = 3;
+
 async fn monitor(
     app: Arc<App>,
     pool: Arc<Pool>,
@@ -1925,14 +2045,22 @@ async fn monitor(
 ) {
     let sl = short_id(&sid);
     let mut errors = 0;
-    if let Some(l) = app
-        .live
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .get_mut(&sid)
-    {
-        l.proc = Some(proc.clone());
-    }
+    let (reports_exit, nudge) = {
+        let mut live = app.live.lock().unwrap_or_else(|e| e.into_inner());
+        match live.get_mut(&sid) {
+            Some(l) => {
+                l.proc = Some(proc.clone());
+                (l.reports_exit, l.nudge.clone())
+            }
+            None => return,
+        }
+    };
+    // When the plugin was last asked about the harness process (never yet: the first tick asks, which also finds a
+    // harness that ended before this loop could hear its report).
+    let mut asked: Option<Instant> = None;
+    // A report being confirmed: the exit code it named and how often the plugin has said "still running" since.
+    let mut report: Option<(i64, usize)> = None;
+    let mut dropped_reports = 0;
     // A harness that keeps running (`sleep_after`) sleeps with its memory when it is quiet, and its time and budget
     // limits put it to sleep instead of stopping it, on backends that keep memory.
     let quiet_after = node.harness.sleep_after_s;
@@ -1947,20 +2075,43 @@ async fn monitor(
     let max_awake = if can_sleep { max_awake_s(&node) } else { None };
     let mut quiet = Quiet::default();
     let (exit, reason, error) = loop {
-        tokio::time::sleep(Duration::from_millis(1500)).await;
+        // A tick, cut short by a report; while a report is being confirmed, only the pause before the next question.
+        let pause = match report {
+            Some((_, said_running)) if said_running > 0 => {
+                Duration::from_millis(CONFIRM_PAUSES_MS[said_running - 1])
+            }
+            _ => TICK,
+        };
+        tokio::select! {
+            _ = tokio::time::sleep(pause) => {}
+            _ = nudge.notified() => {}
+        }
         let (elapsed, timeout_s, stop, sleep, budget_over, inflight, idle_for, delivering) = {
-            let live = app.live.lock().unwrap_or_else(|e| e.into_inner());
-            match live.get(&sid) {
-                Some(l) => (
-                    l.started.elapsed().as_secs(),
-                    l.limits.timeout_s,
-                    l.stop_requested,
-                    l.sleep_requested,
-                    l.limits.spent(l.spent_usd, l.calls),
-                    l.inflight,
-                    l.last_activity.elapsed(),
-                    l.delivering,
-                ),
+            let mut live = app.live.lock().unwrap_or_else(|e| e.into_inner());
+            match live.get_mut(&sid) {
+                Some(l) => {
+                    // A report that came since the last look is confirmed below; one that comes while another is
+                    // being confirmed says nothing new.
+                    if let Some(code) = l.exit_reported.take()
+                        && report.is_none()
+                        && dropped_reports < DROPPED_REPORTS_MAX
+                    {
+                        tracing::info!(
+                            "session {sl}: its machine reports that the harness ended (exit {code})"
+                        );
+                        report = Some((code, 0));
+                    }
+                    (
+                        l.started.elapsed().as_secs(),
+                        l.limits.timeout_s,
+                        l.stop_requested,
+                        l.sleep_requested,
+                        l.limits.spent(l.spent_usd, l.calls),
+                        l.inflight,
+                        l.last_activity.elapsed(),
+                        l.delivering,
+                    )
+                }
                 None => return,
             }
         };
@@ -2068,6 +2219,16 @@ async fn monitor(
                 break (None, StopReason::Sleep, None);
             }
         }
+        // Has the harness ended? A machine that reports its end is asked when it has just reported, when the last
+        // question failed (a machine that is gone is lost after five in a row, as before) and every `POLL_FALLBACK`;
+        // any other machine at every tick.
+        let ask = !reports_exit
+            || report.is_some()
+            || errors > 0
+            || asked.is_none_or(|t| t.elapsed() >= POLL_FALLBACK);
+        if !ask {
+            continue;
+        }
         let sandbox = app
             .live
             .lock()
@@ -2075,8 +2236,15 @@ async fn monitor(
             .get(&sid)
             .map(|l| l.sandbox.clone())
             .unwrap_or_default();
-        match pool.proc_status(&sandbox, &proc).await {
+        let status = pool.proc_status(&sandbox, &proc).await;
+        asked = Some(Instant::now());
+        match status {
             Ok(Some(code)) => {
+                if reports_exit && report.is_none() {
+                    tracing::info!(
+                        "session {sl}: the harness's end was found by asking the machine; no report of it came"
+                    );
+                }
                 let reason = if budget_over {
                     StopReason::Limit
                 } else {
@@ -2084,7 +2252,29 @@ async fn monitor(
                 };
                 break (Some(code), reason, None);
             }
-            Ok(None) => errors = 0,
+            Ok(None) => {
+                errors = 0;
+                report = match report {
+                    Some((code, said_running)) if said_running < CONFIRM_PAUSES_MS.len() => {
+                        Some((code, said_running + 1))
+                    }
+                    Some((code, said_running)) => {
+                        dropped_reports += 1;
+                        tracing::warn!(
+                            "session {sl}: a report said the harness ended (exit {code}), but its process still runs \
+                             after {} checks; the report is dropped{}",
+                            said_running + 1,
+                            if dropped_reports == DROPPED_REPORTS_MAX {
+                                ", and this session's later reports are not heeded"
+                            } else {
+                                ""
+                            }
+                        );
+                        None
+                    }
+                    None => None,
+                };
+            }
             Err(e) => {
                 errors += 1;
                 if errors >= 5 {
@@ -2155,7 +2345,7 @@ async fn finish(
     advance: Option<String>,
 ) {
     set_status(app, sid, "stopping");
-    let Some((sandbox, token, started, heads, spent, calls, backend, relay, rm)) = ({
+    let Some((sandbox, token, started, heads, spent, calls, backend, relay, reports_exit, rm)) = ({
         let live = app.live.lock().unwrap_or_else(|e| e.into_inner());
         live.get(sid).map(|l| {
             (
@@ -2167,6 +2357,7 @@ async fn finish(
                 l.calls,
                 l.backend.clone(),
                 l.relay,
+                l.reports_exit,
                 l.rm,
             )
         })
@@ -2277,13 +2468,15 @@ async fn finish(
     let holds: Vec<String> = frozen.as_ref().map(|(_, h)| h.clone()).unwrap_or_default();
     let mut error = error;
     let with_ram = holds.iter().any(|h| h == "ram");
-    // A node that holds memory records the harness process to keep watching when it wakes, and whether that process
-    // reaches the model through the relay (without it a woken process keeps the old, revoked token).
+    // A node that holds memory records the harness process to keep watching when it wakes, whether that process
+    // reaches the model through the relay (without it a woken process keeps the old, revoked token), and whether its
+    // command reports its end (the session that wakes it then asks as seldom as this one did).
     let mut node_data = Data::new();
     let mut reason = reason;
     if with_ram {
         node_data.insert("proc".into(), json!(proc));
         node_data.insert("relay".into(), json!(relay));
+        node_data.insert("reports_exit".into(), json!(reports_exit));
     } else if reason == StopReason::Sleep {
         reason = StopReason::Killed;
         error = Some(format!(
@@ -2866,6 +3059,10 @@ pub fn register_open_sessions(app: &App) -> Vec<OpenSession> {
                 wake_at: None,
                 delivering: 0,
                 proc: None,
+                // Known once the machine is read (`rescue_open_sessions`).
+                reports_exit: false,
+                exit_reported: None,
+                nudge: Arc::new(tokio::sync::Notify::new()),
                 reads: Vec::new(),
                 reading: false,
                 agent: advance.clone(),
@@ -2921,7 +3118,7 @@ pub async fn rescue_open_sessions(app: Arc<App>, open: Vec<OpenSession>) {
         // Is the machine still there? Find the harness process too: the one noted in the machine at its start; for a
         // machine started before that note, the start node's (a wake), else the newest output file.
         // Relative to `/`, so it also works in worlds that map the machine root.
-        let proc = match pool
+        let (proc, reports_exit) = match pool
             .exec(
                 &sandbox,
                 &format!(
@@ -2935,8 +3132,11 @@ pub async fn rescue_open_sessions(app: Arc<App>, open: Vec<OpenSession>) {
         {
             Ok(r) => {
                 let (noted, newest) = r.stdout.split_once("==").unwrap_or(("", &r.stdout));
-                let noted = noted.trim();
-                if !noted.is_empty() {
+                // The note: the process ID, then whether its command reports its end (`note_harness`).
+                let mut note = noted.lines().map(str::trim).filter(|l| !l.is_empty());
+                let noted = note.next().unwrap_or("");
+                let reports_exit = note.any(|l| l == REPORTS_EXIT);
+                let proc = if !noted.is_empty() {
                     Some(noted.to_string())
                 } else if let Some(p) = holds_ram(&node)
                     .then(|| node.data.get("proc").and_then(Value::as_str))
@@ -2950,7 +3150,8 @@ pub async fn rescue_open_sessions(app: Arc<App>, open: Vec<OpenSession>) {
                         .next()
                         .and_then(|f| f.strip_suffix(".out"))
                         .map(String::from)
-                }
+                };
+                (proc, reports_exit)
             }
             Err(_) => {
                 tracing::info!(
@@ -2987,6 +3188,7 @@ pub async fn rescue_open_sessions(app: Arc<App>, open: Vec<OpenSession>) {
             .get_mut(&sid)
         {
             l.token = token.clone().unwrap_or_default();
+            l.reports_exit = reports_exit;
         }
         match (status, token, proc) {
             (Some(None), Some(token), Some(proc)) => {
@@ -3157,5 +3359,82 @@ mod tests {
             "two quiet intervals in a row"
         );
         assert!(q.cpu_text().starts_with("CPU 0%"), "{}", q.cpu_text());
+    }
+
+    /// The harness's command with the report after it: it ends with the harness's exit code, hands the harness its
+    /// stdin and its output, and calls `ooz-bridge exited CODE` by a path relative to the workdir; whatever the
+    /// harness's command does (`exit`, `exec`, a comment at its end) and whatever the report does (it fails, it
+    /// prints, there is no bridge) changes none of that.
+    #[test]
+    fn exit_report_keeps_the_harness_as_it_is() {
+        use std::io::Write;
+        use std::process::{Command, Stdio};
+        let root = std::env::temp_dir().join(format!("ooz-exit-report-{}", std::process::id()));
+        let work = root.join("work/deep");
+        std::fs::create_dir_all(&work).unwrap();
+        let run = |harness: &str| -> (i32, String, String) {
+            let mut child = Command::new("sh")
+                .arg("-c")
+                .arg(with_exit_report(harness, Some("/work/deep")))
+                .current_dir(&work)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap();
+            child.stdin.take().unwrap().write_all(b"typed\n").unwrap();
+            let o = child.wait_with_output().unwrap();
+            (
+                o.status.code().unwrap_or(-1),
+                String::from_utf8_lossy(&o.stdout).into_owned(),
+                String::from_utf8_lossy(&o.stderr).into_owned(),
+            )
+        };
+        // No bridge in this "machine": the report fails without a word.
+        assert_eq!(
+            run("echo out; echo err >&2; exit 3"),
+            (3, "out\n".into(), "err\n".into())
+        );
+        // A bridge that notes how it was called, prints and fails.
+        let bridge = root.join(BRIDGE_PATH.trim_start_matches('/'));
+        std::fs::create_dir_all(bridge.parent().unwrap()).unwrap();
+        std::fs::write(
+            &bridge,
+            "#!/bin/sh\necho \"$@\" >> \"$(dirname \"$0\")/calls\"; cat; echo noise; echo noise >&2; exit 9\n",
+        )
+        .unwrap();
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&bridge, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let cases = [
+            ("exit 3", 3, ""),
+            ("true # a comment at the end", 0, ""),
+            ("exec sh -c 'exit 7'", 7, ""),
+            ("cat; kill -9 $$", 137, "typed\n"),
+            ("echo 'it'\\''s quoted' \"$0\"", 0, "it's quoted sh\n"),
+            ("cd / && pwd", 0, "/\n"),
+        ];
+        for (harness, code, out) in cases {
+            assert_eq!(
+                run(harness),
+                (code, out.to_string(), String::new()),
+                "{harness}"
+            );
+        }
+        let calls = std::fs::read_to_string(bridge.with_file_name("calls")).unwrap();
+        assert_eq!(
+            calls.lines().collect::<Vec<_>>(),
+            [
+                "exited 3",
+                "exited 0",
+                "exited 7",
+                "exited 137",
+                "exited 0",
+                "exited 0"
+            ],
+            "one report per harness, with its exit code"
+        );
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

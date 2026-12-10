@@ -20,6 +20,13 @@ release, the commit and when it was built. How releases are made: docs/DECISIONS
 
 ### Changed
 
+- A session ends the moment its harness does, and the daemon asks the backend far less. The daemon runs the harness's
+  command with `ooz-bridge exited CODE` after it, which tells the daemon; the daemon then asks the plugin about the
+  harness process (`proc_status`, a command in the machine) at once, and otherwise every 30 s instead of every 1.5 s:
+  400 running sessions make about 13 such plugin calls a second, where they made about 270. A machine whose
+  `ooz-bridge` cannot report (it has none, or one from an older ooz) is asked every 1.5 s as before. A machine that
+  dies, or that cannot reach the daemon, is noticed within about 36 s (was 8 s). The exit code, the output and the
+  stop reasons are the same.
 - For plugin authors: the daemon ends a plugin process it has not used for `plugin_idle` by closing its stdin, and
   kills one that is still there 2 s later. A plugin that reads requests until the end of its input, as the built-in
   ones and the minimal plugin do, needs no change.

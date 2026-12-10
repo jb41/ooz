@@ -12,7 +12,7 @@ daemon and the proxy can run in one process or on separate hosts, and they talk 
 | daemon | `ooz up` (both) or `ooz up daemon` | the Mac in milestone 1, later a server | you (or launchd, systemd) | the CLI, the proxy, `ooz-bridge`, `ooz-world-*` | store, scheduler, session tokens, sandbox provider key (passes it to the plugin) |
 | proxy | `ooz up` (both) or `ooz up proxy` | in the same process as the daemon, or on another host | you | harnesses (they come with model traffic), the daemon, models | real model keys, proxy key |
 | world plugin | `ooz-world-docker`, `ooz-world-e2b`, … (Python) | next to the daemon | the daemon, as its child process | the daemon (JSON-RPC over stdio), provider API | sandbox provider key |
-| bridge | `ooz-bridge` | in every machine at the provider | the agent's shell (`ooz-bridge post …`), later the harness (`ooz-bridge mcp`), the daemon (`ooz-bridge relay`, the model relay, since 0.3) | the daemon (HTTPS through the tunnel) | session token from `OOZ_SESSION_TOKEN` or `/run/ooz/session.json` |
+| bridge | `ooz-bridge` | in every machine at the provider | the agent's shell (`ooz-bridge post …`), later the harness (`ooz-bridge mcp`), the daemon (`ooz-bridge relay`, the model relay, since 0.3; `ooz-bridge exited` after the harness's command, which reports its end) | the daemon (HTTPS through the tunnel) | session token from `OOZ_SESSION_TOKEN` or `/run/ooz/session.json` |
 
 ## Crates
 
