@@ -4,7 +4,10 @@ What changed in each release of `ooz` and `ooz-bridge`, newest first, in the for
 [Keep a Changelog](https://keepachangelog.com). `ooz --version` and `ooz version` show which build you run: the
 release, the commit and when it was built. How releases are made: docs/DECISIONS.md, "Versions".
 
-## Unreleased
+## 0.10.1 (2026-12-10)
+
+Fixes from a run of 400 sessions on 0.10.0: `ooz up` raises its own limit of open files, so the daemon and the proxy
+keep answering past a few hundred sessions.
 
 ### Fixed
 
