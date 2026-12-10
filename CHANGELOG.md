@@ -12,6 +12,16 @@ release, the commit and when it was built. How releases are made: docs/DECISIONS
   make. It was a fixed 300, which stays the default. A session past it ends as `limit`, like one past its budget;
   wakes and an agent's own forks keep the limit of the session they come from.
 
+### Fixed
+
+- The cost a provider reports on its Messages endpoint counts against the budget. On a provider with
+  `api = "anthropic-messages"` the proxy kept only the token counts of an answer, so `usage.cost` from OpenRouter's
+  Messages endpoint (`https://openrouter.ai/api/v1`) was dropped, in whole answers and in streams: without a
+  `[prices]` entry such a session had no cost at all and its budget stopped nothing, yet `ooz run` did not refuse
+  it. The cost now reaches the call record like a Chat answer's (`cost_from: provider`); `[prices]` stays the
+  source when an answer carries none, as with Anthropic's own API. The record also names the host that served the
+  call when the answer does (it said `Anthropic` for every Messages answer).
+
 ## 0.10.1 (2026-12-10)
 
 Fixes from a run of 400 sessions on 0.10.0: `ooz up` raises its own limit of open files, so the daemon and the proxy

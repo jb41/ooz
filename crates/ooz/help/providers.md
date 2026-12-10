@@ -90,6 +90,17 @@ Check the provider's docs for its current URL and model names. Keys:
 
 A `[providers.NAME]` with a built-in name replaces the built-in one.
 
+A router that also speaks Messages is a provider of its own with `api = "anthropic-messages"`. Claude Code's calls
+then go through it as they are ("API formats" below), and the answers carry the cost and the host that served the
+call:
+
+```toml
+[providers.or-messages]               # OpenRouter's Messages endpoint; then --model or-messages/<name>
+url = "https://openrouter.ai/api/v1"
+key_env = "OPENROUTER_API_KEY"
+api = "anthropic-messages"
+```
+
 ## A model on your computer
 
 llama.cpp (`llama-server`), vLLM, Ollama and LM Studio serve the same API. The proxy runs on your computer, so
@@ -154,7 +165,8 @@ daemon stops the session and freezes it into a node.
 Where the cost of a call comes from:
 
 1. The response: OpenRouter and Hugging Face send `usage.cost` with every call, DeepInfra `usage.estimated_cost`,
-   xAI `usage.cost_in_usd_ticks`.
+   xAI `usage.cost_in_usd_ticks`. The proxy reads them in Chat answers and in Messages answers alike, whole or
+   streamed, so OpenRouter's Messages endpoint (below) needs no `[prices]` either.
 2. Otherwise `[prices]` in `ooz.toml`: tokens × price, by `provider/model` exactly as in `--model`, in USD per 1M
    tokens. `cached_input` is the price of input tokens the provider served from its cache (default: `input`);
    `cache_write` the price of input tokens written to it, which Anthropic counts apart (default: 1.25 × `input`,

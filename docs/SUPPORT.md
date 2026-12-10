@@ -25,6 +25,7 @@ from the provider's answer, or from `[prices]` in `ooz.toml`; without either, `o
 | provider | model | provider test | real session | cost | notes |
 |---|---|---|---|---|---|
 | `openrouter` | `deepseek/deepseek-v4.1-flash-1017` | passes | passes (3 calls) | in the answer (`usage.cost`) | routing between hosts; pin hosts with `params` |
+| OpenRouter's Messages endpoint (`url = "https://openrouter.ai/api/v1"`, `api = "anthropic-messages"`) | `deepseek/deepseek-v4.1-flash-1017` | passes (2026-12-10) | not run | in the answer (`usage.cost`; in a stream it comes with `message_delta`) | the answer names the host that served it (`provider`); 0.10.1 and older dropped the cost of Messages answers |
 | `hf` | `deepseek-ai/DeepSeek-V4.1-Flash-1017` | passes | passes (2 calls) | in the answer (`usage.cost`) | needs prepaid credits (402 without) |
 | `deepinfra` | `deepseek-ai/DeepSeek-V4.1-Flash-1017` | passes | passes (2 calls) | in the answer (`usage.estimated_cost`) | |
 | `xai` | `grok-4.20-0309-non-reasoning` | passes | passes (14 calls) | in the answer (`usage.cost_in_usd_ticks`) | |

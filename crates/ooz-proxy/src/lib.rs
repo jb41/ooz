@@ -878,12 +878,17 @@ async fn post_messages(
     Ok((resp, status))
 }
 
-/// One assistant message for the call record from a whole Messages answer.
+/// One assistant message for the call record from a whole Messages answer. The host that served it is the one the
+/// answer names (a router such as OpenRouter); Anthropic's own API names none.
 fn record_of_messages(v: &Value) -> Value {
     let chat = anthropic::messages_to_chat_response(v);
+    let provider = chat
+        .get("provider")
+        .cloned()
+        .unwrap_or_else(|| json!("Anthropic"));
     json!({
         "message": chat.pointer("/choices/0/message"), "finish_reason": chat.pointer("/choices/0/finish_reason"),
-        "usage": chat["usage"], "model": v["model"], "provider": "Anthropic", "id": v["id"],
+        "usage": chat["usage"], "model": v["model"], "provider": provider, "id": v["id"],
     })
 }
 

@@ -173,8 +173,20 @@ fn stop_of(finish: &str) -> &'static str {
     }
 }
 
+/// What a provider says a call cost, in the `usage` of its answer. A Messages answer carries these under the same
+/// names as a Chat answer (OpenRouter's Messages endpoint sends `cost`, `cost_details` and `is_byok`), so they pass
+/// through `usage_to_chat` as they are and `call_cost` reads them before `[prices]`.
+const COST_FIELDS: &[&str] = &[
+    "cost",
+    "estimated_cost",
+    "cost_in_usd_ticks",
+    "cost_details",
+    "is_byok",
+];
+
 /// Messages usage in OpenAI Chat's terms: `prompt_tokens` counts all input (Anthropic's `input_tokens` is only the
-/// part not served from or written to its cache), `cached_tokens` the cache reads; cache writes keep their name.
+/// part not served from or written to its cache), `cached_tokens` the cache reads; cache writes keep their name, and
+/// so does the cost the provider reported (`COST_FIELDS`).
 pub fn usage_to_chat(u: &Value) -> Value {
     let n = |k: &str| u.get(k).and_then(Value::as_u64).unwrap_or(0);
     let (input, written, read, out) = (
@@ -184,11 +196,17 @@ pub fn usage_to_chat(u: &Value) -> Value {
         n("output_tokens"),
     );
     let prompt = input + written + read;
-    json!({
+    let mut chat = json!({
         "prompt_tokens": prompt, "completion_tokens": out, "total_tokens": prompt + out,
         "prompt_tokens_details": {"cached_tokens": read},
         "cache_creation_input_tokens": written,
-    })
+    });
+    for k in COST_FIELDS {
+        if let Some(v) = u.get(*k).filter(|v| !v.is_null()) {
+            chat[*k] = v.clone();
+        }
+    }
+    chat
 }
 
 /// A whole Messages answer as a Chat Completions answer.
@@ -214,11 +232,16 @@ pub fn messages_to_chat_response(resp: &Value) -> Value {
     if !reasoning.is_empty() {
         msg["reasoning_content"] = json!(reasoning);
     }
-    json!({
+    let mut chat = json!({
         "id": resp["id"], "object": "chat.completion", "model": resp["model"],
         "choices": [{"index": 0, "message": msg, "finish_reason": finish_of(resp["stop_reason"].as_str().unwrap_or(""))}],
         "usage": usage_to_chat(&resp["usage"]),
-    })
+    });
+    // A router names the host that served the call (OpenRouter: `provider`); Anthropic's own API does not.
+    if let Some(p) = resp.get("provider").filter(|p| !p.is_null()) {
+        chat["provider"] = p.clone();
+    }
+    chat
 }
 
 /// SSE lines → the JSON of each `data:` line, kept across chunks. A line is decoded only when it is whole, so a
@@ -281,12 +304,16 @@ impl Sse {
 fn chat_chunk(
     id: &Value,
     model: &Value,
+    provider: &Value,
     delta: Value,
     finish: Value,
     usage: Option<Value>,
 ) -> String {
     let mut c = json!({"id": id, "object": "chat.completion.chunk", "model": model,
                        "choices": [{"index": 0, "delta": delta, "finish_reason": finish}]});
+    if !provider.is_null() {
+        c["provider"] = provider.clone();
+    }
     if let Some(u) = usage {
         c["usage"] = u;
     }
@@ -299,6 +326,8 @@ pub struct MessagesToChat {
     sse: Sse,
     id: Value,
     model: Value,
+    /// The host that served the call, when the upstream names it (OpenRouter's `message.provider`).
+    provider: Value,
     usage: Map<String, Value>,
     stop: String,
     /// Content block index → tool call index, for tool_use blocks.
@@ -315,12 +344,17 @@ impl MessagesToChat {
                 "message_start" => {
                     self.id = ev.pointer("/message/id").cloned().unwrap_or(Value::Null);
                     self.model = ev.pointer("/message/model").cloned().unwrap_or(Value::Null);
+                    self.provider = ev
+                        .pointer("/message/provider")
+                        .cloned()
+                        .unwrap_or(Value::Null);
                     if let Some(u) = ev.pointer("/message/usage").and_then(Value::as_object) {
                         self.usage.extend(u.clone());
                     }
                     out += &chat_chunk(
                         &self.id,
                         &self.model,
+                        &self.provider,
                         json!({"role": "assistant", "content": ""}),
                         Value::Null,
                         None,
@@ -334,6 +368,7 @@ impl MessagesToChat {
                         out += &chat_chunk(
                             &self.id,
                             &self.model,
+                            &self.provider,
                             json!({"tool_calls": [{
                                 "index": k, "id": b["id"], "type": "function",
                                 "function": {"name": b["name"], "arguments": ""},
@@ -354,7 +389,14 @@ impl MessagesToChat {
                         _ => None,
                     };
                     if let Some(delta) = delta {
-                        out += &chat_chunk(&self.id, &self.model, delta, Value::Null, None);
+                        out += &chat_chunk(
+                            &self.id,
+                            &self.model,
+                            &self.provider,
+                            delta,
+                            Value::Null,
+                            None,
+                        );
                     }
                 }
                 "message_delta" => {
@@ -389,6 +431,7 @@ impl MessagesToChat {
         chat_chunk(
             &self.id,
             &self.model,
+            &self.provider,
             json!({}),
             json!(finish_of(&self.stop)),
             Some(usage),
@@ -756,6 +799,70 @@ mod tests {
         assert_eq!(c["usage"]["prompt_tokens"], 1110);
         assert_eq!(c["usage"]["prompt_tokens_details"]["cached_tokens"], 1000);
         assert_eq!(c["usage"]["cache_creation_input_tokens"], 100);
+    }
+
+    /// A provider that reports what a call cost on its Messages endpoint (OpenRouter's `usage.cost`, as its answers
+    /// looked on 2026-12-10) is read like one that reports it on Chat: the cost and the host that served the call
+    /// reach the record, from a whole answer and from a stream, where the numbers come in `message_delta`.
+    #[test]
+    fn messages_cost_and_provider_reach_the_chat_form() {
+        let usage = json!({"input_tokens": 38, "output_tokens": 17, "cache_creation_input_tokens": null,
+            "cache_read_input_tokens": 0, "cost": 8.65e-06, "is_byok": false,
+            "cost_details": {"upstream_inference_cost": 8.65e-06}});
+        let resp = json!({"id": "gen-1", "model": "deepseek/deepseek-v4.1-flash-1017", "provider": "Relace",
+            "stop_reason": "end_turn", "content": [{"type": "text", "text": "pong"}], "usage": usage});
+        let c = messages_to_chat_response(&resp);
+        assert_eq!(c["usage"]["cost"], 8.65e-06);
+        assert_eq!(
+            c["usage"]["cost_details"]["upstream_inference_cost"],
+            8.65e-06
+        );
+        assert_eq!(c["usage"]["is_byok"], false);
+        assert_eq!(c["usage"]["prompt_tokens"], 38);
+        assert_eq!(c["provider"], "Relace");
+        assert_eq!(
+            crate::call_cost(&c["usage"], None),
+            Some((8.65e-06, "provider"))
+        );
+        // Anthropic's own answers have neither: nothing is made up, and `[prices]` stays the source.
+        let plain = messages_to_chat_response(
+            &json!({"id": "m", "model": "claude", "stop_reason": "end_turn",
+            "content": [], "usage": {"input_tokens": 1000, "output_tokens": 500}}),
+        );
+        assert!(plain["usage"].get("cost").is_none() && plain.get("provider").is_none());
+        let price = crate::Price {
+            input: 1.0,
+            output: 2.0,
+            cached_input: None,
+            cache_write: None,
+        };
+        assert_eq!(
+            crate::call_cost(&plain["usage"], Some(&price)),
+            Some((0.002, "prices"))
+        );
+
+        let up = concat!(
+            "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"gen-2\",\"model\":\"m\",\"provider\":\"Fireworks\",\"usage\":{\"input_tokens\":0,\"output_tokens\":0,\"cache_read_input_tokens\":null,\"speed\":\"standard\"}}}\n\n",
+            "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n",
+            "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"pong\"}}\n\n",
+            "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"input_tokens\":38,\"output_tokens\":20,\"cache_read_input_tokens\":0,\"cost\":1.77e-05,\"is_byok\":false,\"cost_details\":{\"upstream_inference_cost\":1.77e-05}}}\n\n",
+            "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n",
+        );
+        let out = MessagesToChat::default().feed(up.as_bytes());
+        let chat = crate::assemble_stream(&out);
+        assert_eq!(chat["message"]["content"], "pong");
+        assert_eq!(chat["provider"], "Fireworks");
+        assert_eq!(
+            (
+                &chat["usage"]["prompt_tokens"],
+                &chat["usage"]["completion_tokens"]
+            ),
+            (&json!(38), &json!(20))
+        );
+        assert_eq!(
+            crate::call_cost(&chat["usage"], None),
+            Some((1.77e-05, "provider"))
+        );
     }
 
     #[test]
