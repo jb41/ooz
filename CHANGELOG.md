@@ -4,6 +4,22 @@ What changed in each release of `ooz` and `ooz-bridge`, newest first, in the for
 [Keep a Changelog](https://keepachangelog.com). `ooz --version` and `ooz version` show which build you run: the
 release, the commit and when it was built. How releases are made: docs/DECISIONS.md, "Versions".
 
+## 0.11.1 (2026-12-12)
+
+One critical fix: under load, `ooz up` could end at once and without a word, with every session's machine left
+running.
+
+### Fixed
+
+- `ooz up` ignores SIGPIPE, as a server must. The `ooz` command takes the signal's default so that `ooz ls | head`
+  ends quietly, and `ooz up` kept it, in every release so far: one write to a pipe or a connection whose other end
+  was gone (a plugin that ended, a client that closed) killed the daemon and the proxy together. Nothing was
+  logged, `.ooz/up.pid` stayed, and the machines of the running sessions ran on with nobody watching them; it
+  showed with many agents at once (about 100). Such a write is now an error for the code that wrote, and ooz
+  stays up.
+- `ooz up` whose daemon or proxy ends on a panic says so (`service task panicked: …`, also in `ooz logs daemon`)
+  and exits 1. It ended as if asked to stop: exit 0 and nothing in `daemon.log`.
+
 ## 0.11.0 (2026-12-10)
 
 ooz for benchmark runs: sessions that reach only the ooz daemon and the model proxy and not the internet, with the

@@ -377,6 +377,14 @@ stop it, or give this project another port: [{svc}] listen in ooz.toml\n→ ooz 
     if detach {
         return spawn_detached(p, services, tunnel).await;
     }
+    // From here this process is the server. main.rs sets SIGPIPE to SIG_DFL for the CLI (`ooz ls | head`), and with
+    // that one write to a pipe or a connection whose other end is gone (a plugin that ended, a client that closed)
+    // kills the daemon and the proxy at once and without a word: up.pid stays, the machines run on with nobody
+    // watching. Ignored again (SIG_IGN, as Rust programs start), such a write is an error (EPIPE) for the code
+    // that wrote. Programs this process starts are not touched: Rust gives each child the default SIGPIPE back.
+    unsafe {
+        libc::signal(libc::SIGPIPE, libc::SIG_IGN);
+    }
     let _pid = lock_pid_file(p)?;
     let _files = UpFiles(p);
     // A tunnel.json left by an ooz that did not stop cleanly would hold back remote machines (`ready: false`) or send
@@ -559,7 +567,16 @@ stop it, or give this project another port: [{svc}] listen in ooz.toml\n→ ooz 
         _ = signal => tracing::info!("stopping"),
         (r, i, _) = futures_util::future::select_all(tasks.iter_mut()) => {
             ended = Some(i);
-            if let Ok(Err(e)) = r { first_error = Some(e); }
+            match r {
+                Ok(Ok(())) => {}
+                Ok(Err(e)) => first_error = Some(e),
+                // The task itself ended on a panic: without this, `ooz up` ended as if asked to stop, with exit 0
+                // and nothing in daemon.log.
+                Err(e) => {
+                    tracing::error!("service task panicked: {e}");
+                    first_error = Some(anyhow::anyhow!("service task panicked: {e}"));
+                }
+            }
         }
     }
     let _ = tx.send(true);

@@ -1231,6 +1231,8 @@ fn ids_of(v: &Value, key: &str) -> Vec<String> {
 
 #[tokio::main]
 async fn main() {
+    // A closed pipe ends a command quietly, as in other CLIs (`ooz ls | head`): Rust starts with SIGPIPE ignored.
+    // Not for the server: `ooz up` ignores it again (up.rs, `up`), or one closed connection would end the daemon.
     unsafe {
         libc::signal(libc::SIGPIPE, libc::SIG_DFL);
     }

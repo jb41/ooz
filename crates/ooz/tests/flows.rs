@@ -12,10 +12,10 @@
 //! real key and the route's model name, entries are recorded, 401 for a missing key, 402 past the budget), many
 //! sessions recording calls while `ps`, `show` and `log` poll, and the refusal when the proxy is down.
 //!
-//! Two tests: `flows` (this, `cargo test -p ooz --test flows`) and `docker_smoke` (ignored: it needs Docker,
-//! `cargo test -p ooz -- --ignored`). The command line is libtest's (`--exact`, `--skip`, `--list`, `--ignored`, as
-//! nextest calls it), from libtest-mimic. A watchdog fails a test that has no result after [`WATCHDOG`] (a deadlock
-//! shows up as that).
+//! Three tests: `flows` (this, `cargo test -p ooz --test flows`), `up_survives_sigpipe` (a second or two: `ooz up`
+//! ignores SIGPIPE) and `docker_smoke` (ignored: it needs Docker, `cargo test -p ooz -- --ignored`). The command line
+//! is libtest's (`--exact`, `--skip`, `--list`, `--ignored`, as nextest calls it), from libtest-mimic. A watchdog
+//! fails a test that has no result after [`WATCHDOG`] (a deadlock shows up as that).
 
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Read, Write};
@@ -43,6 +43,10 @@ fn main() {
     let tests = vec![
         libtest_mimic::Trial::test("flows", || {
             flows();
+            Ok(())
+        }),
+        libtest_mimic::Trial::test("up_survives_sigpipe", || {
+            up_survives_sigpipe();
             Ok(())
         }),
         libtest_mimic::Trial::test("docker_smoke", || {
@@ -3393,6 +3397,61 @@ fn proxy_down(p: &Project, n0: &str) {
         "{e}"
     );
     println!("ok   proxy down: the daemon refuses to start a session; daemon_down (5) for both");
+}
+
+/// `ooz up` ignores SIGPIPE. The CLI takes the default (a closed pipe ends `ooz ls | head` quietly), and 0.11.0's
+/// `ooz up` kept it: one write to a pipe or a connection whose other end was gone killed the daemon and the proxy
+/// without a word, up.pid stayed and the machines ran on. Here the signal itself is sent to the server: it must still
+/// be the same process, hold the project and answer `/v1/health`.
+fn up_survives_sigpipe() {
+    let p = Project::new(free_port());
+    let _watchdog = watchdog(p.root.clone(), false);
+    let guard = Down {
+        root: p.root.clone(),
+        docker: false,
+    };
+    p.ok(&["up", "-d"]);
+    let st = p.json(&["status"]);
+    let pid = st["pid"].as_i64().expect("ooz status names the pid") as i32;
+    let health = format!("{}/v1/health", st["daemon"]["url"].as_str().unwrap());
+    let answers = || {
+        let o = Command::new("curl")
+            .args(["-s", "-m", "5", &health])
+            .output()
+            .expect("curl");
+        serde_json::from_slice::<Value>(&o.stdout).unwrap_or_default()["ok"] == true
+    };
+    assert!(answers(), "the daemon answers {health} before the signal");
+    for n in 1..=3 {
+        assert_eq!(
+            unsafe { libc::kill(pid, libc::SIGPIPE) },
+            0,
+            "SIGPIPE {n}: no process {pid} (an earlier SIGPIPE ended ooz up)\n{}",
+            p.log_tail()
+        );
+        // A signal that ends a process does so at once: a moment is enough to see it.
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(
+            answers(),
+            "SIGPIPE {n} ended ooz up: nothing answers {health}\n{}",
+            p.log_tail()
+        );
+    }
+    let st = p.json(&["status"]);
+    assert!(
+        st["pid"].as_i64() == Some(i64::from(pid))
+            && st["daemon"]["up"] == true
+            && st["proxy"]["up"] == true,
+        "after SIGPIPE: {st}"
+    );
+    // It still stops the usual way, and leaves no up.pid behind.
+    p.ok(&["down"]);
+    assert!(!p.root.join(".ooz/up.pid").exists());
+    drop(guard);
+    let _ = std::fs::remove_dir_all(&p.root);
+    println!(
+        "ok   ooz up ignores SIGPIPE: the daemon and the proxy answer after it, the same process"
+    );
 }
 
 /// The same main path on local Docker, without a model (free, about 30 s): create on debian:bookworm-slim with
